@@ -501,7 +501,7 @@ test('DB-backed workflow execution leases enforce cross-worker mutual exclusion,
     method: 'POST',
     body: {
       email: `lease-c04-${Date.now()}@example.com`,
-      password: 'Password123!',
+      password: 'CarmenConc#2026!Qa',
       name: 'Lease Tester',
     },
   });

@@ -87,11 +87,13 @@ export function notifyUnauthorized(message?: string): void {
 export class ApiError extends Error {
   status: number;
   code?: string;
-  constructor(message: string, status: number, code?: string) {
+  data?: Record<string, unknown>;
+  constructor(message: string, status: number, code?: string, data?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -126,7 +128,12 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     if (res.status === 401 && !isAuthAttempt) {
       notifyUnauthorized(errMsg);
     }
-    throw new ApiError(errMsg, res.status, typeof errPayload?.code === 'string' ? errPayload.code : undefined);
+    throw new ApiError(
+      errMsg,
+      res.status,
+      typeof errPayload?.code === 'string' ? errPayload.code : undefined,
+      data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined
+    );
   }
   return data as T;
 }
@@ -161,10 +168,18 @@ export const api = {
     return res;
   },
   me: () => request<{ user: UserProfile }>('/api/auth/me'),
-  login: async (email: string, password: string) => {
+  login: async (
+    email: string,
+    password: string,
+    challenge?: { challengeToken: string; challengeSolution: string }
+  ) => {
     const res = await request<{ user: UserProfile; sessionToken?: string }>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({
+        email,
+        password,
+        ...(challenge ? { challengeToken: challenge.challengeToken, challengeSolution: challenge.challengeSolution } : {}),
+      }),
     });
     if (res.sessionToken) setSessionToken(res.sessionToken);
     return res;

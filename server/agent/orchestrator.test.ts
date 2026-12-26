@@ -3013,4 +3013,85 @@ test('sanitizeToolEventsForStorage preserves trailing status/exitCode tag when t
   assert.ok(sanitized.detail!.endsWith('[status=failed, exitCode=2]'));
 });
 
+test('Fase 0: classifyAgentToolError, sanitizeChildPath, and DEPENDENCIES_MISSING before build without security lockout', async () => {
+  const { classifyAgentToolError } = await import('./orchestratorPolicy');
+  const { sanitizeChildPath } = await import('../runtime/sandbox');
+  const { classifyFailureCategory } = await import('./selfHealing');
+
+  assert.equal(classifyAgentToolError('sh: 1: vite: Permission denied'), 'fatal');
+  assert.equal(classifyAgentToolError('[DEPENDENCIES_MISSING] node_modules belum ada'), 'validation');
+  assert.equal(classifyAgentToolError('src/routes/admin.ts:10 error TS2322: bad type'), 'fatal');
+  assert.equal(classifyAgentToolError('error EACCES: permission denied'), 'fatal');
+  assert.equal(classifyAgentToolError('[ROLE_DENIED:TOOL_EXPLICITLY_DENIED] blocked'), 'permission');
+  assert.equal(classifyAgentToolError('FILE_LOCKED: src/app.ts dilindungi'), 'permission');
+  assert.equal(classifyFailureCategory('[DEPENDENCIES_MISSING] vite belum terpasang'), 'dependency');
+
+  const hostBin = path.join(process.cwd(), 'node_modules', '.bin');
+  const cleanedPath = sanitizeChildPath(`${hostBin}${path.delimiter}/usr/local/bin${path.delimiter}/usr/bin`);
+  assert.equal(cleanedPath.includes(hostBin), false);
+  assert.ok(cleanedPath.includes('/usr/local/bin'));
+
+  const { projectId } = await seedTestProject('Fase 0 Missing Deps');
+  await asyncDb.run(
+    `INSERT INTO project_files (id, project_id, path, content, hash, updated_at) VALUES (?, ?, 'package.json', ?, 'pkg_hash_f0', ?)`,
+    crypto.randomUUID(),
+    projectId,
+    JSON.stringify({
+      name: 'fresh-vite-app',
+      scripts: { build: 'vite build' },
+      devDependencies: { vite: '^8.3.0' },
+    }),
+    new Date().toISOString()
+  );
+
+  // Direct executeTool(build_project) without node_modules -> DEPENDENCIES_MISSING (validation, NOT permission)
+  const buildMissing = await executeTool(projectId, 'build_project', {}, []);
+  assert.equal(buildMissing.ok, false);
+  assert.equal(buildMissing.errorClass, 'validation');
+  assert.match(buildMissing.result, /DEPENDENCIES_MISSING/);
+  assert.match(buildMissing.result, /install_dependencies/);
+
+  // Repeated build_project calls without node_modules must NOT report repeated security/permission denials
+  let step = 0;
+  const repeatBuildAdapter: ProviderAdapter = {
+    id: 'gemini',
+    capabilities: () => ({ toolCalling: 'yes', vision: 'yes', maxContext: 100_000, maxOutput: 8192 }),
+    async testConnection() {
+      return { ok: true, message: 'ok' };
+    },
+    async listModels() {
+      return [];
+    },
+    async *chatStream(): AsyncIterable<StreamEvent> {
+      step += 1;
+      yield { type: 'tool_call', id: `tc_f0_${step}`, name: 'build_project', arguments: {} };
+      yield { type: 'done' };
+    },
+  };
+  const prevOffline = process.env.CARMEN_SANDBOX_OFFLINE_ONLY;
+  process.env.CARMEN_SANDBOX_OFFLINE_ONLY = '1';
+  try {
+    const msg = await runAgentTurn({
+      projectId,
+      prompt: 'build proyek',
+      mode: 'build',
+      adapterConfig: mockAdapterConfig,
+      modelId: 'gemini-2.5-flash',
+      maxSteps: 5,
+      adapterOverride: repeatBuildAdapter,
+      autoVerifyAfterMutation: false,
+      emit() {},
+    });
+    assert.equal(
+      /penolakan izin\/keamanan berulang/i.test(msg.content),
+      false,
+      `Must not stop as security violation, got: ${msg.content}`
+    );
+    assert.match(msg.content, /Loop dihentikan otomatis/i);
+  } finally {
+    if (prevOffline === undefined) delete process.env.CARMEN_SANDBOX_OFFLINE_ONLY;
+    else process.env.CARMEN_SANDBOX_OFFLINE_ONLY = prevOffline;
+  }
+});
+
 

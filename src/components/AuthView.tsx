@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, ExternalLink, Globe, KeyRound, Loader2, LogO
 import { useId, useState } from 'react';
 import { COPY, PROVIDER_CATALOG_META, PROVIDER_KEY_PLACEHOLDERS } from '../i18n';
 import { ApiError, api } from '../lib/api';
+import { isLoginChallengePayload, solveLoginChallenge } from '../lib/loginChallenge';
 import type { Locale, ModelTier, ProviderType, ThemeMode, UserProfile } from '../types';
 import { CarmenBrandMark } from './AppHeader';
 import { CustomSelect } from './CustomSelect';
@@ -132,7 +133,31 @@ export function AuthView({
     setLoading(true);
     try {
       if (effectiveMode === 'login') {
-        const res = await api.login(cleanEmail, password);
+        let res: { user: UserProfile; sessionToken?: string };
+        try {
+          res = await api.login(cleanEmail, password);
+        } catch (loginErr) {
+          const challenge =
+            loginErr instanceof ApiError &&
+            loginErr.code === 'LOGIN_CHALLENGE_REQUIRED' &&
+            isLoginChallengePayload(loginErr.data?.challenge)
+              ? loginErr.data.challenge
+              : null;
+          if (!challenge) {
+            throw loginErr;
+          }
+          setMagicNotice(
+            locale === 'id'
+              ? 'Menyelesaikan verifikasi keamanan...'
+              : 'Completing security verification...'
+          );
+          const solution = await solveLoginChallenge(challenge);
+          setMagicNotice(null);
+          res = await api.login(cleanEmail, password, {
+            challengeToken: challenge.token,
+            challengeSolution: solution,
+          });
+        }
         saveRememberedEmail(res.user.email || cleanEmail);
         await onAuthenticated(res.user, false);
       } else if (effectiveMode === 'register') {

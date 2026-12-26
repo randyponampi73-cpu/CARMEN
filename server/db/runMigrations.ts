@@ -1,5 +1,5 @@
 import { PostgresAsyncDbClient } from './client';
-import { parsePostgresConfig } from './postgres';
+import { formatPostgresSslError, parsePostgresConfig } from './postgres';
 import { bootstrapPostgresDatabase } from './postgresMigrations';
 
 /**
@@ -28,6 +28,13 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error('[CARMEN DB] Migration failed:', err instanceof Error ? err.message : String(err));
+  const sslMode = (() => {
+    try {
+      return parsePostgresConfig(process.env)?.sslMode;
+    } catch {
+      return undefined;
+    }
+  })();
+  console.error('[CARMEN DB] Migration failed:', formatPostgresSslError(err, sslMode).message);
   process.exit(1);
 });

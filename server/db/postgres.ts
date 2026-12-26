@@ -1274,7 +1274,10 @@ function loadCustomPostgresRootCert(env: NodeJS.ProcessEnv): string | undefined 
   if (inlinePem) {
     const normalized = inlinePem.includes('\\n') ? inlinePem.replace(/\\n/g, '\n') : inlinePem;
     if (!normalized.includes('BEGIN CERTIFICATE')) {
-      throw new Error('PGSSLROOTCERT_PEM tidak valid: harus berisi sertifikat PEM (BEGIN CERTIFICATE).');
+      throw new Error(
+        'PGSSLROOTCERT_PEM tidak valid: harus berisi sertifikat PEM (BEGIN CERTIFICATE). ' +
+          'Periksa PGSSLROOTCERT_PEM / PGSSLROOTCERT atau sesuaikan PGSSLMODE.'
+      );
     }
     return normalized;
   }
@@ -1283,13 +1286,87 @@ function loadCustomPostgresRootCert(env: NodeJS.ProcessEnv): string | undefined 
   if (!certPath) return undefined;
   const resolved = path.resolve(certPath);
   if (!fs.existsSync(resolved)) {
-    throw new Error(`File CA PostgreSQL (PGSSLROOTCERT) tidak ditemukan: ${resolved}`);
+    throw new Error(
+      `File CA PostgreSQL (PGSSLROOTCERT) tidak ditemukan: ${resolved}. ` +
+        'Perbaiki path PGSSLROOTCERT (atau gunakan PGSSLROOTCERT_PEM) serta sesuaikan PGSSLMODE.'
+    );
   }
   const pem = fs.readFileSync(resolved, 'utf8').trim();
   if (!pem.includes('BEGIN CERTIFICATE')) {
-    throw new Error(`Isi file CA PostgreSQL (${resolved}) bukan sertifikat PEM yang valid.`);
+    throw new Error(
+      `Isi file CA PostgreSQL (PGSSLROOTCERT=${resolved}) bukan sertifikat PEM yang valid. ` +
+        'Gunakan sertifikat PEM yang benar pada PGSSLROOTCERT/PGSSLROOTCERT_PEM atau sesuaikan PGSSLMODE.'
+    );
   }
   return pem;
+}
+
+const PG_SSL_NO_SUPPORT_RE = /server does not support ssl/i;
+const PG_SSL_REQUIRED_RE = /no pg_hba\.conf entry.*no encryption|ssl is required|requires?\s+ssl/i;
+const PG_SSL_CERT_OR_TLS_RE =
+  /self[- ]signed certificate|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT_LOCALLY|unable to verify the first certificate|unable to get local issuer certificate|ERR_TLS_CERT_ALTNAME_INVALID|Hostname\/IP does not match certificate|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|ERR_TLS_|ERR_SSL_|ssl handshake|tls handshake|wrong version number|tlsv1/i;
+
+function extractErrorDetails(err: unknown): { message: string; code: string } {
+  if (!err || typeof err !== 'object') {
+    return { message: String(err ?? ''), code: '' };
+  }
+  const e = err as { message?: unknown; code?: unknown; cause?: unknown };
+  const ownMsg = typeof e.message === 'string' ? e.message : '';
+  const ownCode = typeof e.code === 'string' ? e.code : '';
+  if (e.cause && e.cause !== err) {
+    const nested = extractErrorDetails(e.cause);
+    return {
+      message: [ownMsg, nested.message].filter(Boolean).join(' | '),
+      code: ownCode || nested.code,
+    };
+  }
+  return { message: ownMsg, code: ownCode };
+}
+
+function scrubConnectionUrls(text: string): string {
+  return text.replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, '[REDACTED_DATABASE_URL]');
+}
+
+export function isPostgresSslError(err: unknown): boolean {
+  const { message, code } = extractErrorDetails(err);
+  const combined = `${code} ${message}`.trim();
+  if (!combined) return false;
+  return (
+    PG_SSL_NO_SUPPORT_RE.test(combined) ||
+    PG_SSL_REQUIRED_RE.test(combined) ||
+    PG_SSL_CERT_OR_TLS_RE.test(combined)
+  );
+}
+
+/**
+ * Wraps PostgreSQL SSL/TLS connection errors with actionable guidance that explicitly
+ * mentions `PGSSLMODE` and `PGSSLROOTCERT` (plus `PGSSLROOTCERT_PEM`) without leaking credentials.
+ */
+export function formatPostgresSslError(err: unknown, sslMode?: PostgresPoolConfig['sslMode']): Error {
+  const { message: rawMsg, code } = extractErrorDetails(err);
+  const cleanMsg = scrubConnectionUrls(rawMsg || String(err ?? 'Unknown PostgreSQL error'));
+  const combined = `${code} ${cleanMsg}`;
+  if (!isPostgresSslError(err)) {
+    return err instanceof Error ? err : new Error(cleanMsg, { cause: err });
+  }
+  const modeLabel = sslMode ? `PGSSLMODE=${sslMode}` : 'PGSSLMODE (default: verify-full)';
+  let hint: string;
+  if (PG_SSL_NO_SUPPORT_RE.test(combined)) {
+    hint =
+      `Server PostgreSQL tidak mendukung koneksi SSL/TLS saat ${modeLabel} aktif. ` +
+      'Untuk PostgreSQL lokal/internal tanpa TLS, atur PGSSLMODE=disable (atau aktifkan TLS di server dan sertakan CA lewat PGSSLROOTCERT / PGSSLROOTCERT_PEM).';
+  } else if (PG_SSL_REQUIRED_RE.test(combined)) {
+    hint =
+      `Server PostgreSQL mewajibkan koneksi SSL/TLS (${modeLabel}). ` +
+      'Atur PGSSLMODE=verify-full (atau verify-ca) dan konfigurasikan sertifikat CA server melalui PGSSLROOTCERT (atau PGSSLROOTCERT_PEM).';
+  } else {
+    hint =
+      `Verifikasi sertifikat TLS/SSL PostgreSQL gagal (${modeLabel}). ` +
+      'Sertakan file CA server melalui PGSSLROOTCERT=/path/ke/ca.crt (atau PGSSLROOTCERT_PEM), lalu sesuaikan PGSSLMODE=verify-full atau PGSSLMODE=verify-ca.';
+  }
+  const wrapped = new Error(`${cleanMsg}\n${hint}`, { cause: err }) as Error & { code?: string };
+  if (code) wrapped.code = code;
+  return wrapped;
 }
 
 /**
@@ -1344,7 +1421,7 @@ export function parsePostgresConfig(env: NodeJS.ProcessEnv = process.env): Postg
     sslMode = sslRaw;
   } else {
     throw new Error(
-      `PGSSLMODE="${sslRaw}" tidak valid. Gunakan salah satu: disable, require, verify-ca, atau verify-full.`
+      `PGSSLMODE="${sslRaw}" tidak valid. Gunakan salah satu: disable, require, verify-ca, atau verify-full (sertakan CA via PGSSLROOTCERT atau PGSSLROOTCERT_PEM bila diperlukan).`
     );
   }
 

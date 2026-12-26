@@ -16,7 +16,7 @@ export function asyncHandler<Req extends Request<Record<string, string | string[
 
 export function resolveTrustProxySetting(env: NodeJS.ProcessEnv = process.env): boolean | number | string {
   const raw = (env.CARMEN_TRUST_PROXY ?? '').trim();
-  if (!raw) return 1;
+  if (!raw) return false;
   const lower = raw.toLowerCase();
   if (lower === 'false' || lower === '0' || lower === 'off') return false;
   if (lower === 'true') return true;
@@ -77,11 +77,98 @@ export function extractUrlHost(rawUrl: unknown): string {
   }
 }
 
+function extractIpCandidate(raw: string): string | null {
+  const trimmed = raw.trim().replace(/^["']|["']$/g, '').trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  // Bracketed IPv6 with optional :port, e.g. [2001:db8::1]:443
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx <= 1) return null;
+    const inside = trimmed.slice(1, closeIdx);
+    return inside.includes(':') && /^[0-9a-fA-F:]+(?:%[a-zA-Z0-9._-]+)?$/.test(inside) ? inside : null;
+  }
+  // IPv4 with optional :port, e.g. 203.0.113.1:54321
+  const ipv4Port = trimmed.match(/^(\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?$/);
+  if (ipv4Port) {
+    const octets = ipv4Port[1].split('.').map(Number);
+    return octets.every((o) => Number.isInteger(o) && o >= 0 && o <= 255) ? ipv4Port[1] : null;
+  }
+  // Bare IPv6 (including IPv4-mapped IPv6 like ::ffff:127.0.0.1)
+  if (trimmed.includes(':') && /^[0-9a-fA-F:.]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
+type TrustProxyAppLike = { get: (name: string) => unknown };
+
+function getEffectiveTrustProxyForApp(app?: TrustProxyAppLike): boolean | number | string {
+  const rawEnv = process.env.CARMEN_TRUST_PROXY;
+  if (rawEnv !== undefined && rawEnv.trim() !== '') {
+    return resolveTrustProxySetting(process.env);
+  }
+  if (app) {
+    return app.get('trust proxy') as boolean | number | string;
+  }
+  return resolveTrustProxySetting(process.env);
+}
+
+function isPeerTrustedForApp(req: Request, setting: boolean | number | string, app?: TrustProxyAppLike): boolean {
+  if (!setting) return false;
+  const remoteAddr = (req.socket?.remoteAddress || '').trim();
+  if (!remoteAddr) return false;
+  if (app && typeof setting === 'string' && setting === app.get('trust proxy')) {
+    const fn = app.get('trust proxy fn') as ((addr: string, i: number) => boolean) | undefined;
+    if (typeof fn === 'function') {
+      try {
+        return Boolean(fn(remoteAddr, 0));
+      } catch {
+        return false;
+      }
+    }
+  }
+  return isPrivateOrReservedIp(remoteAddr);
+}
+
+/**
+ * Resolves the authoritative client IP for rate limiting and login throttling.
+ * Always returns `req.socket.remoteAddress` when `trust proxy` is disabled or when
+ * the immediate TCP peer is not a trusted reverse proxy.
+ */
+export function resolveClientIp(req: Request, app?: TrustProxyAppLike): string {
+  const remoteAddr = (req.socket?.remoteAddress || '').trim() || 'unknown';
+  const setting = getEffectiveTrustProxyForApp(app);
+  if (!setting || !isPeerTrustedForApp(req, setting, app)) {
+    return remoteAddr;
+  }
+  const hops = typeof setting === 'number' && Number.isInteger(setting) && setting >= 1 ? setting : 1;
+  const rawXff = typeof req.headers['x-forwarded-for'] === 'string' ? req.headers['x-forwarded-for'] : '';
+  const xffHop = extractTrustedProxyHeaderHop(rawXff, hops);
+  if (xffHop) {
+    const parsed = extractIpCandidate(xffHop);
+    if (parsed) return parsed;
+  }
+  const rawForwarded = typeof req.headers.forwarded === 'string' ? req.headers.forwarded : '';
+  const fwdHop = extractTrustedProxyHeaderHop(rawForwarded, hops);
+  if (fwdHop) {
+    for (const seg of fwdHop.split(';')) {
+      const eq = seg.indexOf('=');
+      if (eq <= 0) continue;
+      if (seg.slice(0, eq).trim().toLowerCase() === 'for') {
+        const parsed = extractIpCandidate(seg.slice(eq + 1));
+        if (parsed) return parsed;
+      }
+    }
+  }
+  return remoteAddr;
+}
+
 export interface ProxyHelpers {
   getEffectiveTrustProxySetting: () => boolean | number | string;
   isTrustProxyEnabled: () => boolean;
   getTrustProxyHops: () => number;
   isSocketFromTrustedProxy: (req: Request) => boolean;
+  getClientIp: (req: Request) => string;
   getTrustedForwardedHeader: (req: Request, headerName: 'x-forwarded-proto' | 'x-forwarded-host') => string;
   isHttpsRequest: (req: Request) => boolean;
   isServerVerifiedEmbeddedMode: (req?: Request) => boolean;
@@ -90,11 +177,7 @@ export interface ProxyHelpers {
 
 export function createProxyHelpers(app: Express): ProxyHelpers {
   function getEffectiveTrustProxySetting(): boolean | number | string {
-    const rawEnv = process.env.CARMEN_TRUST_PROXY;
-    if (rawEnv !== undefined && rawEnv.trim() !== '') {
-      return resolveTrustProxySetting(process.env);
-    }
-    return app.get('trust proxy') as boolean | number | string;
+    return getEffectiveTrustProxyForApp(app);
   }
 
   function isTrustProxyEnabled(): boolean {
@@ -110,25 +193,11 @@ export function createProxyHelpers(app: Express): ProxyHelpers {
   }
 
   function isSocketFromTrustedProxy(req: Request): boolean {
-    const setting = getEffectiveTrustProxySetting();
-    if (!setting) return false;
-    const remoteAddr = (req.socket?.remoteAddress || '').trim();
-    if (!remoteAddr) return false;
+    return isPeerTrustedForApp(req, getEffectiveTrustProxySetting(), app);
+  }
 
-    // When a specific IP/CIDR/subnet list is configured on Express, honor its compiled trust proxy fn
-    if (typeof setting === 'string' && setting === app.get('trust proxy')) {
-      const fn = app.get('trust proxy fn') as ((addr: string, i: number) => boolean) | undefined;
-      if (typeof fn === 'function') {
-        try {
-          return Boolean(fn(remoteAddr, 0));
-        } catch {
-          return false;
-        }
-      }
-    }
-
-    // Only trust proxy headers when the immediate TCP peer is a loopback, link-local, or private network proxy
-    return isPrivateOrReservedIp(remoteAddr);
+  function getClientIp(req: Request): string {
+    return resolveClientIp(req, app);
   }
 
   function getTrustedForwardedHeader(req: Request, headerName: 'x-forwarded-proto' | 'x-forwarded-host'): string {
@@ -233,6 +302,7 @@ export function createProxyHelpers(app: Express): ProxyHelpers {
     isTrustProxyEnabled,
     getTrustProxyHops,
     isSocketFromTrustedProxy,
+    getClientIp,
     getTrustedForwardedHeader,
     isHttpsRequest,
     isServerVerifiedEmbeddedMode,

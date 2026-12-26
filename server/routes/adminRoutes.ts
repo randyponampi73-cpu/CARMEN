@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import type { AuthMiddleware, AuthedRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/httpHelpers';
 import { adminRateLimiter } from '../middleware/rateLimiter';
+import { validateNewPassword } from '../security';
 import {
   adminResetUserPasswordAsync,
   deletePlatformProviderKeyAsync,
@@ -111,12 +112,13 @@ export function registerAdminRoutes(app: Express, deps: AdminRoutesDeps): void {
   app.post('/api/admin/users/:userId/reset-password', requireAdmin, asyncHandler(async (req: AuthedRequest, res) => {
     const targetUserId = String(req.params.userId || '').trim();
     const { newPassword } = req.body as { newPassword?: unknown };
-    if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 256) {
-      return res.status(400).json({ error: 'Kata sandi baru harus terdiri dari 8 hingga 256 karakter.' });
+    const pwCheck = validateNewPassword(newPassword);
+    if (!pwCheck.valid) {
+      return res.status(400).json({ error: pwCheck.error, code: pwCheck.code });
     }
     const result = await adminResetUserPasswordAsync({
       targetUserId,
-      newPassword,
+      newPassword: newPassword as string,
       actorUserId: req.user!.id,
       actorEmail: req.user!.email,
     });

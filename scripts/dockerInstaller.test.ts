@@ -42,6 +42,10 @@ test('docker-compose.yml enforces network isolation, non-root services, Chromium
   const appBlock = composeText.split(/\n {2}app:/)[1].split(/\n {2}remote-runner:/)[0];
   assert.doesNotMatch(appBlock, /PGSSLMODE:\s*\$\{PGSSLMODE:-disable\}/, 'app must not force PGSSLMODE:-disable for external DBs');
   assert.doesNotMatch(appBlock, /PGSSL_ALLOW_INSECURE_IN_PROD:\s*\$\{PGSSL_ALLOW_INSECURE_IN_PROD:-1\}/, 'app must not force insecure PGSSL in prod');
+  assert.match(appBlock, /CARMEN_TRUST_PROXY:\s*\$\{CARMEN_TRUST_PROXY:-1\}/, 'docker-compose app must default CARMEN_TRUST_PROXY to 1 behind Caddy');
+
+  const envExample = fs.readFileSync(path.join(REPO_ROOT, '.env.example'), 'utf8');
+  assert.match(envExample, /^CARMEN_TRUST_PROXY=0$/m, '.env.example must default CARMEN_TRUST_PROXY=0 for safe direct access');
 
   // Ensure Caddyfile does not clobber X-Forwarded-Host port via {host}
   const caddyfile = fs.readFileSync(path.join(REPO_ROOT, 'Caddyfile'), 'utf8');
@@ -146,6 +150,7 @@ test('carmen.sh env preparation is idempotent, sets 0600 permissions, preserves 
     assert.ok(prevSecret.length >= 64, 'PREVIEW_TOKEN_SECRET should be 64 hex chars');
     assert.equal(getVal('APP_URL'), 'http://localhost:19080');
     assert.equal(getVal('CARMEN_DB_DRIVER'), 'postgres');
+    assert.equal(getVal('CARMEN_TRUST_PROXY'), '1', 'fresh Docker .env must set CARMEN_TRUST_PROXY=1 behind Caddy');
     assert.ok(getVal('DATABASE_URL').startsWith('postgresql://carmen:'));
 
     // Secrets must NEVER appear in stdout or stderr
@@ -154,16 +159,19 @@ test('carmen.sh env preparation is idempotent, sets 0600 permissions, preserves 
     assert.ok(!combinedOutput.includes(encSecret), 'ENCRYPTION_SECRET leaked to output');
     assert.ok(!combinedOutput.includes(sessSecret), 'SESSION_SECRET leaked to output');
 
-    // Add a custom user provider key and re-run prepare_env_file: verify full idempotency & preservation
+    // Add a custom user provider key and explicit CARMEN_TRUST_PROXY=0, then re-run prepare_env_file
     fs.writeFileSync(
       envPath,
-      content1.replace(/^OPENAI_API_KEY=$/m, 'OPENAI_API_KEY=sk-user-preserved-custom-value'),
+      content1
+        .replace(/^OPENAI_API_KEY=$/m, 'OPENAI_API_KEY=sk-user-preserved-custom-value')
+        .replace(/^CARMEN_TRUST_PROXY=1$/m, 'CARMEN_TRUST_PROXY=0'),
       { mode: 0o600 }
     );
     const second = spawnSync('bash', ['-c', driverScript], { cwd: REPO_ROOT, encoding: 'utf8' });
     assert.equal(second.status, 0, `second prepare_env_file failed: ${second.stderr}`);
     const content2 = fs.readFileSync(envPath, 'utf8');
     assert.match(content2, /^OPENAI_API_KEY=sk-user-preserved-custom-value$/m, 'user API key must be preserved');
+    assert.match(content2, /^CARMEN_TRUST_PROXY=0$/m, 'explicit user CARMEN_TRUST_PROXY=0 must be preserved on rerun');
     assert.ok(content2.includes(`ENCRYPTION_SECRET=${encSecret}`), 'ENCRYPTION_SECRET must not rotate on reinstall');
     assert.ok(content2.includes(`SESSION_SECRET=${sessSecret}`), 'SESSION_SECRET must not rotate on reinstall');
     assert.ok(content2.includes(`POSTGRES_PASSWORD=${pgPass}`), 'POSTGRES_PASSWORD must not rotate on reinstall');
@@ -274,6 +282,11 @@ test('Windows PowerShell installer scripts (install.ps1, carmen.ps1) implement f
   assert.match(carmenPs1, /docker cp/, 'carmen.ps1 must use binary-safe docker cp for pg_dump/pg_restore');
   assert.match(carmenPs1, /SHA256/, 'carmen.ps1 must verify SHA-256 backup checksums');
   assert.match(carmenPs1, /ConfirmPurgeData/, 'carmen.ps1 must protect persistent volumes during uninstall');
+  assert.match(
+    carmenPs1,
+    /if \(\$createdFresh\) \{\s*Set-EnvValue "CARMEN_TRUST_PROXY" "1" \$EnvFile\s*\}/,
+    'carmen.ps1 must set CARMEN_TRUST_PROXY=1 for fresh Docker .env behind Caddy'
+  );
 });
 
 test('server/db/runMigrations.ts bootstraps and migrates PostgreSQL idempotently', async () => {

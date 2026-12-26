@@ -982,6 +982,77 @@ test('Stage 2A: compound command block messages explain shell operator and && ch
   assert.equal(validateSandboxCommand('ls && pwd && ls && pwd && ls').allowed, true);
 });
 
+test('Fase 0: validateNewPassword rejects common, leetspeak, sequential, repeated, and email-matching passwords', async () => {
+  const { validateNewPassword } = await import('./security');
+
+  const weakCases = [
+    'password123',
+    'Password123!',
+    'p@ssw0rd1',
+    '12345678',
+    '1234567890',
+    '987654321',
+    'qwerty123',
+    'qwertyuiop',
+    'asdfghjkl',
+    'admin1234',
+    'rahasia123',
+    'bismillah123',
+    'carmen2026',
+    'aaaaaaaa',
+    '11111111',
+    'abcdefgh',
+    'user.name@example.com',
+    'username',
+  ];
+  for (const pw of weakCases) {
+    const res = validateNewPassword(pw, {
+      email: pw === 'username' ? 'username@example.com' : 'user.name@example.com',
+    });
+    assert.equal(res.valid, false, `Expected weak password "${pw}" to be rejected`);
+    assert.equal(res.code, 'WEAK_OR_COMMON_PASSWORD');
+  }
+
+  const tooShort = validateNewPassword('A#9x');
+  assert.equal(tooShort.valid, false);
+  assert.equal(tooShort.code, 'PASSWORD_LENGTH_INVALID');
+
+  for (const strong of ['CarmenSec#2026!Qa', 'StrongPassword#2026', 'Kopi-Tubruk-Pagi-94!']) {
+    const res = validateNewPassword(strong, { email: 'owner@example.com' });
+    assert.equal(res.valid, true, `Expected strong password "${strong}" to pass, got: ${res.error}`);
+  }
+});
+
+test('Fase 0: loginChallenge solver produces valid SHA-256 PoW with both WebCrypto and pure-JS fallback', async () => {
+  const { issueLoginChallenge, verifyAndConsumeLoginChallengeAsync } = await import('./middleware/rateLimiter');
+  const { solveLoginChallenge, sha256BytesFallback } = await import('../src/lib/loginChallenge');
+
+  const expectedHash = crypto.createHash('sha256').update('abc:123').digest();
+  const fallbackHash = Buffer.from(sha256BytesFallback(new TextEncoder().encode('abc:123')));
+  assert.deepEqual(fallbackHash, expectedHash);
+
+  const prevDiff = process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY;
+  process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY = '8';
+  try {
+    const ch1 = issueLoginChallenge('pow1@example.com', 10);
+    const sol1 = await solveLoginChallenge(ch1, { forceFallback: true });
+    const v1 = await verifyAndConsumeLoginChallengeAsync('pow1@example.com', ch1.token, sol1);
+    assert.equal(v1.ok, true);
+    // Replay rejected
+    const replay = await verifyAndConsumeLoginChallengeAsync('pow1@example.com', ch1.token, sol1);
+    assert.equal(replay.ok, false);
+    assert.equal(replay.reason, 'replayed');
+
+    const ch2 = issueLoginChallenge('pow2@example.com', 10);
+    const sol2 = await solveLoginChallenge(ch2, { forceFallback: false });
+    const v2 = await verifyAndConsumeLoginChallengeAsync('pow2@example.com', ch2.token, sol2);
+    assert.equal(v2.ok, true);
+  } finally {
+    if (prevDiff === undefined) delete process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY;
+    else process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY = prevDiff;
+  }
+});
+
 
 
 

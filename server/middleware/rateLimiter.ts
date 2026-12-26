@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import type express from 'express';
 import type { Request } from 'express';
 import IORedis from 'ioredis';
 import { validateRedisConfiguration } from '../runtime/redisConfig';
-import { asyncHandler } from './httpHelpers';
+import { asyncHandler, resolveClientIp } from './httpHelpers';
 
 // Bounded per-category sliding/fixed-window rate limiters (with optional Redis atomic Lua sync & circuit-breaker)
 const MAX_RATE_BUCKET_ENTRIES = 10_000;
@@ -43,14 +44,187 @@ function getRateBucket(category: string): Map<string, { count: number; resetAt: 
   return bucket;
 }
 
-// Per-account + IP failed login throttle (10 failures / 15 min) plus distributed per-email cap (25 / 15 min)
+// Per-account + IP progressive backoff & single-use PoW challenge (never hard-locks the real owner)
 const LOGIN_FAILURE_WINDOW_MS = 15 * 60_000;
-const LOGIN_FAILURE_MAX_ATTEMPTS = 10;
-const LOGIN_EMAIL_GLOBAL_MAX_ATTEMPTS = 25;
+const LOGIN_BACKOFF_START_ATTEMPT = 4;
+const LOGIN_CHALLENGE_IP_THRESHOLD = 10;
+const LOGIN_CHALLENGE_EMAIL_THRESHOLD = 25;
+const LOGIN_CHALLENGE_TTL_MS = 120_000;
+const LOGIN_CHALLENGE_DOMAIN = 'carmen-login-challenge-v1';
+const EPHEMERAL_CHALLENGE_SECRET = crypto.randomBytes(32).toString('hex');
 const loginFailureBuckets = new Map<string, { count: number; resetAt: number }>();
+const usedLoginChallengeNonces = new Map<string, number>();
+
+export interface LoginChallengePayload {
+  token: string;
+  algorithm: 'sha256-pow';
+  salt: string;
+  difficulty: number;
+  expiresAt: string;
+}
+
+export interface LoginProtectionState {
+  ipFailCount: number;
+  emailFailCount: number;
+  challengeRequired: boolean;
+  backoffMs: number;
+  retryAfterSeconds: number;
+}
+
+function getLoginChallengeSecret(): string {
+  const configured =
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.PREVIEW_TOKEN_SECRET?.trim() ||
+    EPHEMERAL_CHALLENGE_SECRET;
+  return crypto
+    .createHash('sha256')
+    .update(`${LOGIN_CHALLENGE_DOMAIN}:${configured}`)
+    .digest('hex');
+}
+
+function getLoginBackoffBaseMs(): number {
+  const raw = process.env.CARMEN_LOGIN_BACKOFF_BASE_MS;
+  if (raw === undefined || raw.trim() === '') return 250;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return 250;
+  return Math.max(0, Math.min(2000, Math.floor(parsed)));
+}
+
+export function computeLoginBackoffMs(ipFailCount: number, emailFailCount: number): number {
+  const baseMs = getLoginBackoffBaseMs();
+  if (baseMs <= 0) return 0;
+  const effective = Math.max(ipFailCount, Math.floor(emailFailCount / 2));
+  if (effective < LOGIN_BACKOFF_START_ATTEMPT) return 0;
+  return Math.min(4000, baseMs * Math.pow(2, Math.min(4, effective - LOGIN_BACKOFF_START_ATTEMPT)));
+}
+
+function resolveChallengeDifficulty(failCount: number): number {
+  const rawOverride = process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY;
+  if (rawOverride !== undefined && rawOverride.trim() !== '') {
+    const parsed = Number(rawOverride);
+    if (Number.isFinite(parsed)) return Math.max(4, Math.min(20, Math.floor(parsed)));
+  }
+  const excess = Math.max(0, failCount - LOGIN_CHALLENGE_IP_THRESHOLD);
+  if (excess >= 10) return 16;
+  if (excess >= 5) return 14;
+  return 12;
+}
+
+function hashCanonicalEmailForChallenge(canonicalEmail: string): string {
+  return crypto.createHash('sha256').update(canonicalEmail.trim().toLowerCase()).digest('hex').slice(0, 24);
+}
+
+export function hasLeadingZeroBits(digest: Buffer, bits: number): boolean {
+  const fullBytes = Math.floor(bits / 8);
+  const remBits = bits % 8;
+  for (let i = 0; i < fullBytes; i += 1) {
+    if (digest[i] !== 0) return false;
+  }
+  if (remBits > 0) {
+    const mask = 0xff << (8 - remBits);
+    if ((digest[fullBytes] & mask) !== 0) return false;
+  }
+  return true;
+}
+
+export function issueLoginChallenge(canonicalEmail: string, failCount: number): LoginChallengePayload {
+  const jti = crypto.randomBytes(8).toString('hex');
+  const emailHash = hashCanonicalEmailForChallenge(canonicalEmail);
+  const salt = crypto.randomBytes(8).toString('hex');
+  const difficulty = resolveChallengeDifficulty(failCount);
+  const expMs = Date.now() + LOGIN_CHALLENGE_TTL_MS;
+  const payload = `${jti}.${emailHash}.${salt}.${difficulty}.${expMs}`;
+  const sig = crypto.createHmac('sha256', getLoginChallengeSecret()).update(payload).digest('base64url');
+  return {
+    token: `${payload}.${sig}`,
+    algorithm: 'sha256-pow',
+    salt,
+    difficulty,
+    expiresAt: new Date(expMs).toISOString(),
+  };
+}
+
+function pruneUsedLoginChallengeNonces(now: number): void {
+  if (usedLoginChallengeNonces.size < MAX_RATE_BUCKET_ENTRIES) return;
+  for (const [nonce, exp] of usedLoginChallengeNonces.entries()) {
+    if (exp <= now) usedLoginChallengeNonces.delete(nonce);
+  }
+  while (usedLoginChallengeNonces.size >= MAX_RATE_BUCKET_ENTRIES) {
+    const first = usedLoginChallengeNonces.keys().next().value;
+    if (first === undefined) break;
+    usedLoginChallengeNonces.delete(first);
+  }
+}
+
+export async function verifyAndConsumeLoginChallengeAsync(
+  canonicalEmail: string,
+  challengeToken: unknown,
+  challengeSolution: unknown
+): Promise<{ ok: boolean; reason?: string }> {
+  if (typeof challengeToken !== 'string' || typeof challengeSolution !== 'string') {
+    return { ok: false, reason: 'missing_challenge' };
+  }
+  const token = challengeToken.trim();
+  const solution = challengeSolution.trim();
+  if (!token || token.length > 512 || !solution || solution.length > 64) {
+    return { ok: false, reason: 'invalid_format' };
+  }
+  const parts = token.split('.');
+  if (parts.length !== 6) {
+    return { ok: false, reason: 'malformed_token' };
+  }
+  const [jti, emailHash, salt, diffRaw, expRaw, sig] = parts;
+  if (!/^[0-9a-f]{16}$/.test(jti) || !/^[0-9a-f]{24}$/.test(emailHash) || !/^[0-9a-f]{16}$/.test(salt)) {
+    return { ok: false, reason: 'malformed_fields' };
+  }
+  const difficulty = Number(diffRaw);
+  const expMs = Number(expRaw);
+  if (!Number.isInteger(difficulty) || difficulty < 4 || difficulty > 20 || !Number.isFinite(expMs)) {
+    return { ok: false, reason: 'invalid_params' };
+  }
+  const now = Date.now();
+  if (expMs <= now) {
+    return { ok: false, reason: 'expired' };
+  }
+  if (emailHash !== hashCanonicalEmailForChallenge(canonicalEmail)) {
+    return { ok: false, reason: 'email_mismatch' };
+  }
+  const payload = `${jti}.${emailHash}.${salt}.${diffRaw}.${expRaw}`;
+  const expectedSig = crypto.createHmac('sha256', getLoginChallengeSecret()).update(payload).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return { ok: false, reason: 'bad_signature' };
+  }
+  const digest = crypto.createHash('sha256').update(`${salt}:${solution}`).digest();
+  if (!hasLeadingZeroBits(digest, difficulty)) {
+    return { ok: false, reason: 'invalid_solution' };
+  }
+  const existingExp = usedLoginChallengeNonces.get(jti);
+  if (existingExp && existingExp > now) {
+    return { ok: false, reason: 'replayed' };
+  }
+  const ttlMs = Math.max(1000, expMs - now);
+  const redis = await getReadyRateLimitRedis();
+  if (redis) {
+    try {
+      const setRes = await redis.set(`carmen:loginpow:${jti}`, '1', 'PX', ttlMs, 'NX');
+      if (setRes !== 'OK') {
+        return { ok: false, reason: 'replayed' };
+      }
+    } catch (err) {
+      rateLimitRedisDegraded = true;
+      rateLimitRedisLastError = err instanceof Error ? err.message : String(err);
+      rateLimitRedisCooldownUntil = Date.now() + 15_000;
+    }
+  }
+  pruneUsedLoginChallengeNonces(now);
+  usedLoginChallengeNonces.set(jti, expMs);
+  return { ok: true };
+}
 
 function getLoginFailureKey(req: Request, canonicalEmail: string): string {
-  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const ip = resolveClientIp(req, req.app);
   return `${ip}::${canonicalEmail}`;
 }
 
@@ -58,7 +232,17 @@ function getEmailFailureKey(canonicalEmail: string): string {
   return `email::${canonicalEmail}`;
 }
 
-function incrementThrottleBucket(key: string, now: number): void {
+function getBucketCount(key: string, now: number): number {
+  const entry = loginFailureBuckets.get(key);
+  if (!entry) return 0;
+  if (entry.resetAt <= now) {
+    loginFailureBuckets.delete(key);
+    return 0;
+  }
+  return entry.count;
+}
+
+function incrementThrottleBucket(key: string, now: number): number {
   const entry = loginFailureBuckets.get(key);
   if (!entry || entry.resetAt <= now) {
     if (loginFailureBuckets.size >= MAX_RATE_BUCKET_ENTRIES) {
@@ -71,31 +255,28 @@ function incrementThrottleBucket(key: string, now: number): void {
       }
     }
     loginFailureBuckets.set(key, { count: 1, resetAt: now + LOGIN_FAILURE_WINDOW_MS });
-  } else {
-    entry.count += 1;
+    return 1;
   }
+  entry.count += 1;
+  return entry.count;
 }
 
 export function isLoginThrottled(req: Request, canonicalEmail: string): boolean {
   const now = Date.now();
-  const ipEntry = loginFailureBuckets.get(getLoginFailureKey(req, canonicalEmail));
-  if (ipEntry) {
-    if (ipEntry.resetAt <= now) loginFailureBuckets.delete(getLoginFailureKey(req, canonicalEmail));
-    else if (ipEntry.count >= LOGIN_FAILURE_MAX_ATTEMPTS) return true;
-  }
-  const emailKey = getEmailFailureKey(canonicalEmail);
-  const emailEntry = loginFailureBuckets.get(emailKey);
-  if (emailEntry) {
-    if (emailEntry.resetAt <= now) loginFailureBuckets.delete(emailKey);
-    else if (emailEntry.count >= LOGIN_EMAIL_GLOBAL_MAX_ATTEMPTS) return true;
-  }
-  return false;
+  const ipCount = getBucketCount(getLoginFailureKey(req, canonicalEmail), now);
+  const emailCount = getBucketCount(getEmailFailureKey(canonicalEmail), now);
+  return ipCount >= LOGIN_CHALLENGE_IP_THRESHOLD || emailCount >= LOGIN_CHALLENGE_EMAIL_THRESHOLD;
 }
 
-export function recordLoginFailure(req: Request, canonicalEmail: string): void {
+export function recordLoginFailure(req: Request, canonicalEmail: string): { ipFailCount: number; emailFailCount: number; backoffMs: number } {
   const now = Date.now();
-  incrementThrottleBucket(getLoginFailureKey(req, canonicalEmail), now);
-  incrementThrottleBucket(getEmailFailureKey(canonicalEmail), now);
+  const ipFailCount = incrementThrottleBucket(getLoginFailureKey(req, canonicalEmail), now);
+  const emailFailCount = incrementThrottleBucket(getEmailFailureKey(canonicalEmail), now);
+  return {
+    ipFailCount,
+    emailFailCount,
+    backoffMs: computeLoginBackoffMs(ipFailCount, emailFailCount),
+  };
 }
 
 export function clearLoginFailures(req: Request, canonicalEmail: string): void {
@@ -153,41 +334,71 @@ async function getReadyRateLimitRedis(): Promise<IORedis | null> {
   }
 }
 
-export async function isLoginThrottledAsync(req: Request, canonicalEmail: string): Promise<boolean> {
-  if (isLoginThrottled(req, canonicalEmail)) return true;
+export async function getLoginProtectionStateAsync(
+  req: Request,
+  canonicalEmail: string
+): Promise<LoginProtectionState> {
+  const now = Date.now();
+  let ipFailCount = getBucketCount(getLoginFailureKey(req, canonicalEmail), now);
+  let emailFailCount = getBucketCount(getEmailFailureKey(canonicalEmail), now);
   const redis = await getReadyRateLimitRedis();
-  if (!redis) return false;
-  try {
-    const ipKey = `carmen:loginfail:${getLoginFailureKey(req, canonicalEmail)}`;
-    const emailKey = `carmen:loginfail:${getEmailFailureKey(canonicalEmail)}`;
-    const [ipRaw, emailRaw] = await redis.mget(ipKey, emailKey);
-    const ipCount = Number(ipRaw || 0);
-    const emailCount = Number(emailRaw || 0);
-    return ipCount >= LOGIN_FAILURE_MAX_ATTEMPTS || emailCount >= LOGIN_EMAIL_GLOBAL_MAX_ATTEMPTS;
-  } catch (err) {
-    rateLimitRedisDegraded = true;
-    rateLimitRedisLastError = err instanceof Error ? err.message : String(err);
-    rateLimitRedisCooldownUntil = Date.now() + 15_000;
-    return false;
+  if (redis) {
+    try {
+      const ipKey = `carmen:loginfail:${getLoginFailureKey(req, canonicalEmail)}`;
+      const emailKey = `carmen:loginfail:${getEmailFailureKey(canonicalEmail)}`;
+      const [ipRaw, emailRaw] = await redis.mget(ipKey, emailKey);
+      ipFailCount = Math.max(ipFailCount, Number(ipRaw || 0));
+      emailFailCount = Math.max(emailFailCount, Number(emailRaw || 0));
+    } catch (err) {
+      rateLimitRedisDegraded = true;
+      rateLimitRedisLastError = err instanceof Error ? err.message : String(err);
+      rateLimitRedisCooldownUntil = Date.now() + 15_000;
+    }
   }
+  const backoffMs = computeLoginBackoffMs(ipFailCount, emailFailCount);
+  const challengeRequired =
+    ipFailCount >= LOGIN_CHALLENGE_IP_THRESHOLD || emailFailCount >= LOGIN_CHALLENGE_EMAIL_THRESHOLD;
+  const retryAfterSeconds = Math.max(1, Math.min(30, Math.ceil(backoffMs / 1000) || 1));
+  return {
+    ipFailCount,
+    emailFailCount,
+    challengeRequired,
+    backoffMs,
+    retryAfterSeconds,
+  };
 }
 
-export async function recordLoginFailureAsync(req: Request, canonicalEmail: string): Promise<void> {
-  recordLoginFailure(req, canonicalEmail);
+export async function isLoginThrottledAsync(req: Request, canonicalEmail: string): Promise<boolean> {
+  return (await getLoginProtectionStateAsync(req, canonicalEmail)).challengeRequired;
+}
+
+export async function recordLoginFailureAsync(
+  req: Request,
+  canonicalEmail: string
+): Promise<{ ipFailCount: number; emailFailCount: number; backoffMs: number }> {
+  let { ipFailCount, emailFailCount } = recordLoginFailure(req, canonicalEmail);
   const redis = await getReadyRateLimitRedis();
-  if (!redis) return;
-  try {
-    const ipKey = `carmen:loginfail:${getLoginFailureKey(req, canonicalEmail)}`;
-    const emailKey = `carmen:loginfail:${getEmailFailureKey(canonicalEmail)}`;
-    await Promise.all([
-      redis.eval(RATE_LIMIT_INCR_LUA, 1, ipKey, String(LOGIN_FAILURE_WINDOW_MS)),
-      redis.eval(RATE_LIMIT_INCR_LUA, 1, emailKey, String(LOGIN_FAILURE_WINDOW_MS)),
-    ]);
-  } catch (err) {
-    rateLimitRedisDegraded = true;
-    rateLimitRedisLastError = err instanceof Error ? err.message : String(err);
-    rateLimitRedisCooldownUntil = Date.now() + 15_000;
+  if (redis) {
+    try {
+      const ipKey = `carmen:loginfail:${getLoginFailureKey(req, canonicalEmail)}`;
+      const emailKey = `carmen:loginfail:${getEmailFailureKey(canonicalEmail)}`;
+      const [redisIp, redisEmail] = await Promise.all([
+        redis.eval(RATE_LIMIT_INCR_LUA, 1, ipKey, String(LOGIN_FAILURE_WINDOW_MS)),
+        redis.eval(RATE_LIMIT_INCR_LUA, 1, emailKey, String(LOGIN_FAILURE_WINDOW_MS)),
+      ]);
+      ipFailCount = Math.max(ipFailCount, Number(redisIp || 0));
+      emailFailCount = Math.max(emailFailCount, Number(redisEmail || 0));
+    } catch (err) {
+      rateLimitRedisDegraded = true;
+      rateLimitRedisLastError = err instanceof Error ? err.message : String(err);
+      rateLimitRedisCooldownUntil = Date.now() + 15_000;
+    }
   }
+  return {
+    ipFailCount,
+    emailFailCount,
+    backoffMs: computeLoginBackoffMs(ipFailCount, emailFailCount),
+  };
 }
 
 export async function clearLoginFailuresAsync(req: Request, canonicalEmail: string): Promise<void> {
@@ -208,6 +419,7 @@ export function resetRateLimitsForTest(): void {
     bucket.clear();
   }
   loginFailureBuckets.clear();
+  usedLoginChallengeNonces.clear();
   rateLimitRedisCooldownUntil = 0;
   rateLimitRedisDegraded = false;
   rateLimitRedisLastError = null;
@@ -328,7 +540,10 @@ export function createCategoryRateLimiter(options: {
     const now = Date.now();
     const baseMax = options.getMax();
     const authedUserId = (req as Request & { user?: { id?: string } }).user?.id;
-    const subjectKey = options.keyBy === 'userOrIp' && authedUserId ? `u:${authedUserId}` : `ip:${req.ip || 'local'}`;
+    const subjectKey =
+      options.keyBy === 'userOrIp' && authedUserId
+        ? `u:${authedUserId}`
+        : `ip:${resolveClientIp(req, req.app)}`;
 
     let count: number;
     let resetAt: number;

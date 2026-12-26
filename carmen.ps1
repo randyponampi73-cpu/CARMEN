@@ -524,6 +524,11 @@ function Initialize-EnvFile {
     }
   }
 
+  # Docker Compose runs the app behind Caddy reverse proxy (1 trusted hop)
+  if ($createdFresh) {
+    Set-EnvValue "CARMEN_TRUST_PROXY" "1" $EnvFile
+  }
+
   if ($WithRedis) {
     if ([string]::IsNullOrWhiteSpace((Read-EnvValue "REDIS_URL" $EnvFile))) {
       Set-EnvValue "REDIS_URL" "redis://redis:6379" $EnvFile

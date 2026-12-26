@@ -12,7 +12,7 @@ test.before(async () => {
   baseUrl = await harness.start();
   await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123', name: 'Alice' },
+    body: { email: 'alice@example.com', password: 'CarmenPreview#2026!Qa', name: 'Alice' },
   });
 });
 
@@ -25,7 +25,7 @@ test('Preview pipeline handles HTML, React/Vite+Tailwind, assets/fonts, CSP, err
 
   const loginA = await apiJson('/api/auth/login', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123' },
+    body: { email: 'alice@example.com', password: 'CarmenPreview#2026!Qa' },
   });
   const tokenA = loginA.cookieToken;
 
@@ -108,7 +108,9 @@ test('Preview pipeline handles HTML, React/Vite+Tailwind, assets/fonts, CSP, err
 
   // Cloud Run HTTPS behind nginx proxy (X-Forwarded-Host non-local + APP_URL=https:// + X-Forwarded-Proto=http)
   const prevAppUrl = process.env.APP_URL;
+  const prevTrustProxy = process.env.CARMEN_TRUST_PROXY;
   process.env.APP_URL = 'https://carmen-cloudrun.example.run.app';
+  process.env.CARMEN_TRUST_PROXY = '1';
   try {
     const proxiedRes = await fetch(`${baseUrl}/preview/${projectId}/`, {
       headers: {
@@ -126,6 +128,8 @@ test('Preview pipeline handles HTML, React/Vite+Tailwind, assets/fonts, CSP, err
   } finally {
     if (prevAppUrl === undefined) delete process.env.APP_URL;
     else process.env.APP_URL = prevAppUrl;
+    if (prevTrustProxy === undefined) delete process.env.CARMEN_TRUST_PROXY;
+    else process.env.CARMEN_TRUST_PROXY = prevTrustProxy;
   }
 
   const pHeaders = { 'X-Carmen-Preview-Token': pToken };
@@ -366,7 +370,7 @@ test('Multi-tenant upgrades: preview sleep/wake lifecycle and isolated DB schema
 
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'multitenant@example.com', password: 'password123', name: 'Tenant User' },
+    body: { email: 'multitenant@example.com', password: 'CarmenPreview#2026!Qa', name: 'Tenant User' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -477,7 +481,7 @@ test('Full-stack project (client/index.html + server/index.ts + schema.sql) reso
 
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'fullstack@example.com', password: 'password123', name: 'Fullstack Dev' },
+    body: { email: 'fullstack@example.com', password: 'CarmenPreview#2026!Qa', name: 'Fullstack Dev' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -583,14 +587,14 @@ test('Full-stack backend runtime executes TS backend in OS isolation, serves pre
   // Register User A & User B
   const regA = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'backend-a@example.com', password: 'password123', name: 'Backend Owner A' },
+    body: { email: 'backend-a@example.com', password: 'CarmenPreview#2026!Qa', name: 'Backend Owner A' },
   });
   assert.equal(regA.status, 201);
   const tokenA = regA.cookieToken;
 
   const regB = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'backend-b@example.com', password: 'password123', name: 'Backend Owner B' },
+    body: { email: 'backend-b@example.com', password: 'CarmenPreview#2026!Qa', name: 'Backend Owner B' },
   });
   assert.equal(regB.status, 201);
   const tokenB = regB.cookieToken;
@@ -860,7 +864,7 @@ test('Preview security: rejects URL/query tokens, blocks malicious outbound CSP 
   resetRateLimitsForTest();
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'previewsec@example.com', password: 'password123', name: 'Preview Sec' },
+    body: { email: 'previewsec@example.com', password: 'CarmenPreview#2026!Qa', name: 'Preview Sec' },
   });
   assert.equal(reg.status, 201);
   const authToken = reg.cookieToken;
@@ -925,14 +929,14 @@ test('Internal Preview Engine Repair: proxy origin/CSP/base alignment, code-spli
 
   const userA = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'preview-repair-a@example.com', password: 'password123', name: 'Preview Repair A' },
+    body: { email: 'preview-repair-a@example.com', password: 'CarmenPreview#2026!Qa', name: 'Preview Repair A' },
   });
   assert.equal(userA.status, 201);
   const tokenA = userA.cookieToken;
 
   const userB = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'preview-repair-b@example.com', password: 'password123', name: 'Preview Repair B' },
+    body: { email: 'preview-repair-b@example.com', password: 'CarmenPreview#2026!Qa', name: 'Preview Repair B' },
   });
   assert.equal(userB.status, 201);
   const tokenB = userB.cookieToken;
@@ -1172,7 +1176,7 @@ test('Backend rejects encoded /preview/* traversal, isolates /api/* from preview
   const email = `p0-bridge-${Date.now()}@example.com`;
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email, password: 'Password123!', name: 'P0 Bridge Auditor' },
+    body: { email, password: 'CarmenPreview#2026!Qa', name: 'P0 Bridge Auditor' },
   });
   assert.equal(reg.status, 201);
   assert.ok(reg.cookieToken);
@@ -1347,7 +1351,7 @@ test('Fresh full-stack todo project starts cleanly on first backend/start via au
   // 2) End-to-end HTTP verification: brand new full-stack todo template starts on FIRST backend/start with zero manual install
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: `todo-autostart-${Date.now()}@example.com`, password: 'Password123!@#', name: 'AutoStart Tester' },
+    body: { email: `todo-autostart-${Date.now()}@example.com`, password: 'CarmenPreview#2026!Qa', name: 'AutoStart Tester' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -1419,7 +1423,7 @@ test('Preview CSP preserves non-default external port from X-Forwarded-Host and 
   try {
     const reg = await apiJson('/api/auth/register', {
       method: 'POST',
-      body: { email: 'preview-port@example.com', password: 'Password123!', name: 'Preview Port Tester' },
+      body: { email: 'preview-port@example.com', password: 'CarmenPreview#2026!Qa', name: 'Preview Port Tester' },
     });
     assert.equal(reg.status, 201);
     const token = reg.cookieToken;

@@ -546,3 +546,140 @@ test('Stage 5 integration: server-verified approval flow, free-mode manual ask, 
     await harness.stop();
   }
 });
+
+test('Fase 0 integration: build_project with missing node_modules respects ask/auto permission mode', async () => {
+  const prevOffline = process.env.CARMEN_SANDBOX_OFFLINE_ONLY;
+  process.env.CARMEN_SANDBOX_OFFLINE_ONLY = '0';
+  const harness = await createApiIntegrationHarness('build_missing_deps_perm');
+  try {
+    await harness.start();
+    const { asyncDb } = await import('../db');
+    const { hashPassword } = await import('../security');
+    const { runAgentTurn } = await import('./orchestrator');
+
+    await asyncDb.run(
+      `INSERT INTO users (id, email, email_canonical, password_hash, name, role, is_active) VALUES (?, ?, ?, ?, ?, 'user', TRUE)`,
+      'usr_f0_perm',
+      'f0perm@example.com',
+      'f0perm@example.com',
+      hashPassword('CarmenF0#2026!Qa'),
+      'F0 Perm'
+    );
+    await asyncDb.run(
+      `INSERT INTO projects (id, user_id, name, type, stack, rules, apk_config_json, permission_mode) VALUES (?, ?, ?, 'web', 'react', '', '{}', 'ask')`,
+      'prj_f0_perm',
+      'usr_f0_perm',
+      'F0 Missing Deps Proj'
+    );
+    await asyncDb.run(
+      `INSERT INTO project_files (id, project_id, path, content, hash, updated_at) VALUES (?, ?, 'package.json', ?, 'h_pkg', ?)`,
+      `pf_${crypto.randomUUID()}`,
+      'prj_f0_perm',
+      JSON.stringify({ name: 'f0-app', scripts: { build: 'vite build' }, devDependencies: { vite: '^8.3.0' } }),
+      new Date().toISOString()
+    );
+
+    const login = await harness.apiJson('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'f0perm@example.com', password: 'CarmenF0#2026!Qa' },
+    });
+    assert.equal(login.status, 200);
+    const cookie = `carmen_session=${login.cookieToken}`;
+
+    const makeBuildAdapter = (): ProviderAdapter => {
+      let step = 0;
+      return {
+        id: 'openai',
+        capabilities: () => ({ toolCalling: 'yes', vision: 'no', maxContext: 128_000, maxOutput: 32_768 }),
+        async testConnection() {
+          return { ok: true, message: 'ok' };
+        },
+        async listModels() {
+          return [];
+        },
+        async *chatStream(): AsyncIterable<StreamEvent> {
+          step += 1;
+          if (step === 1) {
+            yield { type: 'tool_call', id: 'tc_build_f0', name: 'build_project', arguments: {} };
+            yield { type: 'done' };
+            return;
+          }
+          yield { type: 'text_delta', text: 'Selesai.' };
+          yield { type: 'done' };
+        },
+      };
+    };
+
+    const dummyConfig = {
+      providerKeyId: 'k_f0',
+      provider: 'openai' as const,
+      label: 'Test',
+      apiKey: 'sk-test-dummy-123456',
+      tierDeclared: 'free' as const,
+    };
+
+    // 1) In 'ask' mode: prompts approval for install_dependencies; denying returns DEPENDENCIES_MISSING (not security violation)
+    let capturedReq: PermissionRequestEvent | null = null;
+    let ready!: () => void;
+    const readyPromise = new Promise<void>((r) => {
+      ready = r;
+    });
+    const askTurn = runAgentTurn({
+      projectId: 'prj_f0_perm',
+      userId: 'usr_f0_perm',
+      prompt: 'build aplikasi',
+      mode: 'build',
+      adapterConfig: dummyConfig,
+      modelId: 'mock-model',
+      adapterOverride: makeBuildAdapter(),
+      autoVerifyAfterMutation: false,
+      emit: (event, payload) => {
+        if (event === 'permission_request') {
+          capturedReq = payload as PermissionRequestEvent;
+          ready();
+        }
+      },
+    });
+    await readyPromise;
+    assert.ok(capturedReq);
+    const reqEv = capturedReq as PermissionRequestEvent;
+    assert.equal(reqEv.tool, 'install_dependencies');
+
+    const denyRes = await harness.apiJson('/api/projects/prj_f0_perm/chat/approval', {
+      method: 'POST',
+      cookie,
+      body: { approvalId: reqEv.approvalId, decision: 'deny' },
+    });
+    assert.equal(denyRes.status, 200);
+    const askMsg = await askTurn;
+    const buildEvent = askMsg.toolEvents.find((ev) => ev.tool === 'build_project');
+    assert.ok(buildEvent);
+    assert.equal(buildEvent.status, 'error');
+    assert.match(buildEvent.detail || '', /DEPENDENCIES_MISSING/);
+    assert.equal(/penolakan izin\/keamanan berulang/i.test(askMsg.content), false);
+
+    // 2) In 'auto' mode: does NOT emit permission_request (attempts automatic install directly)
+    await asyncDb.run(`UPDATE projects SET permission_mode = 'auto' WHERE id = 'prj_f0_perm'`);
+    let autoPrompted = false;
+    const autoTurn = await runAgentTurn({
+      projectId: 'prj_f0_perm',
+      userId: 'usr_f0_perm',
+      prompt: 'build aplikasi auto',
+      mode: 'build',
+      adapterConfig: dummyConfig,
+      modelId: 'mock-model',
+      adapterOverride: makeBuildAdapter(),
+      autoVerifyAfterMutation: false,
+      emit: (event) => {
+        if (event === 'permission_request') autoPrompted = true;
+      },
+    });
+    assert.equal(autoPrompted, false, 'auto mode must not prompt for install_dependencies');
+    const autoBuildEvent = autoTurn.toolEvents.find((ev) => ev.tool === 'build_project');
+    assert.ok(autoBuildEvent);
+  } finally {
+    if (prevOffline === undefined) delete process.env.CARMEN_SANDBOX_OFFLINE_ONLY;
+    else process.env.CARMEN_SANDBOX_OFFLINE_ONLY = prevOffline;
+    await harness.stop();
+  }
+});

@@ -22,7 +22,7 @@ test('Auth security: register, login, logout invalidation, magic-link no-takeove
 
   const regA = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123', name: 'Alice' },
+    body: { email: 'alice@example.com', password: 'CarmenInteg#2026!Qa', name: 'Alice' },
   });
   assert.equal(regA.status, 201);
   assert.equal(regA.json.sessionToken, undefined, 'S4: sessionToken must not be returned in JSON by default');
@@ -97,13 +97,13 @@ test('Authorization & IDOR protection: User B is blocked from User A projects, k
 
   const loginA = await apiJson('/api/auth/login', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123' },
+    body: { email: 'alice@example.com', password: 'CarmenInteg#2026!Qa' },
   });
   const tokenA = loginA.cookieToken;
 
   const regB = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'bob@example.com', password: 'password123', name: 'Bob' },
+    body: { email: 'bob@example.com', password: 'CarmenInteg#2026!Qa', name: 'Bob' },
   });
   const tokenB = regB.cookieToken;
 
@@ -242,7 +242,7 @@ test('Real sandbox execution runs real node commands and strips host secrets fro
 
   const loginA = await apiJson('/api/auth/login', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123' },
+    body: { email: 'alice@example.com', password: 'CarmenInteg#2026!Qa' },
   });
   const tokenA = loginA.cookieToken;
 
@@ -308,7 +308,7 @@ test('ZIP export excludes secrets/env and scrubs embedded API keys', async () =>
 
   const loginA = await apiJson('/api/auth/login', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123' },
+    body: { email: 'alice@example.com', password: 'CarmenInteg#2026!Qa' },
   });
   const tokenA = loginA.cookieToken;
 
@@ -347,7 +347,7 @@ test('Dedicated Coarena AI provider CRUD, sandbox-status, and preview-error repo
 
   const loginA = await apiJson('/api/auth/login', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123' },
+    body: { email: 'alice@example.com', password: 'CarmenInteg#2026!Qa' },
   });
   const tokenA = loginA.cookieToken;
 
@@ -477,7 +477,7 @@ test('Unrestricted platform .env fallback, BYOK priority, and in-place BYOK key 
     // 1) User without platform env or BYOK has 0 keys
     const regNoKey = await apiJson('/api/auth/register', {
       method: 'POST',
-      body: { email: 'nokey-fallback@example.com', password: 'password123', name: 'No Key' },
+      body: { email: 'nokey-fallback@example.com', password: 'CarmenInteg#2026!Qa', name: 'No Key' },
     });
     assert.equal(regNoKey.status, 201);
     const token = regNoKey.cookieToken;
@@ -553,7 +553,7 @@ test('Version restore creates an automatic pre-restore backup snapshot before ov
 
   const loginA = await apiJson('/api/auth/login', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123' },
+    body: { email: 'alice@example.com', password: 'CarmenInteg#2026!Qa' },
   });
   const tokenA = loginA.cookieToken;
 
@@ -616,7 +616,7 @@ test('Custom-PK queryTable, Sec-Fetch-Site CSRF, and JSON /api/* 404', async () 
 
   const loginA = await apiJson('/api/auth/login', {
     method: 'POST',
-    body: { email: 'alice@example.com', password: 'password123' },
+    body: { email: 'alice@example.com', password: 'CarmenInteg#2026!Qa' },
   });
   const tokenA = loginA.cookieToken;
 
@@ -673,7 +673,7 @@ test('ZIP importer extracts 160+ files with wrapper stripping, binary woff2 font
 
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'zipimport@example.com', password: 'password123', name: 'Zip Importer' },
+    body: { email: 'zipimport@example.com', password: 'CarmenInteg#2026!Qa', name: 'Zip Importer' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -808,7 +808,7 @@ test('Automatic dependency installation selects npm/bun, deduplicates runs, and 
 
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'depinstaller@example.com', password: 'password123', name: 'Dep Tester' },
+    body: { email: 'depinstaller@example.com', password: 'CarmenInteg#2026!Qa', name: 'Dep Tester' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -921,7 +921,7 @@ test('Corrupt DB JSON resilience, disk binary ZIP export, template XSS escaping,
 
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'groupe-audit@example.com', password: 'password123', name: 'Group E User' },
+    body: { email: 'groupe-audit@example.com', password: 'CarmenInteg#2026!Qa', name: 'Group E User' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -1008,7 +1008,7 @@ test('Corrupt DB JSON resilience, disk binary ZIP export, template XSS escaping,
   const delAccRes = await apiJson('/api/auth/account', {
     method: 'DELETE',
     token,
-    body: { password: 'password123' },
+    body: { password: 'CarmenInteg#2026!Qa' },
   });
   assert.equal(delAccRes.status, 200);
   assert.equal(fs.existsSync(sandboxProjectRoot), false);
@@ -1020,7 +1020,7 @@ test('Canonical Gmail deduplication blocks repeat registration while allowing ca
   // 1) Register with dotted Gmail address
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'carmen.tester.one@gmail.com', password: 'password123', name: 'Gmail User' },
+    body: { email: 'carmen.tester.one@gmail.com', password: 'CarmenInteg#2026!Qa', name: 'Gmail User' },
   });
   assert.equal(reg.status, 201);
   const userId = String((reg.json.user as { id: string }).id);
@@ -1040,7 +1040,7 @@ test('Canonical Gmail deduplication blocks repeat registration while allowing ca
   for (const loginVariant of ['carmentesterone@gmail.com', 'Carmen.Tester.One@googlemail.com']) {
     const loginRes = await apiJson('/api/auth/login', {
       method: 'POST',
-      body: { email: loginVariant, password: 'password123' },
+      body: { email: loginVariant, password: 'CarmenInteg#2026!Qa' },
     });
     assert.equal(loginRes.status, 200, `Expected 200 login for ${loginVariant}, got ${loginRes.status}`);
     assert.equal((loginRes.json.user as { id: string }).id, userId);
@@ -1103,6 +1103,9 @@ test('Canonical Gmail deduplication blocks repeat registration while allowing ca
 
 test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), enables SameSite=None; Partitioned only when CARMEN_EMBEDDED=1, and scopes /api/activity + deployments', async () => {
   resetRateLimitsForTest();
+  const prevTrustProxy = process.env.CARMEN_TRUST_PROXY;
+  process.env.CARMEN_TRUST_PROXY = '1';
+  try {
 
   // 1) Default non-embedded HTTPS request -> SameSite=Lax, no Partitioned, no sessionToken in JSON
   const regRes = await fetch(`${baseUrl}/api/auth/register`, {
@@ -1113,7 +1116,7 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
     },
     body: JSON.stringify({
       email: 'session.activity.usera@gmail.com',
-      password: 'password123',
+      password: 'CarmenInteg#2026!Qa',
       name: 'User A',
     }),
   });
@@ -1151,7 +1154,7 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
       },
       body: JSON.stringify({
         email: 'session.activity.usera@gmail.com',
-        password: 'password123',
+        password: 'CarmenInteg#2026!Qa',
       }),
     });
     assert.equal(embLogin.status, 200);
@@ -1179,7 +1182,7 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
       },
       body: JSON.stringify({
         email: 'session.activity.usera@gmail.com',
-        password: 'password123',
+        password: 'CarmenInteg#2026!Qa',
       }),
     });
     assert.equal(aisLogin.status, 200);
@@ -1199,7 +1202,7 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
       },
       body: JSON.stringify({
         email: 'session.activity.usera@gmail.com',
-        password: 'password123',
+        password: 'CarmenInteg#2026!Qa',
       }),
     });
     assert.equal(disabledLogin.status, 200);
@@ -1229,7 +1232,7 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
       },
       body: JSON.stringify({
         email: 'session.activity.usera@gmail.com',
-        password: 'password123',
+        password: 'CarmenInteg#2026!Qa',
       }),
     });
     assert.equal(httpLanLogin.status, 200);
@@ -1258,7 +1261,7 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
       },
       body: JSON.stringify({
         email: 'session.activity.usera@gmail.com',
-        password: 'password123',
+        password: 'CarmenInteg#2026!Qa',
       }),
     });
     assert.equal(iframeLogin.status, 200);
@@ -1291,7 +1294,7 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
       },
       body: JSON.stringify({
         email: 'session.activity.usera@gmail.com',
-        password: 'password123',
+        password: 'CarmenInteg#2026!Qa',
       }),
     });
     assert.equal(scfLogin.status, 200);
@@ -1328,7 +1331,7 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
 
   const userBReg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'session.activity.userb@gmail.com', password: 'password123', name: 'User B' },
+    body: { email: 'session.activity.userb@gmail.com', password: 'CarmenInteg#2026!Qa', name: 'User B' },
   });
   assert.equal(userBReg.status, 201);
   const tokenB = userBReg.cookieToken;
@@ -1371,6 +1374,10 @@ test('Session cookie defaults to SameSite=Lax (no Partitioned/sessionToken), ena
   assert.equal(afterLogoutRes.status, 200);
   const afterLogoutJson = (await afterLogoutRes.json()) as { user: unknown };
   assert.equal(afterLogoutJson.user, null);
+  } finally {
+    if (prevTrustProxy === undefined) delete process.env.CARMEN_TRUST_PROXY;
+    else process.env.CARMEN_TRUST_PROXY = prevTrustProxy;
+  }
 });
 
 test('ZIP importer rejects symlinks and oversized file counts without creating orphaned project rows', async () => {
@@ -1378,7 +1385,7 @@ test('ZIP importer rejects symlinks and oversized file counts without creating o
 
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'ziphardening@example.com', password: 'password123', name: 'Zip Hardener' },
+    body: { email: 'ziphardening@example.com', password: 'CarmenInteg#2026!Qa', name: 'Zip Hardener' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;

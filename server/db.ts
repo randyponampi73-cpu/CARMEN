@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { LazyPostgresAsyncDbClient, PostgresAsyncDbClient, type AsyncDbClient } from './db/client';
-import { getDatabaseDriverStatus, parsePostgresConfig, type CarmenDbDriver } from './db/postgres';
+import { formatPostgresSslError, getDatabaseDriverStatus, parsePostgresConfig, type CarmenDbDriver } from './db/postgres';
 import { bootstrapPostgresDatabase } from './db/postgresMigrations';
 import { createRepositories } from './db/repositories';
 import { hashPassword, sha256 } from './security';
@@ -78,7 +78,13 @@ export async function initDatabaseAsync(): Promise<void> {
   })().catch((err) => {
     dbInitPromise = null;
     dbInitUrl = null;
-    throw err;
+    throw formatPostgresSslError(err, (() => {
+      try {
+        return parsePostgresConfig(process.env)?.sslMode;
+      } catch {
+        return undefined;
+      }
+    })());
   });
   return await dbInitPromise;
 }

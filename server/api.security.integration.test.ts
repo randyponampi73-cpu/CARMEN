@@ -24,7 +24,7 @@ test('Ephemeral local-only models endpoint and shared-key daily request/token/co
   try {
     const reg = await apiJson('/api/auth/register', {
       method: 'POST',
-      body: { email: 'fase4quota@example.com', password: 'password123', name: 'Fase4 Quota' },
+      body: { email: 'fase4quota@example.com', password: 'CarmenSec#2026!Qa', name: 'Fase4 Quota' },
     });
     assert.equal(reg.status, 201);
     const token = reg.cookieToken;
@@ -128,7 +128,7 @@ test('Per-category rate limiter emits X-RateLimit-* + Retry-After headers and pr
   resetRateLimitsForTest();
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'phase5sec@example.com', password: 'password123', name: 'Phase5 Sec' },
+    body: { email: 'phase5sec@example.com', password: 'CarmenSec#2026!Qa', name: 'Phase5 Sec' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -206,7 +206,7 @@ test('/api/health exposes rateLimiter & DB TLS metadata to authed users, JSON nu
 
   const regHealth = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'health-auditor@example.com', password: 'password123', name: 'Health Auditor' },
+    body: { email: 'health-auditor@example.com', password: 'CarmenSec#2026!Qa', name: 'Health Auditor' },
   });
   assert.equal(regHealth.status, 201);
   const healthToken = regHealth.cookieToken;
@@ -248,7 +248,7 @@ test('Security hardening: CSRF bearer/cookie precedence, protected env var rejec
 
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'hardening@example.com', password: 'password123', name: 'Hardening User' },
+    body: { email: 'hardening@example.com', password: 'CarmenSec#2026!Qa', name: 'Hardening User' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -297,26 +297,47 @@ test('Security hardening: CSRF bearer/cookie precedence, protected env var rejec
   });
   assert.equal(okEnv.status, 201);
 
-  // 3) HTTPS preview session cookie MUST include SameSite=None, Secure, and Partitioned for third-party iframes
+  // 3) Direct access (CARMEN_TRUST_PROXY unset) MUST ignore spoofed X-Forwarded-Proto
   const pTokRes = await apiJson(`/api/projects/${projectId}/preview-token`, {
     token,
   });
   assert.equal(pTokRes.status, 200);
   const previewToken = String(pTokRes.json.token);
 
-  const httpsSessionRes = await fetch(`${baseUrl}/preview/${projectId}/session`, {
+  const directSpoofRes = await fetch(`${baseUrl}/preview/${projectId}/session`, {
     method: 'POST',
     headers: {
       'X-Carmen-Preview-Token': previewToken,
       'X-Forwarded-Proto': 'https',
     },
   });
-  assert.equal(httpsSessionRes.status, 200);
-  const setCookie = httpsSessionRes.headers.get('set-cookie') || '';
-  assert.match(setCookie, /SameSite=None/i);
-  assert.match(setCookie, /Secure/i);
-  assert.match(setCookie, /Partitioned/i);
-  assert.match(setCookie, /HttpOnly/i);
+  assert.equal(directSpoofRes.status, 200);
+  const directSetCookie = directSpoofRes.headers.get('set-cookie') || '';
+  assert.match(directSetCookie, /SameSite=Lax/i);
+  assert.doesNotMatch(directSetCookie, /SameSite=None/i);
+
+  // Behind a trusted reverse proxy (CARMEN_TRUST_PROXY=1), HTTPS preview session cookie
+  // MUST include SameSite=None, Secure, and Partitioned for third-party iframes.
+  const prevTrustProxy = process.env.CARMEN_TRUST_PROXY;
+  process.env.CARMEN_TRUST_PROXY = '1';
+  try {
+    const httpsSessionRes = await fetch(`${baseUrl}/preview/${projectId}/session`, {
+      method: 'POST',
+      headers: {
+        'X-Carmen-Preview-Token': previewToken,
+        'X-Forwarded-Proto': 'https',
+      },
+    });
+    assert.equal(httpsSessionRes.status, 200);
+    const setCookie = httpsSessionRes.headers.get('set-cookie') || '';
+    assert.match(setCookie, /SameSite=None/i);
+    assert.match(setCookie, /Secure/i);
+    assert.match(setCookie, /Partitioned/i);
+    assert.match(setCookie, /HttpOnly/i);
+  } finally {
+    if (prevTrustProxy === undefined) delete process.env.CARMEN_TRUST_PROXY;
+    else process.env.CARMEN_TRUST_PROXY = prevTrustProxy;
+  }
 
   // 4) Provider key enum validation + PATCH extraHeaders support
   const badTierRes = await apiJson('/api/providers/keys', {
@@ -387,7 +408,7 @@ test('Model Identity API, Local SVG Logos & Expanded Skills Marketplace/History 
 
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'identity-api@example.com', password: 'password123', name: 'IdentityUser' },
+    body: { email: 'identity-api@example.com', password: 'CarmenSec#2026!Qa', name: 'IdentityUser' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -473,7 +494,15 @@ test('Password policy, login throttle, pre-auth body limits, magic-link/verify 5
   });
   assert.equal(unauthZip.status, 401);
 
-  // Per-account+IP failed login throttling returns 429 after 10 failures
+  // Reject common/weak password on register
+  const commonPw = await apiJson('/api/auth/register', {
+    method: 'POST',
+    body: { email: 'commonpw@example.com', password: 'password123', name: 'Common' },
+  });
+  assert.equal(commonPw.status, 400);
+  assert.equal(commonPw.json.code, 'WEAK_OR_COMMON_PASSWORD');
+
+  // Progressive backoff + single-use PoW challenge replaces hard lockout so the real owner is never locked out
   const regP3 = await apiJson('/api/auth/register', {
     method: 'POST',
     body: { email: 'phase3.user@example.com', password: 'StrongPassword#2026', name: 'Phase3' },
@@ -481,20 +510,98 @@ test('Password policy, login throttle, pre-auth body limits, magic-link/verify 5
   assert.equal(regP3.status, 201);
   const tokenP3 = regP3.cookieToken;
 
-  for (let i = 0; i < 10; i += 1) {
-    const failLogin = await apiJson('/api/auth/login', {
-      method: 'POST',
-      body: { email: 'phase3.user@example.com', password: 'wrong-password-attempt' },
-    });
-    assert.equal(failLogin.status, 401);
-  }
-  const throttledLogin = await apiJson('/api/auth/login', {
+  // Reject common/weak password on change-password
+  const weakChange = await apiJson('/api/auth/change-password', {
     method: 'POST',
-    body: { email: 'phase3.user@example.com', password: 'StrongPassword#2026' },
+    token: tokenP3,
+    body: { currentPassword: 'StrongPassword#2026', newPassword: 'Password123!' },
   });
-  assert.equal(throttledLogin.status, 429);
-  assert.equal(throttledLogin.json.code, 'LOGIN_THROTTLED');
-  resetRateLimitsForTest();
+  assert.equal(weakChange.status, 400);
+  assert.equal(weakChange.json.code, 'WEAK_OR_COMMON_PASSWORD');
+
+  const prevBackoff = process.env.CARMEN_LOGIN_BACKOFF_BASE_MS;
+  const prevDiff = process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY;
+  process.env.CARMEN_LOGIN_BACKOFF_BASE_MS = '15';
+  process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY = '8';
+  try {
+    const delayHeaders: number[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const failLogin = await apiJson('/api/auth/login', {
+        method: 'POST',
+        body: { email: 'phase3.user@example.com', password: 'wrong-password-attempt' },
+      });
+      assert.equal(failLogin.status, 401);
+      delayHeaders.push(Number(failLogin.headers.get('x-login-delay-ms') || 0));
+    }
+    assert.equal(delayHeaders[0], 0, 'First failure should have no artificial delay');
+    assert.ok(delayHeaders[9] > delayHeaders[3], `Expected progressive delay to increase: ${JSON.stringify(delayHeaders)}`);
+
+    // Attempt #11 without challenge -> 429 LOGIN_CHALLENGE_REQUIRED with Retry-After and challenge payload
+    const challenged = await apiJson('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'phase3.user@example.com', password: 'StrongPassword#2026' },
+    });
+    assert.equal(challenged.status, 429);
+    assert.equal(challenged.json.code, 'LOGIN_CHALLENGE_REQUIRED');
+    assert.ok(Number(challenged.headers.get('retry-after') || 0) >= 1);
+    const challenge = challenged.json.challenge as {
+      token: string;
+      algorithm: 'sha256-pow';
+      salt: string;
+      difficulty: number;
+      expiresAt: string;
+    };
+    assert.ok(challenge && challenge.algorithm === 'sha256-pow' && challenge.token);
+
+    // Invalid challenge solution rejected
+    const badSol = await apiJson('/api/auth/login', {
+      method: 'POST',
+      body: {
+        email: 'phase3.user@example.com',
+        password: 'StrongPassword#2026',
+        challengeToken: challenge.token,
+        challengeSolution: 'definitely-wrong',
+      },
+    });
+    assert.equal(badSol.status, 429);
+    assert.equal(badSol.json.code, 'LOGIN_CHALLENGE_REQUIRED');
+
+    // Valid challenge solution + CORRECT password succeeds (owner is NOT locked out!)
+    const { solveLoginChallenge } = await import('../src/lib/loginChallenge');
+    const solution = await solveLoginChallenge(challenge);
+    const ownerLogin = await apiJson('/api/auth/login', {
+      method: 'POST',
+      body: {
+        email: 'phase3.user@example.com',
+        password: 'StrongPassword#2026',
+        challengeToken: challenge.token,
+        challengeSolution: solution,
+      },
+    });
+    assert.equal(ownerLogin.status, 200);
+    assert.ok(ownerLogin.cookieToken);
+
+    // Replay of the same solved challenge after 10 more failures must be rejected
+    resetRateLimitsForTest();
+    const { verifyAndConsumeLoginChallengeAsync } = await import('./middleware/rateLimiter');
+    // Re-trigger challenge and test single-use directly after consuming fresh token
+    const freshChallengeRes = await apiJson('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'phase3.user@example.com', password: 'wrong' },
+    });
+    assert.equal(freshChallengeRes.status, 401);
+    const { issueLoginChallenge } = await import('./middleware/rateLimiter');
+    const replayTok = issueLoginChallenge('phase3.user@example.com', 10);
+    const replaySol = await solveLoginChallenge(replayTok);
+    assert.equal((await verifyAndConsumeLoginChallengeAsync('phase3.user@example.com', replayTok.token, replaySol)).ok, true);
+    assert.equal((await verifyAndConsumeLoginChallengeAsync('phase3.user@example.com', replayTok.token, replaySol)).ok, false);
+  } finally {
+    if (prevBackoff === undefined) delete process.env.CARMEN_LOGIN_BACKOFF_BASE_MS;
+    else process.env.CARMEN_LOGIN_BACKOFF_BASE_MS = prevBackoff;
+    if (prevDiff === undefined) delete process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY;
+    else process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY = prevDiff;
+    resetRateLimitsForTest();
+  }
 
   // Oversized prompt, invalid image MIME, and oversized env var value return 400
   const projRes = await apiJson('/api/projects', {
@@ -648,7 +755,7 @@ test('CSRF Origin Validation & Reverse Proxy Compatibility (all 12 required depl
   const email = `csrf-proxy-${Date.now()}@example.com`;
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email, password: 'Password123!', name: 'CSRF Proxy Tester' },
+    body: { email, password: 'CarmenSec#2026!Qa', name: 'CSRF Proxy Tester' },
   });
   assert.equal(reg.status, 201);
   assert.ok(reg.cookieToken, 'Registration must issue HttpOnly carmen_session cookie');
@@ -693,8 +800,18 @@ test('CSRF Origin Validation & Reverse Proxy Compatibility (all 12 required depl
     const sameOrigin = await cookiePost({ Origin: baseUrl }, 'Same Origin OK');
     assert.equal(sameOrigin.status, 201, `Expected 201 for same-origin, got ${sameOrigin.status}: ${JSON.stringify(sameOrigin.json)}`);
 
+    // 1b. Default (CARMEN_TRUST_PROXY unset) MUST ignore X-Forwarded-Host for direct access safety
+    resetCsrfEnv();
+    const xfhDefaultUnset = await cookiePost({
+      Origin: 'https://bug-free-space-3000.app.github.dev',
+      'X-Forwarded-Proto': 'https',
+      'X-Forwarded-Host': 'bug-free-space-3000.app.github.dev',
+    });
+    assert.equal(xfhDefaultUnset.status, 403, 'X-Forwarded-Host MUST be ignored when CARMEN_TRUST_PROXY is unset');
+
     // 2. GitHub Codespaces forwarded HTTPS origin (including default :443 port, RFC 7239 Forwarded, and CODESPACE_NAME): PASS
     resetCsrfEnv();
+    process.env.CARMEN_TRUST_PROXY = '1';
     const csWithPort = await cookiePost(
       {
         Origin: 'https://bug-free-space-3000.app.github.dev',
@@ -737,6 +854,7 @@ test('CSRF Origin Validation & Reverse Proxy Compatibility (all 12 required depl
 
     // 3. Google AI Studio preview origin (direct forwarded + paired ais-dev <-> ais-pre): PASS
     resetCsrfEnv();
+    process.env.CARMEN_TRUST_PROXY = '1';
     const aisDirect = await cookiePost(
       {
         Origin: 'https://ais-dev-abc123.asia-northeast1.run.app',
@@ -759,6 +877,7 @@ test('CSRF Origin Validation & Reverse Proxy Compatibility (all 12 required depl
 
     // 4. Vercel deployment origin (forwarded HTTPS & VERCEL_URL env): PASS
     resetCsrfEnv();
+    process.env.CARMEN_TRUST_PROXY = '1';
     const vercelForwarded = await cookiePost(
       {
         Origin: 'https://carmen-prod.vercel.app',
@@ -776,6 +895,7 @@ test('CSRF Origin Validation & Reverse Proxy Compatibility (all 12 required depl
 
     // 5. Netlify deployment origin (forwarded HTTPS & DEPLOY_PRIME_URL env): PASS
     resetCsrfEnv();
+    process.env.CARMEN_TRUST_PROXY = '1';
     const netlifyForwarded = await cookiePost(
       {
         Origin: 'https://carmen-app.netlify.app',
@@ -1000,7 +1120,7 @@ test('Storage quota counts disk binary assets, enforces UTF-8 OCTET_LENGTH + cop
     const email = `quota-c03-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.com`;
     const reg = await apiJson('/api/auth/register', {
       method: 'POST',
-      body: { email, password: 'Password123!', name: 'Quota C03 User' },
+      body: { email, password: 'CarmenSec#2026!Qa', name: 'Quota C03 User' },
     });
     assert.equal(reg.status, 201);
     const token = reg.cookieToken;
@@ -1104,7 +1224,7 @@ test('Auth register preserves locale/theme, skills/projects reject type confusio
     method: 'POST',
     body: {
       email: `reg-bad-loc-${Date.now()}@carmen.test`,
-      password: 'Password123!',
+      password: 'CarmenSec#2026!Qa',
       name: 'Bad Locale',
       locale: 'fr',
     },
@@ -1115,7 +1235,7 @@ test('Auth register preserves locale/theme, skills/projects reject type confusio
     method: 'POST',
     body: {
       email: `reg-en-light-${Date.now()}@carmen.test`,
-      password: 'Password123!',
+      password: 'CarmenSec#2026!Qa',
       name: 'English Light User',
       locale: 'en',
       theme: 'light',
@@ -1182,7 +1302,7 @@ test('/api/projects/:id/chat rejects forbidden or CRLF localProviderConfig.extra
     method: 'POST',
     body: {
       email: `local-headers-${Date.now()}@carmen.test`,
-      password: 'Password123!',
+      password: 'CarmenSec#2026!Qa',
       name: 'Local Headers Tester',
     },
   });
@@ -1488,7 +1608,7 @@ test('Main UI routes send Content-Security-Policy and X-Frame-Options: DENY whil
   // 2) /preview/* keeps its dedicated per-project preview CSP policy and is NOT overridden with X-Frame-Options: DENY
   const reg = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'csp-preview@example.com', password: 'Password123!@#', name: 'CSP Preview User' },
+    body: { email: 'csp-preview@example.com', password: 'CarmenSec#2026!Qa', name: 'CSP Preview User' },
   });
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
@@ -1517,6 +1637,142 @@ test('Main UI routes send Content-Security-Policy and X-Frame-Options: DENY whil
   assert.match(caddyfile, /@https_prod\s*\{[\s\S]*protocol https[\s\S]*not host localhost/);
   assert.match(caddyfile, /header @https_prod\s*\{[\s\S]*Strict-Transport-Security\s+"max-age=31536000; includeSubDomains"/);
   assert.doesNotMatch(caddyfile, /#\s*Strict-Transport-Security/, 'HSTS directive should be active, not commented out');
+});
+
+test('Fase 0: direct access ignores spoofed X-Forwarded-For at attempt 11 while reverse-proxy mode tracks distinct IPs and allows owner login via challenge', async () => {
+  const prevTrustProxy = process.env.CARMEN_TRUST_PROXY;
+  const prevBackoff = process.env.CARMEN_LOGIN_BACKOFF_BASE_MS;
+  const prevDiff = process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY;
+  const prevAuthLimit = process.env.CARMEN_AUTH_RATE_LIMIT_PER_15M;
+  const { solveLoginChallenge } = await import('../src/lib/loginChallenge');
+
+  const email = `xff-phase0-${Date.now()}@example.com`;
+  const password = 'CarmenProxy#2026!Qa';
+  resetRateLimitsForTest();
+  delete process.env.CARMEN_TRUST_PROXY;
+  process.env.CARMEN_LOGIN_BACKOFF_BASE_MS = '0';
+  process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY = '8';
+  process.env.CARMEN_AUTH_RATE_LIMIT_PER_15M = '100';
+
+  try {
+    const reg = await apiJson('/api/auth/register', {
+      method: 'POST',
+      body: { email, password, name: 'XFF Tester' },
+    });
+    assert.equal(reg.status, 201);
+
+    // 1) Direct access (CARMEN_TRUST_PROXY unset): rotating spoofed X-Forwarded-For MUST NOT bypass attempt 11
+    for (let i = 1; i <= 10; i += 1) {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `203.0.113.${i}`,
+        },
+        body: JSON.stringify({ email, password: 'wrong-password' }),
+      });
+      assert.equal(res.status, 401, `Attempt ${i} should return 401`);
+    }
+    const eleventhDirect = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '203.0.113.250',
+      },
+      body: JSON.stringify({ email, password: 'wrong-password' }),
+    });
+    assert.equal(eleventhDirect.status, 429, 'Direct access must enforce threshold at attempt 11, not 26');
+    const eleventhJson = (await eleventhDirect.json()) as { code?: string };
+    assert.equal(eleventhJson.code, 'LOGIN_CHALLENGE_REQUIRED');
+
+    // 2) Reverse-proxy mode (CARMEN_TRUST_PROXY=1, loopback peer like Caddy): distinct client IPs tracked separately
+    resetRateLimitsForTest();
+    process.env.CARMEN_TRUST_PROXY = '1';
+    for (let i = 1; i <= 10; i += 1) {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': '198.51.100.10',
+        },
+        body: JSON.stringify({ email, password: 'wrong-password' }),
+      });
+      assert.equal(res.status, 401);
+    }
+    const proxyAttacker11 = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.10',
+      },
+      body: JSON.stringify({ email, password: 'wrong-password' }),
+    });
+    assert.equal(proxyAttacker11.status, 429);
+
+    const distinctClient = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.20',
+      },
+      body: JSON.stringify({ email, password }),
+    });
+    assert.equal(distinctClient.status, 200, 'Distinct client behind trusted proxy must not be blocked by attacker IP');
+
+    // 3) Distributed attack (25 distinct IPs behind trusted proxy) triggers challenge, NOT hard lockout for owner
+    resetRateLimitsForTest();
+    for (let i = 1; i <= 25; i += 1) {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-For': `192.0.2.${i}`,
+        },
+        body: JSON.stringify({ email, password: 'wrong-password' }),
+      });
+      assert.equal(res.status, 401);
+    }
+    const ownerChallenged = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.99',
+      },
+      body: JSON.stringify({ email, password }),
+    });
+    assert.equal(ownerChallenged.status, 429);
+    const chJson = (await ownerChallenged.json()) as {
+      code?: string;
+      challenge?: { token: string; algorithm: 'sha256-pow'; salt: string; difficulty: number; expiresAt: string };
+    };
+    assert.equal(chJson.code, 'LOGIN_CHALLENGE_REQUIRED');
+    assert.ok(chJson.challenge);
+    const sol = await solveLoginChallenge(chJson.challenge);
+    const ownerRecovered = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.99',
+      },
+      body: JSON.stringify({
+        email,
+        password,
+        challengeToken: chJson.challenge.token,
+        challengeSolution: sol,
+      }),
+    });
+    assert.equal(ownerRecovered.status, 200, 'Real owner must still be able to log in after distributed failures');
+  } finally {
+    if (prevTrustProxy === undefined) delete process.env.CARMEN_TRUST_PROXY;
+    else process.env.CARMEN_TRUST_PROXY = prevTrustProxy;
+    if (prevBackoff === undefined) delete process.env.CARMEN_LOGIN_BACKOFF_BASE_MS;
+    else process.env.CARMEN_LOGIN_BACKOFF_BASE_MS = prevBackoff;
+    if (prevDiff === undefined) delete process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY;
+    else process.env.CARMEN_LOGIN_CHALLENGE_DIFFICULTY = prevDiff;
+    if (prevAuthLimit === undefined) delete process.env.CARMEN_AUTH_RATE_LIMIT_PER_15M;
+    else process.env.CARMEN_AUTH_RATE_LIMIT_PER_15M = prevAuthLimit;
+    resetRateLimitsForTest();
+  }
 });
 
 

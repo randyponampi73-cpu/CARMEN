@@ -319,3 +319,151 @@ export function verifyPassword(password: string, stored: string): boolean {
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
 }
+
+export interface PasswordValidationResult {
+  valid: boolean;
+  code?: 'PASSWORD_LENGTH_INVALID' | 'WEAK_OR_COMMON_PASSWORD';
+  error?: string;
+}
+
+const COMMON_PASSWORDS = new Set([
+  'password', 'password1', 'password12', 'password123', 'password1234', 'password12345',
+  'password123!', 'password!', 'password@123', 'passw0rd', 'p@ssw0rd', 'p@ssword',
+  'pass1234', 'passwd123', '12345678', '123456789', '1234567890', '0123456789',
+  '987654321', '9876543210', '87654321', '00000000', '11111111', '22222222', '33333333',
+  '44444444', '55555555', '66666666', '77777777', '88888888', '99999999', '12341234',
+  '12344321', '11223344', '12121212', '10293847', 'qwerty12', 'qwerty123', 'qwerty1234',
+  'qwertyui', 'qwertyuiop', 'qazwsxedc', '1qaz2wsx', '1q2w3e4r', '1q2w3e4r5t',
+  'asdfghjk', 'asdfghjkl', 'zxcvbnm1', 'zxcvbnm123', 'abc12345', 'abcd1234', 'abcdefgh',
+  'admin123', 'admin1234', 'admin123!', 'administrator', 'root1234', 'rootroot',
+  'welcome1', 'welcome123', 'welcome!', 'letmein1', 'letmein123', 'letmein!',
+  'iloveyou', 'iloveyou1', 'iloveyou123', 'sunshine', 'sunshine1', 'princess',
+  'football', 'baseball', 'basketball', 'liverpool', 'manchester', 'barcelona',
+  'superman', 'batman12', 'spiderman', 'dragon12', 'dragon123', 'monkey12', 'monkey123',
+  'master12', 'master123', 'shadow12', 'shadow123', 'trustno1', 'changeme', 'changeme1',
+  'changeme123', 'default1', 'default123', 'test1234', 'test12345', 'testing1', 'testing123',
+  'demo1234', 'demo12345', 'guest123', 'user1234', 'login123', 'access123',
+  'carmen12', 'carmen123', 'carmen1234', 'carmen2026', 'carmen2025',
+  'indonesia', 'indonesia1', 'indonesia123', 'rahasia1', 'rahasia12', 'rahasia123',
+  'katasandi', 'katasandi1', 'katasandi123', 'bismillah', 'bismillah1', 'bismillah123',
+  'alhamdulillah', 'assalamualaikum', 'sayang12', 'sayang123', 'sayangku',
+  'jakarta1', 'jakarta123', 'bandung1', 'bandung123', 'surabaya', 'surabaya123',
+  'merdeka1', 'merdeka123', 'santoso123', 'jokowi123', 'garuda123', 'nusantara',
+  'developer', 'computer', 'internet', 'security', 'secret12', 'secret123',
+  'starwars', 'pokemon1', 'minecraft', 'whatsapp', 'facebook', 'instagram',
+  'google123', 'microsoft', 'freedom1', 'forever1', 'whatever', 'nothing1',
+  'charlie1', 'jessica1', 'michael1', 'jennifer', 'ashley12', 'nicole12',
+  'diamond1', 'butterfly', 'chocolate', 'flower12', 'lovely12', 'hunter12',
+  'killer12', 'ranger12', 'soccer12', 'hockey12', 'pepper12', 'summer12',
+  'winter12', 'spring12', 'autumn12', 'matrix12', 'ninja123', 'pirate12',
+  'qwerty@123', 'admin@123', 'p@ssword1', 'p@ssw0rd1', 'p@ssw0rd123', 'pass@123',
+  'a1b2c3d4', 'aa123456', 'aaa12345', 'abcde123', '12345abc', '123456ab',
+]);
+
+const COMMON_PASSWORD_BASES = new Set([
+  'password', 'passwd', 'passwrd', 'qwerty', 'qwertyui', 'qwertyuiop',
+  'admin', 'administrator', 'root', 'welcome', 'letmein', 'iloveyou',
+  'rahasia', 'katasandi', 'carmen', 'changeme', 'secret', 'default',
+  'testing', 'test', 'demo', 'guest', 'user', 'login', 'indonesia',
+  'bismillah', 'sayang', 'jakarta', 'bandung', 'surabaya', 'merdeka',
+  'asdfgh', 'asdfghjk', 'asdfghjkl', 'zxcvbn', 'zxcvbnm', 'abcdef', 'abcdefgh',
+  'sunshine', 'princess', 'football', 'superman', 'dragon', 'monkey', 'master', 'shadow',
+]);
+
+const SEQUENTIAL_ALPHABETS = [
+  '0123456789',
+  '9876543210',
+  'abcdefghijklmnopqrstuvwxyz',
+  'zyxwvutsrqponmlkjihgfedcba',
+  'qwertyuiop',
+  'poiuytrewq',
+  'asdfghjkl',
+  'lkjhgfdsa',
+  'zxcvbnm',
+  'mnbvcxz',
+];
+
+function normalizeLeet(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/@/g, 'a')
+    .replace(/0/g, 'o')
+    .replace(/1/g, 'l')
+    .replace(/3/g, 'e')
+    .replace(/4/g, 'a')
+    .replace(/5/g, 's')
+    .replace(/7/g, 't')
+    .replace(/\$/g, 's');
+}
+
+export function validateNewPassword(
+  password: unknown,
+  context?: { email?: string; name?: string }
+): PasswordValidationResult {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 256 || !password.trim()) {
+    return {
+      valid: false,
+      code: 'PASSWORD_LENGTH_INVALID',
+      error: 'Kata sandi harus terdiri dari 8 hingga 256 karakter.',
+    };
+  }
+
+  const trimmed = password.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (new Set(trimmed).size < 3 || /(.)\1{5,}/.test(trimmed)) {
+    return {
+      valid: false,
+      code: 'WEAK_OR_COMMON_PASSWORD',
+      error: 'Kata sandi terlalu lemah karena menggunakan karakter berulang. Gunakan kombinasi kata yang lebih unik.',
+    };
+  }
+
+  if (COMMON_PASSWORDS.has(lower)) {
+    return {
+      valid: false,
+      code: 'WEAK_OR_COMMON_PASSWORD',
+      error: 'Kata sandi terlalu umum dan mudah ditebak. Gunakan kata sandi atau frasa sandi yang lebih kuat.',
+    };
+  }
+
+  if (SEQUENTIAL_ALPHABETS.some((seq) => seq.includes(lower))) {
+    return {
+      valid: false,
+      code: 'WEAK_OR_COMMON_PASSWORD',
+      error: 'Kata sandi tidak boleh berupa urutan karakter sederhana. Gunakan kombinasi yang lebih kuat.',
+    };
+  }
+
+  if (trimmed.length < 16) {
+    const stripped = lower.replace(/^[\d!@#$%^&*._\-+]+|[\d!@#$%^&*._\-+]+$/g, '');
+    const strippedLeet = normalizeLeet(stripped).replace(/[^a-z]/g, '');
+    const leetAlt = stripped.replace(/1/g, 'i');
+    const strippedLeetAlt = normalizeLeet(leetAlt).replace(/[^a-z]/g, '');
+    if (
+      COMMON_PASSWORD_BASES.has(stripped) ||
+      COMMON_PASSWORD_BASES.has(strippedLeet) ||
+      COMMON_PASSWORD_BASES.has(strippedLeetAlt)
+    ) {
+      return {
+        valid: false,
+        code: 'WEAK_OR_COMMON_PASSWORD',
+        error: 'Kata sandi terlalu umum dan mudah ditebak (variasi kata sandi populer). Gunakan kata sandi yang lebih unik.',
+      };
+    }
+  }
+
+  const cleanEmail = typeof context?.email === 'string' ? context.email.trim().toLowerCase() : '';
+  if (cleanEmail) {
+    const localPart = cleanEmail.split('@')[0] || '';
+    if (lower === cleanEmail || (localPart.length >= 4 && lower === localPart)) {
+      return {
+        valid: false,
+        code: 'WEAK_OR_COMMON_PASSWORD',
+        error: 'Kata sandi tidak boleh sama dengan alamat email akun Anda.',
+      };
+    }
+  }
+
+  return { valid: true };
+}

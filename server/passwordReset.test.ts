@@ -226,7 +226,13 @@ test('SMTP password reset prevents account enumeration, hashes tokens, revokes s
     assert.ok(storedByHash);
     assert.equal(storedByHash.used_at, null);
 
-    // 3. Reset password using valid token -> revokes old session & allows new password
+    // 3. Reject weak/common password on reset-password, then reset using valid token
+    const weakResetRes = await reqJson('POST', '/api/auth/reset-password', {
+      body: { token: rawToken, newPassword: 'Password123!' },
+    });
+    assert.equal(weakResetRes.status, 400);
+    assert.equal(weakResetRes.json.code, 'WEAK_OR_COMMON_PASSWORD');
+
     const resetRes = await reqJson('POST', '/api/auth/reset-password', {
       body: { token: rawToken, newPassword: 'BrandNewPassword456!' },
     });

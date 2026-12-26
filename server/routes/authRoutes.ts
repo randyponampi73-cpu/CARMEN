@@ -23,10 +23,12 @@ import { asyncHandler, type ProxyHelpers } from '../middleware/httpHelpers';
 import {
   authRateLimiter,
   clearLoginFailuresAsync,
-  isLoginThrottledAsync,
+  getLoginProtectionStateAsync,
+  issueLoginChallenge,
   passwordResetRateLimiter,
   recordLoginFailureAsync,
   registerRateLimiter,
+  verifyAndConsumeLoginChallengeAsync,
 } from '../middleware/rateLimiter';
 import { buildPlatformFallbackAdapterConfig } from '../providers';
 import { isPublicRegistrationEnabledAsync } from '../services/adminService';
@@ -40,6 +42,7 @@ import {
   normalizeHttpOrigin,
   passwordNeedsRehash,
   resolveExplicitTrustedAppOrigins,
+  validateNewPassword,
   verifyDummyPasswordAsync,
   verifyPasswordAsync,
 } from '../security';
@@ -81,8 +84,12 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
     if (!cleanEmail || cleanEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'Alamat email tidak valid.' });
     }
-    if (typeof password !== 'string' || password.length < 8 || password.length > 256) {
-      return res.status(400).json({ error: 'Kata sandi harus terdiri dari 8 hingga 256 karakter.' });
+    const pwCheck = validateNewPassword(password, {
+      email: cleanEmail,
+      name: typeof name === 'string' ? name : undefined,
+    });
+    if (!pwCheck.valid) {
+      return res.status(400).json({ error: pwCheck.error, code: pwCheck.code });
     }
     if (locale !== undefined && locale !== 'id' && locale !== 'en') {
       return res.status(400).json({ error: 'Bahasa (locale) harus "id" atau "en".' });
@@ -102,7 +109,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
     const userId = `usr_${crypto.randomUUID().slice(0, 12)}`;
     const displayName = (typeof name === 'string' ? name : '').trim().slice(0, 80) || cleanEmail.split('@')[0];
     const emailCanonical = canonicalEmailKey(cleanEmail);
-    const passwordHash = await hashPasswordAsync(password);
+    const passwordHash = await hashPasswordAsync(password as string);
     try {
       await asyncDb.run(
         `INSERT INTO users (id, email, email_canonical, password_hash, name, role, is_active, locale, theme) VALUES (?, ?, ?, ?, ?, 'user', TRUE, ?, ?)`,
@@ -133,22 +140,52 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
   }));
 
   app.post('/api/auth/login', authRateLimiter, asyncHandler(async (req, res) => {
-    const { email, password } = req.body as { email?: unknown; password?: unknown };
+    const { email, password, challengeToken, challengeSolution } = req.body as {
+      email?: unknown;
+      password?: unknown;
+      challengeToken?: unknown;
+      challengeSolution?: unknown;
+    };
     const cleanEmail = normalizeAuthEmail(email);
     if (!cleanEmail || typeof password !== 'string' || !password || password.length > 256) {
       return res.status(400).json({ error: 'Email dan kata sandi wajib diisi.' });
     }
     const emailCanonical = canonicalEmailKey(cleanEmail);
-    if (await isLoginThrottledAsync(req, emailCanonical)) {
-      return res.status(429).json({
-        error: 'Terlalu banyak percobaan login gagal untuk akun ini. Coba lagi dalam 15 menit.',
-        code: 'LOGIN_THROTTLED',
-      });
+    const protection = await getLoginProtectionStateAsync(req, emailCanonical);
+    if (protection.challengeRequired) {
+      const hasChallengeAttempt =
+        typeof challengeToken === 'string' &&
+        challengeToken.trim().length > 0 &&
+        typeof challengeSolution === 'string' &&
+        challengeSolution.trim().length > 0;
+      const verified = hasChallengeAttempt
+        ? await verifyAndConsumeLoginChallengeAsync(emailCanonical, challengeToken, challengeSolution)
+        : { ok: false };
+      if (!verified.ok) {
+        const challenge = issueLoginChallenge(
+          emailCanonical,
+          Math.max(protection.ipFailCount, protection.emailFailCount)
+        );
+        res.setHeader('Retry-After', String(protection.retryAfterSeconds));
+        return res.status(429).json({
+          error: 'Verifikasi keamanan diperlukan untuk melanjutkan masuk. Selesaikan tantangan verifikasi lalu coba lagi.',
+          code: 'LOGIN_CHALLENGE_REQUIRED',
+          retryAfterSeconds: protection.retryAfterSeconds,
+          challenge,
+        });
+      }
     }
+    const applyFailureDelay = async (backoffMs: number) => {
+      if (backoffMs > 0) {
+        res.setHeader('X-Login-Delay-Ms', String(backoffMs));
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
+    };
     const row = await findUserByAuthEmail(cleanEmail);
     if (!row) {
       await verifyDummyPasswordAsync(password);
-      await recordLoginFailureAsync(req, emailCanonical);
+      const failure = await recordLoginFailureAsync(req, emailCanonical);
+      await applyFailureDelay(failure.backoffMs);
       return res.status(401).json({ error: 'Email atau kata sandi salah.' });
     }
     if (
@@ -163,7 +200,8 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
     const storedHash = String(row.password_hash || '');
     const valid = await verifyPasswordAsync(password, storedHash);
     if (!valid) {
-      await recordLoginFailureAsync(req, emailCanonical);
+      const failure = await recordLoginFailureAsync(req, emailCanonical);
+      await applyFailureDelay(failure.backoffMs);
       return res.status(401).json({ error: 'Email atau kata sandi salah.' });
     }
     if (row.is_active === false || row.is_active === 0) {
@@ -290,8 +328,9 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
     if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 256) {
       return res.status(400).json({ error: 'Kata sandi saat ini wajib diisi.' });
     }
-    if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 256) {
-      return res.status(400).json({ error: 'Kata sandi baru harus terdiri dari 8 hingga 256 karakter.' });
+    const pwCheck = validateNewPassword(newPassword, { email: u.email, name: u.name });
+    if (!pwCheck.valid) {
+      return res.status(400).json({ error: pwCheck.error, code: pwCheck.code });
     }
     if (currentPassword === newPassword) {
       return res.status(400).json({ error: 'Kata sandi baru harus berbeda dari kata sandi saat ini.' });
@@ -303,7 +342,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
         code: 'INVALID_PASSWORD',
       });
     }
-    const newHash = await hashPasswordAsync(newPassword);
+    const newHash = await hashPasswordAsync(newPassword as string);
     const revokedAt = new Date().toISOString();
     await asyncDb.transaction(async (tx) => {
       await tx.run(
@@ -423,12 +462,13 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
         error: 'Token pengaturan ulang kata sandi tidak valid atau sudah kedaluwarsa.',
       });
     }
-    if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 256) {
-      return res.status(400).json({ error: 'Kata sandi baru harus terdiri dari 8 hingga 256 karakter.' });
+    const pwCheck = validateNewPassword(newPassword);
+    if (!pwCheck.valid) {
+      return res.status(400).json({ error: pwCheck.error, code: pwCheck.code });
     }
 
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const newHash = await hashPasswordAsync(newPassword);
+    const newHash = await hashPasswordAsync(newPassword as string);
     const nowIso = new Date().toISOString();
 
     const resetOutcome = await asyncDb.transaction(async (tx) => {
@@ -437,18 +477,22 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
         tokenHash
       );
       if (!tokenRow || tokenRow.used_at !== null) {
-        return { ok: false as const };
+        return { ok: false as const, reason: 'token' as const };
       }
       const expiresMs = Date.parse(String(tokenRow.expires_at));
       if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
-        return { ok: false as const };
+        return { ok: false as const, reason: 'token' as const };
       }
       const userRow = await tx.get<{ id: string; email: string; is_active: boolean | number }>(
         'SELECT id, email, is_active FROM users WHERE id = ?',
         tokenRow.user_id
       );
       if (!userRow || userRow.is_active === false || userRow.is_active === 0) {
-        return { ok: false as const };
+        return { ok: false as const, reason: 'token' as const };
+      }
+      const emailPwCheck = validateNewPassword(newPassword, { email: String(userRow.email) });
+      if (!emailPwCheck.valid) {
+        return { ok: false as const, reason: 'password' as const, error: emailPwCheck.error, code: emailPwCheck.code };
       }
 
       await tx.run('UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?', nowIso, tokenHash);
@@ -468,6 +512,12 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
     });
 
     if (!resetOutcome.ok) {
+      if (resetOutcome.reason === 'password') {
+        return res.status(400).json({
+          code: resetOutcome.code || 'WEAK_OR_COMMON_PASSWORD',
+          error: resetOutcome.error || 'Kata sandi terlalu umum dan mudah ditebak.',
+        });
+      }
       return res.status(400).json({
         code: 'INVALID_OR_EXPIRED_RESET_TOKEN',
         error: 'Token pengaturan ulang kata sandi tidak valid atau sudah kedaluwarsa.',

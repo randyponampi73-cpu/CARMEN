@@ -485,14 +485,14 @@ test('HTTP Integration: Skill APIs enforce Auth, RBAC/IDOR, ADMIN rejection, Cre
 
   const regA = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'skilla@example.com', password: 'password123', name: 'SkillA' },
+    body: { email: 'skilla@example.com', password: 'CarmenSkill#2026!Qa', name: 'SkillA' },
   });
   assert.equal(regA.status, 201);
   const tokenA = String(regA.cookieToken || regA.json.sessionToken || '');
 
   const regB = await apiJson('/api/auth/register', {
     method: 'POST',
-    body: { email: 'skillb@example.com', password: 'password123', name: 'SkillB' },
+    body: { email: 'skillb@example.com', password: 'CarmenSkill#2026!Qa', name: 'SkillB' },
   });
   assert.equal(regB.status, 201);
   const tokenB = String(regB.cookieToken || regB.json.sessionToken || '');

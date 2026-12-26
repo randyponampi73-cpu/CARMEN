@@ -11,7 +11,13 @@ import {
   type ProviderAdapterConfig,
 } from '../providers';
 import { resolveEffectiveFreeSandboxStatusAsync } from '../runtime/freeContainer';
-import { getWorkspacePaths, inspectMissingDependencies, projectRuntime } from '../runtime/sandbox';
+import {
+  formatDependenciesMissingError,
+  getWorkspacePaths,
+  inspectMissingBuildDependencies,
+  inspectMissingDependencies,
+  projectRuntime,
+} from '../runtime/sandbox';
 import { scrubSecrets } from '../security';
 import {
   classifyInfrastructureError,
@@ -22,7 +28,7 @@ import type { getEngineeringMemoryAsync } from './codeMemory';
 import { buildAgentSystemPrompt, parseStructuredActions } from './parser';
 import { advancePlanForTool, buildExecutionPlan, formatPlanMarkdown, type AgentExecutionPlan } from './planner';
 import { getProjectHandoffAsync, getProjectMemoryAsync } from './projectMemory';
-import type { RoleExecutionGuardContext } from './roles';
+import { authorizeRoleToolCall, type RoleExecutionGuardContext } from './roles';
 import {
   buildOrderedFallbackChain,
   makeCredentialFingerprint,
@@ -842,6 +848,86 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
             currentStateWebCalls,
           }
         : undefined;
+      let allowAutoInstallForTool = false;
+      if (tc.name === 'build_project' || tc.name === 'run_tests') {
+        const workspaceDir = await projectRuntime.syncWorkspaceToDiskAsync(projectId);
+        const depCheck = inspectMissingBuildDependencies(workspaceDir);
+        const canInstallByRole =
+          !effectiveRoleContext ||
+          authorizeRoleToolCall({
+            role: effectiveRoleContext.role,
+            toolName: 'install_dependencies',
+            args: {},
+            state: effectiveRoleContext.state,
+            ownedFiles: effectiveRoleContext.ownedFiles,
+            enforceOwnedFiles: effectiveRoleContext.enforceOwnedFiles,
+            deployAuthorized: effectiveRoleContext.deployAuthorized,
+            currentStateToolCalls: effectiveRoleContext.currentStateToolCalls,
+            currentStateWebCalls: effectiveRoleContext.currentStateWebCalls,
+          }).allowed;
+        if (depCheck.missing && canInstallByRole) {
+          if (effectivePermMode === 'auto') {
+            allowAutoInstallForTool = true;
+          } else if (process.env.CARMEN_SANDBOX_OFFLINE_ONLY !== '1') {
+            emit('status', { stage: 'awaiting_approval', target: depCheck.installCommand });
+            const approvalRes = await requestToolApproval({
+              projectId,
+              userId: effectiveUserId,
+              tool: 'install_dependencies',
+              target: depCheck.installCommand,
+              command: depCheck.installCommand,
+              reason: 'Dependensi proyek (node_modules) belum terpasang sebelum build/test. Izinkan instalasi dependensi?',
+              riskCategories: ['network'],
+              sandboxMode: activeSandboxMode,
+              signal: abortController.signal,
+              onCreated: (ev) => emit('permission_request', ev),
+            });
+            emit('permission_resolved', {
+              approvalId: approvalRes.approvalId,
+              decision: approvalRes.decision,
+            });
+            if (approvalRes.decision === 'allow') {
+              allowAutoInstallForTool = true;
+            } else if (approvalRes.decision === 'cancelled') {
+              return {
+                tc,
+                targetLabel,
+                actionEvent,
+                execRes: {
+                  ok: false,
+                  target: targetLabel,
+                  result: 'Permintaan izin instalasi dependensi dibatalkan.',
+                  mutated: false,
+                  errorClass: 'cancelled',
+                },
+              };
+            } else {
+              const reasonDetail =
+                approvalRes.decision === 'deny'
+                  ? 'Instalasi dependensi otomatis ditolak oleh pengguna.'
+                  : 'Permintaan izin instalasi dependensi kedaluwarsa.';
+              return {
+                tc,
+                targetLabel,
+                actionEvent,
+                execRes: {
+                  ok: false,
+                  target: targetLabel,
+                  result: formatDependenciesMissingError(
+                    targetLabel,
+                    depCheck.missingPackages,
+                    depCheck.installCommand,
+                    reasonDetail
+                  ),
+                  mutated: false,
+                  isVerificationCmd: true,
+                  errorClass: 'validation',
+                },
+              };
+            }
+          }
+        }
+      }
       if (tc.name === 'web_search' || tc.name === 'web_fetch' || tc.name === 'fetch_url') {
         currentStateWebCalls += 1;
       }
@@ -852,7 +938,11 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         secretList,
         abortController.signal,
         effectiveRoleContext,
-        { budget: runWebBudget, allowFullRewrite: userPromptRequestsFullRewrite(prompt) }
+        {
+          budget: runWebBudget,
+          allowFullRewrite: userPromptRequestsFullRewrite(prompt),
+          autoInstallDependencies: allowAutoInstallForTool,
+        }
       );
     } catch (toolErr) {
       execRes = {

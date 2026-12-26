@@ -570,6 +570,11 @@ prepare_env_file() {
     [ -n "$pg_allow" ] || upsert_env_value PGSSL_ALLOW_INSECURE_IN_PROD "1" "$ENV_FILE"
   fi
 
+  # Docker Compose runs the app behind Caddy reverse proxy (1 trusted hop)
+  if [ "$created_fresh" -eq 1 ]; then
+    upsert_env_value CARMEN_TRUST_PROXY "1" "$ENV_FILE"
+  fi
+
   # Optional Redis profile wiring
   if [ "$WITH_REDIS" -eq 1 ]; then
     local redis_url

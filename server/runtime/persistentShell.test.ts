@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,14 +14,106 @@ function isDockerAvailable(): boolean {
   return caps.osLevelIsolation && (caps.driver === 'docker' || caps.driver === 'podman');
 }
 
+function parseProcStatState(statContent: string): string | null {
+  const closeParen = statContent.lastIndexOf(')');
+  if (closeParen === -1) return null;
+  const rest = statContent.slice(closeParen + 1).trim();
+  return rest.length > 0 ? rest[0] : null;
+}
+
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code !== 'EPERM') {
+      return false;
+    }
   }
+
+  if (process.platform === 'linux') {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const state = parseProcStatState(stat);
+      if (state) {
+        return state !== 'Z' && state !== 'X' && state !== 'x';
+      }
+    } catch {
+      return false;
+    }
+    try {
+      const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+      const match = status.match(/^State:\s*([A-Za-z])/m);
+      if (match) {
+        const state = match[1].toUpperCase();
+        return state !== 'Z' && state !== 'X';
+      }
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
+  const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  if (ps.status !== 0) return false;
+  const statText = String(ps.stdout || '').trim().toUpperCase();
+  if (!statText) return false;
+  return !statText.startsWith('Z') && !statText.startsWith('X');
 }
+
+test('Stage 4C helper: isPidAlive detects zombie (Z) and dead (X) processes as not alive', async () => {
+  assert.equal(parseProcStatState('1234 (sleep) S 1 1234 1234 0 -1'), 'S');
+  assert.equal(parseProcStatState('1234 (my (app)) Z 1 1234 1234 0 -1'), 'Z');
+  assert.equal(parseProcStatState('1234 (worker) X 1 1234 1234 0 -1'), 'X');
+  assert.equal(isPidAlive(process.pid), true);
+
+  if (process.platform !== 'linux') return;
+  const pyCheck = spawnSync('python3', ['--version'], { stdio: 'ignore' });
+  if (pyCheck.status !== 0) return;
+
+  const parent = spawn(
+    'python3',
+    ['-c', 'import os, time\np = os.fork()\nif p == 0:\n    os._exit(0)\nprint(p, flush=True)\ntime.sleep(5)'],
+    { stdio: ['ignore', 'pipe', 'ignore'] }
+  );
+  try {
+    const zombiePid = await new Promise<number>((resolve, reject) => {
+      let buf = '';
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for forked child PID')), 3_000);
+      parent.stdout?.on('data', (chunk: Buffer) => {
+        buf += chunk.toString('utf8');
+        const line = buf.trim().split('\n')[0];
+        if (/^\d+$/.test(line)) {
+          clearTimeout(timer);
+          resolve(Number(line));
+        }
+      });
+      parent.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+    const deadline = Date.now() + 2_000;
+    let state: string | null = null;
+    while (Date.now() < deadline) {
+      try {
+        state = parseProcStatState(fs.readFileSync(`/proc/${zombiePid}/stat`, 'utf8'));
+      } catch {
+        state = null;
+      }
+      if (state === 'Z') break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(state, 'Z', `Expected forked child PID ${zombiePid} to enter zombie state Z, got ${state}`);
+    // Confirm raw kill(pid, 0) still succeeds on Linux zombie, proving the fix is essential
+    assert.doesNotThrow(() => process.kill(zombiePid, 0));
+    assert.equal(isPidAlive(zombiePid), false, 'Zombie PID must be reported as not alive');
+  } finally {
+    parent.kill('SIGKILL');
+    await new Promise((r) => parent.once('exit', () => r(undefined)));
+  }
+});
 
 test('Stage 4C host persistent bash: cd/export persistence, background server via curl, FIFO queue, timeout, reset & detached cleanup', async () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-4c-host-'));

@@ -3,7 +3,13 @@ import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { formatBrowserVerificationReportForAgent, verifyProjectInBrowserAsync } from '../runtime/browserVerifier';
 import { inspectPreviewEntryHealth } from '../runtime/preview';
 import { runtimeManager } from '../runtime/runtimeAdapter';
-import { projectRuntime } from '../runtime/sandbox';
+import {
+  ensureProjectDependenciesInstalled,
+  formatDependenciesMissingError,
+  inspectMissingBuildDependencies,
+  isMissingDependenciesRuntimeFailure,
+  projectRuntime,
+} from '../runtime/sandbox';
 import { normalizeProjectPath, scrubSecrets, sha256, validateSqlSchemaSafe } from '../security';
 import {
   extractSqlTablesFromContent,
@@ -107,6 +113,7 @@ export interface WebToolExecutionOptions {
   mcpDeps?: McpExecutionDeps;
   allowFullRewrite?: boolean;
   writeGuardMode?: 'warn' | 'enforce';
+  autoInstallDependencies?: boolean;
 }
 
 const VERIFICATION_SEGMENT_PATTERNS: RegExp[] = [
@@ -583,17 +590,26 @@ export async function executeTool(
       !res.ok || res.timedOut || res.killed
         ? `\n[status=${statusLabel}, exitCode=${res.exitCode}]`
         : '';
-    const errorClass = !res.ok
+    let resultText = `${formatted.slice(0, 7800)}${syncedNote}${deletedNote}${warningsNote}${statusNote}`;
+    let errorClass: AgentErrorClass | undefined = !res.ok
       ? res.timedOut
-        ? ('transient' as const)
+        ? 'transient'
         : res.killed
-          ? ('cancelled' as const)
+          ? 'cancelled'
           : undefined
       : undefined;
+    if (!res.ok && isBuildOrTestVerificationCommand(cmd)) {
+      const workspaceDir = await projectRuntime.syncWorkspaceToDiskAsync(projectId);
+      if (isMissingDependenciesRuntimeFailure(scrubbed, workspaceDir)) {
+        const depInfo = inspectMissingBuildDependencies(workspaceDir);
+        resultText = formatDependenciesMissingError(cmd, depInfo.missingPackages, depInfo.installCommand, resultText.slice(0, 1200));
+        errorClass = 'validation';
+      }
+    }
     return {
       ok: res.ok,
       target: cmd,
-      result: `${formatted.slice(0, 7800)}${syncedNote}${deletedNote}${warningsNote}${statusNote}`,
+      result: resultText,
       mutated: Boolean(
         (res.syncedFiles && res.syncedFiles.length > 0) ||
           (res.deletedFiles && res.deletedFiles.length > 0)
@@ -627,26 +643,109 @@ export async function executeTool(
     };
   }
 
-  if (name === 'run_tests') {
-    const res = await runtimeManager.runCommandAsync(projectId, 'npm test', { signal, caller: 'agent' });
-    const formatted = formatSandboxIsolationNotice('npm test', scrubSecrets(res.output, activeSecrets), res.isolationDriver);
+  if (name === 'run_tests' || name === 'build_project') {
+    const targetCmd = name === 'run_tests' ? 'npm test' : 'npm run build';
+    const workspaceDir = await projectRuntime.syncWorkspaceToDiskAsync(projectId);
+    const depCheck = inspectMissingBuildDependencies(workspaceDir);
+    let installedDeps = false;
+    if (depCheck.missing) {
+      const roleAllowsInstall =
+        !roleContext ||
+        authorizeRoleToolCall({
+          role: roleContext.role,
+          toolName: 'install_dependencies',
+          args: {},
+          state: roleContext.state,
+          ownedFiles: roleContext.ownedFiles,
+          enforceOwnedFiles: roleContext.enforceOwnedFiles,
+          deployAuthorized: roleContext.deployAuthorized,
+          currentStateToolCalls: roleContext.currentStateToolCalls,
+          currentStateWebCalls: roleContext.currentStateWebCalls,
+        }).allowed;
+      if (webOptions?.autoInstallDependencies === true && roleAllowsInstall) {
+        const installRes = await ensureProjectDependenciesInstalled(projectId, {
+          includeHostProvided: true,
+          includeDevDependencies: true,
+          forceRetry: true,
+          runner: (id, installCmd) =>
+            runtimeManager.runCommandAsync(id, installCmd, {
+              signal,
+              caller: 'install',
+              timeoutMs: 120_000,
+            }),
+        });
+        if (!installRes.ok) {
+          const isTransient = /timeout|econn|enotfound|etimedout|eai_again/i.test(installRes.error || '');
+          return {
+            ok: false,
+            target: targetCmd,
+            result: formatDependenciesMissingError(
+              targetCmd,
+              depCheck.missingPackages,
+              depCheck.installCommand,
+              installRes.error
+            ),
+            mutated: false,
+            isVerificationCmd: true,
+            errorClass: isTransient ? 'transient' : 'fatal',
+          };
+        }
+        installedDeps = Boolean(installRes.installed);
+      } else {
+        return {
+          ok: false,
+          target: targetCmd,
+          result: formatDependenciesMissingError(targetCmd, depCheck.missingPackages, depCheck.installCommand),
+          mutated: false,
+          isVerificationCmd: true,
+          errorClass: 'validation',
+        };
+      }
+    }
+    const res = await runtimeManager.runCommandAsync(projectId, targetCmd, { signal, caller: 'agent' });
+    const scrubbed = scrubSecrets(res.output, activeSecrets);
+    const formatted = formatSandboxIsolationNotice(targetCmd, scrubbed, res.isolationDriver);
+    if (!res.ok) {
+      if (isMissingDependenciesRuntimeFailure(scrubbed, workspaceDir)) {
+        const postDep = inspectMissingBuildDependencies(workspaceDir);
+        return {
+          ok: false,
+          target: targetCmd,
+          result: formatDependenciesMissingError(
+            targetCmd,
+            postDep.missingPackages,
+            postDep.installCommand,
+            scrubbed.slice(0, 1200)
+          ),
+          mutated: installedDeps,
+          isVerificationCmd: true,
+          errorClass: 'validation',
+        };
+      }
+      const isPolicyDenial =
+        res.exitCode === 126 &&
+        /kebijakan|ditolak|tidak diizinkan|terlarang|SANDBOX_ISOLATION_UNAVAILABLE/i.test(formatted);
+      const errorClass: AgentErrorClass = res.timedOut
+        ? 'transient'
+        : res.killed
+          ? 'cancelled'
+          : isPolicyDenial
+            ? 'permission'
+            : 'fatal';
+      return {
+        ok: false,
+        target: targetCmd,
+        result: formatted.slice(0, 8000),
+        mutated: installedDeps,
+        isVerificationCmd: true,
+        errorClass,
+      };
+    }
     return {
-      ok: res.ok,
-      target: 'npm test',
+      ok: true,
+      target: targetCmd,
       result: formatted.slice(0, 8000),
-      mutated: false,
-      isVerificationCmd: true,
-    };
-  }
-
-  if (name === 'build_project') {
-    const res = await runtimeManager.runCommandAsync(projectId, 'npm run build', { signal, caller: 'agent' });
-    const formatted = formatSandboxIsolationNotice('npm run build', scrubSecrets(res.output, activeSecrets), res.isolationDriver);
-    return {
-      ok: res.ok,
-      target: 'npm run build',
-      result: formatted.slice(0, 8000),
-      mutated: false,
+      mutated: installedDeps,
       isVerificationCmd: true,
     };
   }

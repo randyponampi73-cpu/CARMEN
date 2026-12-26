@@ -1000,6 +1000,98 @@ describe('PostgreSQL Compatibility Layer & Repositories', () => {
       assert.equal(res.safe, true, `Expected allowed SQL (${res.reason || 'unknown'}): ${JSON.stringify(sql)}`);
     }
   });
+
+  it('Fase 0: PostgreSQL SSL/TLS errors always mention PGSSLMODE and PGSSLROOTCERT without leaking credentials', async () => {
+    const { formatPostgresSslError, isPostgresSslError } = await import('./postgres');
+    const { PostgresAsyncDbClient, testPostgresConnection } = await import('./client');
+
+    const sslSamples = [
+      Object.assign(new Error('The server does not support SSL connections'), {}),
+      Object.assign(new Error('self-signed certificate in certificate chain'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' }),
+      Object.assign(new Error("Hostname/IP does not match certificate's altnames"), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }),
+      Object.assign(new Error('no pg_hba.conf entry for host "10.0.0.2", no encryption'), { code: '28000' }),
+    ];
+
+    for (const sample of sslSamples) {
+      assert.equal(isPostgresSslError(sample), true, `Expected SSL error classification for: ${sample.message}`);
+      const wrapped = formatPostgresSslError(sample, 'verify-full');
+      assert.match(wrapped.message, /PGSSLMODE/);
+      assert.match(wrapped.message, /PGSSLROOTCERT/);
+      assert.ok(wrapped.message.includes(sample.message.slice(0, 20)));
+      assert.equal(wrapped.cause, sample);
+    }
+
+    // Credentials inside raw error strings are redacted
+    const secretErr = new Error('SSL handshake failed for postgresql://carmen:supersecret@db.example.com:5432/carmen');
+    const wrappedSecret = formatPostgresSslError(secretErr, 'verify-full');
+    assert.equal(wrappedSecret.message.includes('supersecret'), false);
+    assert.match(wrappedSecret.message, /PGSSLMODE/);
+    assert.match(wrappedSecret.message, /PGSSLROOTCERT/);
+
+    // Non-SSL error is preserved untouched
+    const nonSsl = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+    assert.equal(isPostgresSslError(nonSsl), false);
+    assert.equal(formatPostgresSslError(nonSsl, 'disable'), nonSsl);
+
+    // Invalid PGSSLROOTCERT PEM file mentions both PGSSLMODE and PGSSLROOTCERT
+    const badCertPath = path.join(tempDir, 'bad-ca.crt');
+    fs.writeFileSync(badCertPath, 'NOT A PEM', 'utf8');
+    assert.throws(
+      () =>
+        parsePostgresConfig({
+          DATABASE_URL: 'postgresql://u:p@db.example.com:5432/app',
+          PGSSLMODE: 'verify-full',
+          PGSSLROOTCERT: badCertPath,
+        }),
+      (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return msg.includes('PGSSLMODE') && msg.includes('PGSSLROOTCERT');
+      }
+    );
+
+    // PostgresAsyncDbClient.healthCheck, query, connect, and testPostgresConnection format SSL errors
+    const cfg = parsePostgresConfig({
+      DATABASE_URL: 'postgresql://u:p@db.example.com:5432/app',
+      PGSSLMODE: 'verify-full',
+    })!;
+    const failingSslPoolFactory = () => ({
+      async query() {
+        throw Object.assign(new Error('The server does not support SSL connections'), {});
+      },
+      async connect() {
+        throw Object.assign(new Error('self-signed certificate in certificate chain'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' });
+      },
+      async end() {},
+    });
+
+    const client = new PostgresAsyncDbClient(cfg, { poolFactory: failingSslPoolFactory });
+    const hc = await client.healthCheck();
+    assert.equal(hc.ok, false);
+    assert.match(hc.detail, /PGSSLMODE/);
+    assert.match(hc.detail, /PGSSLROOTCERT/);
+
+    await assert.rejects(
+      () => client.get('SELECT 1'),
+      (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return msg.includes('PGSSLMODE') && msg.includes('PGSSLROOTCERT');
+      }
+    );
+    await assert.rejects(
+      () => client.transaction(async () => undefined),
+      (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return msg.includes('PGSSLMODE') && msg.includes('PGSSLROOTCERT');
+      }
+    );
+    const connTest = await testPostgresConnection(
+      { DATABASE_URL: 'postgresql://u:p@db.example.com:5432/app', PGSSLMODE: 'verify-full' },
+      { poolFactory: failingSslPoolFactory }
+    );
+    assert.equal(connTest.ok, false);
+    assert.match(connTest.detail, /PGSSLMODE/);
+    assert.match(connTest.detail, /PGSSLROOTCERT/);
+  });
 });
 
 

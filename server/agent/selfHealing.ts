@@ -82,7 +82,9 @@ export function classifyFailureCategory(errorOutput: string): FailureCategory {
   if (/\bERR_MODULE_NOT_FOUND\b|Failed to resolve import|Cannot resolve ['"]\.{1,2}\//i.test(text)) {
     return 'import_resolution';
   }
-  if (/Cannot find (?:module|package)|Could not resolve|ERESOLVE|peer dep/i.test(text)) return 'dependency';
+  if (/\bDEPENDENCIES_MISSING\b|Cannot find (?:module|package)|Could not resolve|ERESOLVE|peer dep/i.test(text)) {
+    return 'dependency';
+  }
   if (/\beslint\b|@typescript-eslint\/[\w-]+|@next\/[\w-]+|react-hooks\/[\w-]+|eslint-plugin-[\w-]+|no-unused-vars|preserve-caught-error/i.test(text)) {
     return 'lint';
   }

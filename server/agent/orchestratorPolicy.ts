@@ -19,8 +19,18 @@ export type AgentErrorClass = 'transient' | 'validation' | 'permission' | 'fatal
 
 export function classifyAgentToolError(resultText: string): AgentErrorClass {
   const lower = String(resultText || '').toLowerCase();
-  if (/dibatalkan|aborted|cancelled/.test(lower)) return 'cancelled';
-  if (/ditolak|izin|permission|admin|traversal|tidak diizinkan|terlarang/.test(lower)) return 'permission';
+  if (/\b(?:dibatalkan|aborted|cancelled)\b/.test(lower)) return 'cancelled';
+  if (/\bdependencies_missing\b/.test(lower)) return 'validation';
+  if (
+    /\[role_denied:|file_locked:|kebijakan keamanan|kebijakan sandbox|penolakan izin|ditolak oleh pengguna|ditolak oleh kebijakan|permintaan izin|akses ditolak|perintah ditolak|path traversal|tidak diizinkan|terlarang|sandbox_isolation_unavailable/.test(
+      lower
+    )
+  ) {
+    return 'permission';
+  }
+  if (/:\s*permission denied\b|\beacces\b|\bcommand not found\b|:\s*not found\b/.test(lower)) {
+    return 'fatal';
+  }
   if (/argumen wajib|tidak valid|tidak dikenal|format|ambigu|tidak ditemukan di/.test(lower)) return 'validation';
   if (/timeout|econn|enotfound|rate limit|temporarily|sibuk/.test(lower)) return 'transient';
   return 'fatal';

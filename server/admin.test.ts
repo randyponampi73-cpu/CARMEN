@@ -226,6 +226,13 @@ test('Admin manages encrypted platform keys with precedence (BYOK > DB > env), u
   });
   assert.equal(enableRes.status, 200);
 
+  const weakAdminReset = await reqJson('POST', `/api/admin/users/${userId}/reset-password`, {
+    cookie: adminCookie,
+    body: { newPassword: 'password123' },
+  });
+  assert.equal(weakAdminReset.status, 400);
+  assert.equal(weakAdminReset.json.code, 'WEAK_OR_COMMON_PASSWORD');
+
   const resetSecret = 'ResetByAdmin#2026!';
   const resetRes = await reqJson('POST', `/api/admin/users/${userId}/reset-password`, {
     cookie: adminCookie,
@@ -251,7 +258,7 @@ test('Admin manages encrypted platform keys with precedence (BYOK > DB > env), u
   assert.equal(closeReg.status, 200);
 
   const closedRegAttempt = await reqJson('POST', '/api/auth/register', {
-    body: { email: 'blocked-new@carmen.local', password: 'Password123!' },
+    body: { email: 'blocked-new@carmen.local', password: 'CarmenBlocked#2026!Qa' },
   });
   assert.equal(closedRegAttempt.status, 403);
 

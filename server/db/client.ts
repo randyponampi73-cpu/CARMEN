@@ -4,6 +4,7 @@ import { translateSqliteToPostgres } from './dialect';
 import {
   buildTenantSchemaDropSql,
   buildTenantSchemaProvisionSql,
+  formatPostgresSslError,
   getRequestedDbDriver,
   getTenantSchemaName,
   isTenantDbRoleRequired,
@@ -118,28 +119,47 @@ export function buildPgPoolConfig(
 class PostgresTxExecutor implements DbExecutor {
   readonly dialect: DbDialect = 'postgres';
 
-  constructor(private readonly client: PgPoolClientLike) {}
+  constructor(
+    private readonly client: PgPoolClientLike,
+    private readonly sslMode?: PostgresPoolConfig['sslMode']
+  ) {}
 
   async get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T | undefined> {
     const pgSql = translateSqliteToPostgres(sql);
-    const res = await this.client.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam));
-    return res.rows[0] as T | undefined;
+    try {
+      const res = await this.client.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam));
+      return res.rows[0] as T | undefined;
+    } catch (err) {
+      throw formatPostgresSslError(err, this.sslMode);
+    }
   }
 
   async all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T[]> {
     const pgSql = translateSqliteToPostgres(sql);
-    const res = await this.client.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam));
-    return res.rows as T[];
+    try {
+      const res = await this.client.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam));
+      return res.rows as T[];
+    } catch (err) {
+      throw formatPostgresSslError(err, this.sslMode);
+    }
   }
 
   async run(sql: string, ...params: unknown[]): Promise<DbRunResult> {
     const pgSql = translateSqliteToPostgres(sql);
-    const res = await this.client.query(pgSql, params.map(toPostgresParam));
-    return { changes: Number(res.rowCount || 0) };
+    try {
+      const res = await this.client.query(pgSql, params.map(toPostgresParam));
+      return { changes: Number(res.rowCount || 0) };
+    } catch (err) {
+      throw formatPostgresSslError(err, this.sslMode);
+    }
   }
 
   async exec(sql: string): Promise<void> {
-    await this.client.query(sql);
+    try {
+      await this.client.query(sql);
+    } catch (err) {
+      throw formatPostgresSslError(err, this.sslMode);
+    }
   }
 }
 
@@ -159,7 +179,10 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
     } else {
       const realPool = new Pool(poolCfg);
       realPool.on('error', (err) => {
-        console.error('[carmen:pg] Idle PostgreSQL pool client error:', err.message);
+        console.error(
+          '[carmen:pg] Idle PostgreSQL pool client error:',
+          formatPostgresSslError(err, config.sslMode).message
+        );
       });
       this.pool = realPool as unknown as PgPoolLike;
     }
@@ -170,37 +193,53 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
   async get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T | undefined> {
     const pgSql = translateSqliteToPostgres(sql);
     const activeClient = this.txStorage.getStore();
-    const res = activeClient
-      ? await activeClient.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam))
-      : await this.pool.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam));
-    return res.rows[0] as T | undefined;
+    try {
+      const res = activeClient
+        ? await activeClient.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam))
+        : await this.pool.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam));
+      return res.rows[0] as T | undefined;
+    } catch (err) {
+      throw formatPostgresSslError(err, this.config.sslMode);
+    }
   }
 
   async all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Promise<T[]> {
     const pgSql = translateSqliteToPostgres(sql);
     const activeClient = this.txStorage.getStore();
-    const res = activeClient
-      ? await activeClient.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam))
-      : await this.pool.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam));
-    return res.rows as T[];
+    try {
+      const res = activeClient
+        ? await activeClient.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam))
+        : await this.pool.query<Record<string, unknown>>(pgSql, params.map(toPostgresParam));
+      return res.rows as T[];
+    } catch (err) {
+      throw formatPostgresSslError(err, this.config.sslMode);
+    }
   }
 
   async run(sql: string, ...params: unknown[]): Promise<DbRunResult> {
     const pgSql = translateSqliteToPostgres(sql);
     const activeClient = this.txStorage.getStore();
-    const res = activeClient
-      ? await activeClient.query(pgSql, params.map(toPostgresParam))
-      : await this.pool.query(pgSql, params.map(toPostgresParam));
-    return { changes: Number(res.rowCount || 0) };
+    try {
+      const res = activeClient
+        ? await activeClient.query(pgSql, params.map(toPostgresParam))
+        : await this.pool.query(pgSql, params.map(toPostgresParam));
+      return { changes: Number(res.rowCount || 0) };
+    } catch (err) {
+      throw formatPostgresSslError(err, this.config.sslMode);
+    }
   }
 
   async exec(sql: string): Promise<void> {
     const activeClient = this.txStorage.getStore();
-    if (activeClient) {
-      await activeClient.query(sql);
-      return;
+    try {
+      if (activeClient) {
+        await activeClient.query(sql);
+        return;
+      }
+      await this.pool.query(sql);
+    } catch (err) {
+      throw formatPostgresSslError(err, this.config.sslMode);
     }
-    await this.pool.query(sql);
   }
 
   private savepointSeq = 0;
@@ -211,7 +250,7 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
       const sp = `sp_${++this.savepointSeq}`;
       await existingClient.query(`SAVEPOINT ${sp}`);
       try {
-        const result = await fn(new PostgresTxExecutor(existingClient));
+        const result = await fn(new PostgresTxExecutor(existingClient, this.config.sslMode));
         await existingClient.query(`RELEASE SAVEPOINT ${sp}`);
         return result;
       } catch (err) {
@@ -221,15 +260,20 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
         } catch {
           // Propagate original error
         }
-        throw err;
+        throw formatPostgresSslError(err, this.config.sslMode);
       }
     }
 
-    const client = await this.pool.connect();
+    let client: PgPoolClientLike;
+    try {
+      client = await this.pool.connect();
+    } catch (err) {
+      throw formatPostgresSslError(err, this.config.sslMode);
+    }
     let destroyConnection = false;
     try {
       await client.query('BEGIN');
-      const result = await this.txStorage.run(client, () => fn(new PostgresTxExecutor(client)));
+      const result = await this.txStorage.run(client, () => fn(new PostgresTxExecutor(client, this.config.sslMode)));
       await client.query('COMMIT');
       return result;
     } catch (err) {
@@ -239,7 +283,7 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
         // Destroy connection only if ROLLBACK fails and leaves session state uncertain
         destroyConnection = true;
       }
-      throw err;
+      throw formatPostgresSslError(err, this.config.sslMode);
     } finally {
       client.release(destroyConnection);
     }
@@ -343,7 +387,7 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
       return {
         ok: false,
         dialect: 'postgres',
-        detail: err instanceof Error ? err.message : String(err),
+        detail: formatPostgresSslError(err, this.config.sslMode).message,
         latencyMs: Date.now() - start,
       };
     }

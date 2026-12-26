@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseTableInfo, TerminalLogEntry } from '../../src/types';
-import { asyncDb, SANDBOX_DIR } from '../db';
+import { asyncDb, DATA_DIR, SANDBOX_DIR } from '../db';
 import {
   getTenantSchemaName,
   normalizeLegacyProjectSchemaSql,
@@ -885,6 +885,30 @@ export function isProtectedRuntimeEnvKey(rawKey: string): boolean {
   return PROTECTED_RUNTIME_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
 }
 
+const DEFAULT_CHILD_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+
+export function sanitizeChildPath(
+  rawPath: string | undefined = process.env.PATH,
+  blockedRoots: string[] = [process.cwd(), DATA_DIR, SANDBOX_DIR]
+): string {
+  const input = String(rawPath || '').trim();
+  if (!input) return DEFAULT_CHILD_PATH;
+  const resolvedRoots = blockedRoots
+    .filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
+    .map((r) => path.resolve(r));
+  const filtered = input
+    .split(path.delimiter)
+    .map((entry) => entry.trim())
+    .filter((entry) => {
+      if (!entry) return false;
+      const resolvedEntry = path.resolve(entry);
+      return !resolvedRoots.some(
+        (root) => resolvedEntry === root || resolvedEntry.startsWith(`${root}${path.sep}`)
+      );
+    });
+  return filtered.length > 0 ? filtered.join(path.delimiter) : DEFAULT_CHILD_PATH;
+}
+
 export function buildSanitizedChildEnvFromRows(
   rows: Array<{ key: string; encrypted_value: string }>,
   workspaceDir: string,
@@ -893,7 +917,7 @@ export function buildSanitizedChildEnvFromRows(
 ): { env: NodeJS.ProcessEnv; secretValues: string[] } {
   const secretValues: string[] = [];
   const env: NodeJS.ProcessEnv = {
-    PATH: process.env.PATH || '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+    PATH: sanitizeChildPath(process.env.PATH),
     HOME: workspaceDir,
     TMPDIR: tmpDir,
     TEMP: tmpDir,
@@ -3177,6 +3201,77 @@ export function inspectMissingDependencies(
     packageManager,
     packageJsonHash,
   };
+}
+
+export interface MissingBuildDependenciesReport {
+  hasPackageJson: boolean;
+  missing: boolean;
+  missingPackages: string[];
+  allPackages: string[];
+  nodeModulesExists: boolean;
+  packageManager: 'npm' | 'bun';
+  installCommand: string;
+}
+
+export function inspectMissingBuildDependencies(
+  workspaceDir: string,
+  options?: { checkBunAvailable?: () => boolean }
+): MissingBuildDependenciesReport {
+  const inspection = inspectMissingDependencies(workspaceDir, {
+    checkBunAvailable: options?.checkBunAvailable,
+    includeHostProvided: true,
+    includeDevDependencies: true,
+  });
+  const nodeModulesExists = fs.existsSync(path.join(workspaceDir, 'node_modules'));
+  const hasPackageLock = fs.existsSync(path.join(workspaceDir, 'package-lock.json'));
+  const installCommand =
+    inspection.packageManager === 'bun'
+      ? 'bun install --ignore-scripts'
+      : hasPackageLock && !nodeModulesExists
+        ? 'npm ci --no-audit --no-fund --ignore-scripts'
+        : 'npm install --no-audit --no-fund --ignore-scripts';
+  const missing =
+    inspection.hasPackageJson &&
+    inspection.allPackages.length > 0 &&
+    (!nodeModulesExists || inspection.missingPackages.length > 0);
+  return {
+    hasPackageJson: inspection.hasPackageJson,
+    missing,
+    missingPackages: inspection.missingPackages,
+    allPackages: inspection.allPackages,
+    nodeModulesExists,
+    packageManager: inspection.packageManager,
+    installCommand,
+  };
+}
+
+export function formatDependenciesMissingError(
+  cmdLabel: string,
+  missingPackages: string[],
+  installCommand: string,
+  detail?: string
+): string {
+  const shown = missingPackages.slice(0, 12);
+  const extraCount = Math.max(0, missingPackages.length - shown.length);
+  const pkgLine =
+    shown.length > 0
+      ? `Paket belum terpasang: ${shown.join(', ')}${extraCount > 0 ? ` ... (+${extraCount} lainnya)` : ''}.`
+      : 'Direktori node_modules belum tersedia di workspace proyek.';
+  const detailLine = detail && detail.trim() ? `\nDetail: ${detail.trim()}` : '';
+  return (
+    `[DEPENDENCIES_MISSING] Perintah "${cmdLabel}" tidak dapat dijalankan karena dependensi proyek (node_modules) belum terpasang.\n` +
+    `${pkgLine}\n` +
+    `Instruksi: jalankan tool \`install_dependencies\` atau \`${installCommand}\` di tab Terminal terlebih dahulu, lalu ulangi "${cmdLabel}".` +
+    detailLine
+  );
+}
+
+const MISSING_DEP_RUNTIME_FAILURE_RE =
+  /(?:vite|tsc|tsx|vitest|jest|esbuild|next|astro|nuxt|webpack|rollup|svelte-check|vue-tsc)\b.*(?:not found|permission denied|command not found)|cannot find (?:module|package)|err_module_not_found/i;
+
+export function isMissingDependenciesRuntimeFailure(output: string, workspaceDir: string): boolean {
+  if (!MISSING_DEP_RUNTIME_FAILURE_RE.test(String(output || ''))) return false;
+  return inspectMissingBuildDependencies(workspaceDir).missing;
 }
 
 const dependencyInstallStates = new Map<string, DependencyInstallState>();
