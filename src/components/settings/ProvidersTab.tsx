@@ -9,7 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { CUSTOM_PROVIDER_PRESETS } from '../../../shared/customProviderPresets';
-import { COPY, PROVIDER_CATALOG_META } from '../../i18n';
+import { COPY, getVisibleProviderCatalogMeta } from '../../i18n';
 import { api, loadLocalOnlyKeys, updateLocalOnlyKey } from '../../lib/api';
 import { testBrowserLocalConnection } from '../../lib/browserLocalOllama';
 import type { ModelTier, ProviderKeyRecord, ProviderType, UserProfile } from '../../types';
@@ -50,6 +50,8 @@ export function ProvidersTab({
 }: ProvidersTabProps) {
   const locale = user.locale;
   const t = COPY[locale];
+  const isAdmin = user.role === 'admin';
+  const visibleCatalog = getVisibleProviderCatalogMeta(isAdmin);
 
   async function handleTestSavedKey(k: ProviderKeyRecord) {
     onError(null);
@@ -149,9 +151,9 @@ export function ProvidersTab({
         </Button>
       </Card>
 
-      {/* Provider Slots Grid (Anthropic, OpenAI, Coarena AI, OpenRouter, Groq, Gemini, Ollama, LM Studio, Custom) */}
+      {/* Provider Slots Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        {PROVIDER_CATALOG_META.map((meta) => {
+        {visibleCatalog.map((meta) => {
           const slotKeys = keys.filter((k) => k.provider === meta.id);
           return (
             <Card

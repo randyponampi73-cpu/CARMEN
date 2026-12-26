@@ -358,10 +358,32 @@ test('Dedicated Coarena AI provider CRUD, sandbox-status, and preview-error repo
   assert.ok(['docker', 'podman', 'linux-namespace', 'restricted-host'].includes(sandbox.driver));
   assert.equal(typeof sandbox.osLevelIsolation, 'boolean');
 
-  // 2) Dedicated Coarena AI key save, encryption, masking, SSRF validation, and deletion
-  const ssrfCoarena = await apiJson('/api/providers/keys', {
+  // 2) Non-admin Coarena AI key save MUST be rejected with 403 PROVIDER_ADMIN_ONLY
+  const nonAdminCoarena = await apiJson('/api/providers/keys', {
     method: 'POST',
     token: tokenA,
+    body: {
+      provider: 'coarena',
+      label: 'Blocked Coarena',
+      apiKey: 'coa_secret_key_1234567890abcdef',
+      tierDeclared: 'free',
+    },
+  });
+  assert.equal(nonAdminCoarena.status, 403);
+  assert.equal(nonAdminCoarena.json.code, 'PROVIDER_ADMIN_ONLY');
+
+  // Promote temporary admin user to verify admin Coarena AI CRUD, encryption, masking, SSRF validation, and deletion
+  const adminReg = await apiJson('/api/auth/register', {
+    method: 'POST',
+    body: { email: 'coarena-admin@example.com', password: 'CarmenInteg#2026!Qa', name: 'Coarena Admin' },
+  });
+  assert.equal(adminReg.status, 201);
+  await asyncDb.run(`UPDATE users SET role = 'admin' WHERE email = ?`, 'coarena-admin@example.com');
+  const adminToken = adminReg.cookieToken;
+
+  const ssrfCoarena = await apiJson('/api/providers/keys', {
+    method: 'POST',
+    token: adminToken,
     body: {
       provider: 'coarena',
       label: 'Bad SSRF Coarena',
@@ -374,7 +396,7 @@ test('Dedicated Coarena AI provider CRUD, sandbox-status, and preview-error repo
 
   const coaKeyRes = await apiJson('/api/providers/keys', {
     method: 'POST',
-    token: tokenA,
+    token: adminToken,
     body: {
       provider: 'coarena',
       label: 'Coarena AI Main',
@@ -397,7 +419,7 @@ test('Dedicated Coarena AI provider CRUD, sandbox-status, and preview-error repo
   assert.equal(dbRow.encrypted_key.includes('coa_secret_key'), false);
 
   // Clean up test Coarena key
-  assert.equal((await apiJson(`/api/providers/keys/${coaKey.id}`, { method: 'DELETE', token: tokenA })).status, 200);
+  assert.equal((await apiJson(`/api/providers/keys/${coaKey.id}`, { method: 'DELETE', token: adminToken })).status, 200);
 
   // 3) Preview runtime error reporting appends to project logs
   const projRes = await apiJson('/api/projects', {

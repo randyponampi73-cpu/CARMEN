@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { asyncDb } from '../db';
 import { parseJsonColumn, toBooleanFlag, toIsoTimestamp } from '../db/dialect';
+import { resolveBuiltinSkillsRoot } from './builtinSource';
 import { computeEffectivePermissions } from './permissions';
 import {
   ALLOWED_SKILL_PERMISSIONS,
@@ -24,9 +25,7 @@ import {
 } from './validator';
 
 export function getBuiltinSkillsRoot(): string {
-  const configured = process.env.CARMEN_BUILTIN_SKILLS_DIR?.trim();
-  if (configured) return path.resolve(configured);
-  return path.resolve(process.cwd(), 'skills');
+  return resolveBuiltinSkillsRoot();
 }
 
 export const BUILTIN_SKILLS_ROOT = getBuiltinSkillsRoot();
@@ -412,11 +411,16 @@ function rowToMetadata(
 
   const trustLevel = (row.trust_level as SkillTrustLevel) || 'BUILTIN';
   const baseEnabled = toBooleanFlag(row.enabled);
+  const isSystemBuiltin = row.scope_key === 'system' || row.source === 'builtin';
   const hasUserPref = row.pref_enabled !== undefined && row.pref_enabled !== null;
   const hasProjCfg = row.proj_enabled !== undefined && row.proj_enabled !== null;
-  const userEnabled = hasUserPref ? toBooleanFlag(row.pref_enabled) : baseEnabled;
-  const projEnabled = hasProjCfg ? toBooleanFlag(row.proj_enabled) : undefined;
-  const effectiveEnabled = hasProjCfg ? Boolean(userEnabled && projEnabled) : userEnabled;
+  const userEnabled = !isSystemBuiltin && hasUserPref ? toBooleanFlag(row.pref_enabled) : baseEnabled;
+  const projEnabled = !isSystemBuiltin && hasProjCfg ? toBooleanFlag(row.proj_enabled) : undefined;
+  const effectiveEnabled = isSystemBuiltin
+    ? baseEnabled
+    : hasProjCfg
+      ? Boolean(userEnabled && projEnabled)
+      : userEnabled;
 
   const hasProjPerms = row.proj_perms !== undefined && row.proj_perms !== null;
   const approvedPerms = Array.from(
@@ -448,20 +452,57 @@ function rowToMetadata(
   };
 }
 
+const DELETED_BUILTIN_SKILLS_SETTING_KEY = 'deleted_builtin_skill_slugs';
+
+export async function getDeletedBuiltinSkillSlugsAsync(): Promise<Set<string>> {
+  try {
+    const row = await asyncDb.get<{ value_json: string }>(
+      'SELECT value_json FROM platform_settings WHERE key = ?',
+      DELETED_BUILTIN_SKILLS_SETTING_KEY
+    );
+    if (!row?.value_json) return new Set();
+    const parsed = JSON.parse(row.value_json);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((s): s is string => typeof s === 'string' && s.trim().length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+async function saveDeletedBuiltinSkillSlugsAsync(slugs: Set<string>, updatedBy?: string | null): Promise<void> {
+  const valueJson = JSON.stringify(Array.from(slugs).sort());
+  await asyncDb.run(
+    `INSERT INTO platform_settings (key, value_json, updated_by, updated_at)
+     VALUES (?, ?, ?, datetime('now'))
+     ON CONFLICT(key) DO UPDATE SET
+       value_json = excluded.value_json,
+       updated_by = excluded.updated_by,
+       updated_at = datetime('now')`,
+    DELETED_BUILTIN_SKILLS_SETTING_KEY,
+    valueJson,
+    updatedBy ?? null
+  );
+}
+
 /**
  * Syncs built-in `skills/<category>/<skill-name>/SKILL.md` packages into the `skills` and `skill_versions` tables.
  * Idempotent via SHA-256 package checksums. Never throws if `skills/` is empty or contains invalid packages.
+ * Respects admin-deleted built-in slugs stored in `platform_settings` (`deleted_builtin_skill_slugs`).
  */
 export async function syncBuiltinSkillsAsync(options?: { rootDir?: string }): Promise<{
   synced: number;
   updated: number;
   failures: Array<{ slug: string; path: string; error: string }>;
 }> {
-  const scan = scanBuiltinSkillPackages(options?.rootDir ?? BUILTIN_SKILLS_ROOT);
+  const scan = scanBuiltinSkillPackages(options?.rootDir ?? getBuiltinSkillsRoot());
+  const deletedSlugs = await getDeletedBuiltinSkillSlugsAsync();
   let synced = 0;
   let updated = 0;
 
   for (const pkg of scan.packages) {
+    if (deletedSlugs.has(pkg.slug)) {
+      continue;
+    }
     const existing = await asyncDb.get<{
       id: string;
       checksum: string;
@@ -564,6 +605,7 @@ export async function listSkillsForContext(params: {
   userId?: string;
   projectId?: string;
   includeDisabled?: boolean;
+  includeBuiltins?: boolean;
   category?: SkillCategory | 'all';
   search?: string;
   forceEmpty?: boolean;
@@ -574,6 +616,11 @@ export async function listSkillsForContext(params: {
 
   const userId = params.userId || null;
   const projectId = params.projectId || null;
+  const includeBuiltins = params.includeBuiltins ?? true;
+
+  const whereClause = includeBuiltins
+    ? `WHERE s.scope_key = 'system' OR s.owner_user_id = ?`
+    : `WHERE s.owner_user_id = ? AND s.scope_key != 'system' AND s.source != 'builtin'`;
 
   const rows = await asyncDb.all<
     Omit<SkillDbRow, 'skill_md'> & {
@@ -593,7 +640,7 @@ export async function listSkillsForContext(params: {
      FROM skills s
      LEFT JOIN user_skill_preferences u ON u.skill_id = s.id AND u.user_id = ?
      LEFT JOIN project_skill_configs p ON p.skill_id = s.id AND p.project_id = ?
-     WHERE s.scope_key = 'system' OR s.owner_user_id = ?
+     ${whereClause}
      ORDER BY s.category ASC, s.slug ASC`,
     userId,
     projectId,
@@ -624,12 +671,17 @@ export async function listSkillsForContext(params: {
 
 export async function getSkillPackage(
   skillIdOrSlug: string,
-  ctx: { userId?: string; projectId?: string } = {}
+  ctx: { userId?: string; projectId?: string; includeBuiltins?: boolean } = {}
 ): Promise<SkillPackageRecord | null> {
   const userId = ctx.userId || null;
   const projectId = ctx.projectId || null;
+  const includeBuiltins = ctx.includeBuiltins ?? true;
   const clean = skillIdOrSlug.trim();
   if (!clean) return null;
+
+  const scopeClause = includeBuiltins
+    ? `(s.scope_key = 'system' OR s.owner_user_id = ?)`
+    : `(s.owner_user_id = ? AND s.scope_key != 'system' AND s.source != 'builtin')`;
 
   const rows = await asyncDb.all<
     SkillDbRow & {
@@ -646,7 +698,7 @@ export async function getSkillPackage(
      FROM skills s
      LEFT JOIN user_skill_preferences u ON u.skill_id = s.id AND u.user_id = ?
      LEFT JOIN project_skill_configs p ON p.skill_id = s.id AND p.project_id = ?
-     WHERE (s.id = ? OR s.slug = ?) AND (s.scope_key = 'system' OR s.owner_user_id = ?)`,
+     WHERE (s.id = ? OR s.slug = ?) AND ${scopeClause}`,
     userId,
     projectId,
     clean,
@@ -674,7 +726,7 @@ export async function getSkillPackage(
 export async function loadSkillReferences(
   skillIdOrSlug: string,
   requestedPaths: string[],
-  ctx: { userId?: string; projectId?: string } = {}
+  ctx: { userId?: string; projectId?: string; includeBuiltins?: boolean } = {}
 ): Promise<Record<string, string>> {
   const pkg = await getSkillPackage(skillIdOrSlug, ctx);
   if (!pkg) return {};
@@ -702,10 +754,15 @@ export async function loadSkillReferences(
 export async function setUserSkillEnabled(
   skillId: string,
   userId: string,
-  enabled: boolean
+  enabled: boolean,
+  options?: { includeBuiltins?: boolean }
 ): Promise<SkillMetadata | null> {
-  const pkg = await getSkillPackage(skillId, { userId });
+  const includeBuiltins = options?.includeBuiltins ?? true;
+  const pkg = await getSkillPackage(skillId, { userId, includeBuiltins });
   if (!pkg) return null;
+  if (pkg.source === 'builtin') {
+    return setBuiltinSkillGlobalEnabled(pkg.id, enabled, userId);
+  }
   if (enabled && pkg.trustLevel !== 'BUILTIN' && pkg.trustLevel !== 'APPROVED' && pkg.trustLevel !== 'VERIFIED') {
     throw new SkillApprovalRequiredError(
       `Skill berstatus ${pkg.trustLevel} tidak dapat diaktifkan sebelum disetujui melalui alur persetujuan (approve).`
@@ -733,7 +790,7 @@ export async function setUserSkillEnabled(
     detail: enabled ? 'Diaktifkan untuk akun pengguna' : 'Dinonaktifkan untuk akun pengguna',
   });
 
-  const updated = await getSkillPackage(pkg.id, { userId });
+  const updated = await getSkillPackage(pkg.id, { userId, includeBuiltins });
   return updated;
 }
 
@@ -741,8 +798,10 @@ export async function setProjectSkillConfig(
   projectId: string,
   skillId: string,
   userId: string,
-  patch: { enabled?: boolean; approvedPermissions?: SkillPermission[] }
+  patch: { enabled?: boolean; approvedPermissions?: SkillPermission[] },
+  options?: { includeBuiltins?: boolean }
 ): Promise<SkillMetadata | null> {
+  const includeBuiltins = options?.includeBuiltins ?? true;
   const ownedProject = await asyncDb.get<{ id: string }>(
     'SELECT id FROM projects WHERE id = ? AND user_id = ?',
     projectId,
@@ -750,7 +809,7 @@ export async function setProjectSkillConfig(
   );
   if (!ownedProject) return null;
 
-  const pkg = await getSkillPackage(skillId, { userId, projectId });
+  const pkg = await getSkillPackage(skillId, { userId, projectId, includeBuiltins });
   if (!pkg) return null;
 
   const isTrusted = pkg.trustLevel === 'BUILTIN' || pkg.trustLevel === 'APPROVED' || pkg.trustLevel === 'VERIFIED';
@@ -788,7 +847,7 @@ export async function setProjectSkillConfig(
     userId
   );
 
-  return await getSkillPackage(pkg.id, { userId, projectId });
+  return await getSkillPackage(pkg.id, { userId, projectId, includeBuiltins });
 }
 
 export async function approveSkillPermissions(params: {
@@ -797,8 +856,9 @@ export async function approveSkillPermissions(params: {
   permissions: SkillPermission[];
   projectId?: string;
   promoteTrust?: boolean;
+  includeBuiltins?: boolean;
 }): Promise<{ ok: boolean; error?: string; skill?: SkillMetadata }> {
-  const { skillId, userId, permissions, projectId, promoteTrust = true } = params;
+  const { skillId, userId, permissions, projectId, promoteTrust = true, includeBuiltins = true } = params;
 
   if (!Array.isArray(permissions)) {
     return { ok: false, error: 'Daftar izin permission harus berupa array.' };
@@ -813,7 +873,7 @@ export async function approveSkillPermissions(params: {
     return { ok: false, error: `Izin permission tidak valid: ${invalidPerm}` };
   }
 
-  const pkg = await getSkillPackage(skillId, { userId, projectId });
+  const pkg = await getSkillPackage(skillId, { userId, projectId, includeBuiltins });
   if (!pkg) {
     return { ok: false, error: 'Skill tidak ditemukan atau tidak dimiliki pengguna.' };
   }
@@ -895,15 +955,16 @@ export async function approveSkillPermissions(params: {
     return txResult;
   }
 
-  const updated = await getSkillPackage(pkg.id, { userId, projectId });
+  const updated = await getSkillPackage(pkg.id, { userId, projectId, includeBuiltins });
   return { ok: true, skill: updated || undefined };
 }
 
 export async function listSkillVersions(
   skillId: string,
-  userId: string
+  userId: string,
+  options?: { includeBuiltins?: boolean }
 ): Promise<SkillVersionRecord[]> {
-  const pkg = await getSkillPackage(skillId, { userId });
+  const pkg = await getSkillPackage(skillId, { userId, includeBuiltins: options?.includeBuiltins ?? true });
   if (!pkg) return [];
 
   const rows = await asyncDb.all<{
@@ -1398,6 +1459,7 @@ export async function listSkillInstallHistory(params: {
   userId: string;
   skillId?: string;
   limit?: number;
+  includeBuiltins?: boolean;
 }): Promise<
   Array<{
     id: string;
@@ -1412,12 +1474,14 @@ export async function listSkillInstallHistory(params: {
   }>
 > {
   const limit = Math.min(100, Math.max(1, params.limit ?? 30));
+  const includeBuiltins = params.includeBuiltins ?? true;
   try {
+    const builtinFilter = includeBuiltins ? '' : ` AND source != 'builtin' AND skill_id NOT LIKE 'skl_builtin_%'`;
     const rows = params.skillId
       ? await asyncDb.all<Record<string, unknown>>(
           `SELECT id, skill_id, skill_slug, skill_name, action, version, source, detail, created_at
            FROM skill_install_history
-           WHERE user_id = ? AND skill_id = ?
+           WHERE user_id = ? AND skill_id = ?${builtinFilter}
            ORDER BY created_at DESC
            LIMIT ?`,
           params.userId,
@@ -1427,7 +1491,7 @@ export async function listSkillInstallHistory(params: {
       : await asyncDb.all<Record<string, unknown>>(
           `SELECT id, skill_id, skill_slug, skill_name, action, version, source, detail, created_at
            FROM skill_install_history
-           WHERE user_id = ?
+           WHERE user_id = ?${builtinFilter}
            ORDER BY created_at DESC
            LIMIT ?`,
           params.userId,
@@ -1447,4 +1511,303 @@ export async function listSkillInstallHistory(params: {
   } catch {
     return [];
   }
+}
+
+/**
+ * Distinguishes a non-admin request targeting a system built-in skill (403)
+ * from a request targeting another user's private skill or a nonexistent ID (404).
+ */
+export async function isBuiltinSkillTargetAsync(skillIdOrSlug: string, userId?: string): Promise<boolean> {
+  const clean = skillIdOrSlug.trim();
+  if (!clean) return false;
+  if (userId) {
+    const owned = await asyncDb.get<{ id: string }>(
+      `SELECT id FROM skills WHERE (id = ? OR slug = ?) AND owner_user_id = ? AND scope_key != 'system' AND source != 'builtin' LIMIT 1`,
+      clean,
+      clean,
+      userId
+    );
+    if (owned) return false;
+  }
+  const sys = await asyncDb.get<{ id: string }>(
+    `SELECT id FROM skills WHERE (id = ? OR slug = ?) AND (scope_key = 'system' OR source = 'builtin') LIMIT 1`,
+    clean,
+    clean
+  );
+  return Boolean(sys);
+}
+
+export async function setBuiltinSkillGlobalEnabled(
+  skillIdOrSlug: string,
+  enabled: boolean,
+  adminUserId?: string
+): Promise<SkillMetadata | null> {
+  const clean = skillIdOrSlug.trim();
+  const row = await asyncDb.get<{ id: string; slug: string; name: string; current_version: string }>(
+    `SELECT id, slug, name, current_version FROM skills WHERE (id = ? OR slug = ?) AND scope_key = 'system' LIMIT 1`,
+    clean,
+    clean
+  );
+  if (!row) return null;
+
+  await asyncDb.run(
+    `UPDATE skills SET enabled = ?, updated_at = datetime('now') WHERE id = ? AND scope_key = 'system'`,
+    enabled,
+    row.id
+  );
+  if (adminUserId) {
+    await recordSkillInstallHistory({
+      userId: adminUserId,
+      skillId: row.id,
+      skillSlug: row.slug,
+      skillName: row.name,
+      action: enabled ? 'enable' : 'disable',
+      version: row.current_version,
+      source: 'builtin',
+      detail: enabled ? 'Diaktifkan secara global oleh admin' : 'Dinonaktifkan secara global oleh admin',
+    });
+  }
+  return await getSkillPackage(row.id, { userId: adminUserId, includeBuiltins: true });
+}
+
+export async function saveBuiltinSkillPackageByAdmin(params: {
+  adminUserId: string;
+  skillId?: string;
+  skillMd: string;
+  references?: Record<string, string>;
+  scripts?: Record<string, string>;
+  assets?: Record<string, string>;
+  enabled?: boolean;
+  changelog?: string;
+}): Promise<{ ok: boolean; error?: string; skill?: SkillPackageRecord }> {
+  const validation = validateSkillPackage({
+    skillMd: params.skillMd,
+    references: params.references || {},
+    scripts: params.scripts || {},
+    assets: params.assets || {},
+  });
+  if (!validation.valid || !validation.parsed) {
+    return { ok: false, error: validation.errors.join('; ') };
+  }
+
+  const references = canonicalizeSkillBucket(params.references, 'references/');
+  const scripts = canonicalizeSkillBucket(params.scripts, 'scripts/');
+  const assets = canonicalizeSkillBucket(params.assets, 'assets/');
+  const parsed = validation.parsed;
+  const checksum = computePackageChecksum({
+    skillMd: params.skillMd,
+    references,
+    scripts,
+    assets,
+  });
+
+  if (params.skillId) {
+    const existing = await asyncDb.get<{ id: string; slug: string; enabled: unknown }>(
+      `SELECT id, slug, enabled FROM skills WHERE (id = ? OR slug = ?) AND scope_key = 'system' LIMIT 1`,
+      params.skillId,
+      params.skillId
+    );
+    if (!existing) {
+      return { ok: false, error: 'Skill bawaan tidak ditemukan.' };
+    }
+    const slugCollision = await asyncDb.get<{ id: string }>(
+      `SELECT id FROM skills WHERE scope_key = 'system' AND slug = ? AND id != ?`,
+      parsed.name,
+      existing.id
+    );
+    if (slugCollision) {
+      return { ok: false, error: `Skill bawaan "${parsed.name}" sudah ada.` };
+    }
+    const nextEnabled = params.enabled !== undefined ? params.enabled : toBooleanFlag(existing.enabled);
+    await asyncDb.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE skills
+         SET slug = ?, name = ?, category = ?, description = ?, source = 'builtin', trust_level = 'BUILTIN',
+             enabled = ?, current_version = ?, manifest_json = ?, skill_md = ?,
+             references_json = ?, scripts_json = ?, assets_json = ?, checksum = ?,
+             updated_at = datetime('now')
+         WHERE id = ? AND scope_key = 'system'`,
+        parsed.name,
+        parsed.name,
+        parsed.manifest.category,
+        parsed.description,
+        nextEnabled,
+        parsed.manifest.version,
+        JSON.stringify(parsed.manifest),
+        params.skillMd,
+        JSON.stringify(references),
+        JSON.stringify(scripts),
+        JSON.stringify(assets),
+        checksum,
+        existing.id
+      );
+      await tx.run(
+        `INSERT INTO skill_versions (
+           id, skill_id, version, skill_md, manifest_json, references_json, scripts_json, assets_json, checksum, changelog, created_by_user_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `skv_${crypto.randomUUID().slice(0, 12)}`,
+        existing.id,
+        parsed.manifest.version,
+        params.skillMd,
+        JSON.stringify(parsed.manifest),
+        JSON.stringify(references),
+        JSON.stringify(scripts),
+        JSON.stringify(assets),
+        checksum,
+        params.changelog || 'Pembaruan skill bawaan oleh admin',
+        params.adminUserId
+      );
+    });
+    const reloaded = await getSkillPackage(existing.id, { userId: params.adminUserId, includeBuiltins: true });
+    return { ok: true, skill: reloaded || undefined };
+  }
+
+  const dup = await asyncDb.get<{ id: string }>(
+    `SELECT id FROM skills WHERE scope_key = 'system' AND slug = ?`,
+    parsed.name
+  );
+  if (dup) {
+    return { ok: false, error: `Skill bawaan "${parsed.name}" sudah ada.` };
+  }
+
+  // Re-adding a previously deleted built-in slug clears its tombstone.
+  const tombstones = await getDeletedBuiltinSkillSlugsAsync();
+  if (tombstones.delete(parsed.name)) {
+    await saveDeletedBuiltinSkillSlugsAsync(tombstones, params.adminUserId);
+  }
+
+  const skillId = `skl_builtin_${parsed.name}`;
+  await asyncDb.transaction(async (tx) => {
+    await tx.run(
+      `INSERT INTO skills (
+        id, scope_key, owner_user_id, slug, name, category, description,
+        source, trust_level, enabled, current_version, manifest_json,
+        skill_md, references_json, scripts_json, assets_json, checksum
+      ) VALUES (?, 'system', NULL, ?, ?, ?, ?, 'builtin', 'BUILTIN', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      skillId,
+      parsed.name,
+      parsed.name,
+      parsed.manifest.category,
+      parsed.description,
+      params.enabled ?? true,
+      parsed.manifest.version,
+      JSON.stringify(parsed.manifest),
+      params.skillMd,
+      JSON.stringify(references),
+      JSON.stringify(scripts),
+      JSON.stringify(assets),
+      checksum
+    );
+    await tx.run(
+      `INSERT INTO skill_versions (
+        id, skill_id, version, skill_md, manifest_json, references_json, scripts_json, assets_json, checksum, changelog, created_by_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `skv_${crypto.randomUUID().slice(0, 12)}`,
+      skillId,
+      parsed.manifest.version,
+      params.skillMd,
+      JSON.stringify(parsed.manifest),
+      JSON.stringify(references),
+      JSON.stringify(scripts),
+      JSON.stringify(assets),
+      checksum,
+      params.changelog || 'Skill bawaan dibuat oleh admin',
+      params.adminUserId
+    );
+  });
+
+  const created = await getSkillPackage(skillId, { userId: params.adminUserId, includeBuiltins: true });
+  return { ok: true, skill: created || undefined };
+}
+
+export async function rollbackBuiltinSkillVersionByAdmin(
+  skillId: string,
+  adminUserId: string,
+  versionId: string
+): Promise<{ ok: boolean; error?: string; skill?: SkillPackageRecord }> {
+  const existing = await asyncDb.get<{ id: string }>(
+    `SELECT id FROM skills WHERE (id = ? OR slug = ?) AND scope_key = 'system' LIMIT 1`,
+    skillId,
+    skillId
+  );
+  if (!existing) return { ok: false, error: 'Skill bawaan tidak ditemukan.' };
+
+  const ver = await asyncDb.get<{
+    id: string;
+    version: string;
+    skill_md: string;
+    manifest_json: unknown;
+    references_json: unknown;
+    scripts_json: unknown;
+    assets_json: unknown;
+    checksum: string;
+  }>('SELECT * FROM skill_versions WHERE id = ? AND skill_id = ?', versionId, existing.id);
+  if (!ver) return { ok: false, error: 'Versi skill target tidak ditemukan.' };
+
+  const references = parseJsonColumn<Record<string, string>>(ver.references_json, {});
+  const scripts = parseJsonColumn<Record<string, string>>(ver.scripts_json, {});
+  const assets = parseJsonColumn<Record<string, string>>(ver.assets_json, {});
+  const validation = validateSkillPackage({ skillMd: ver.skill_md, references, scripts, assets });
+  if (!validation.valid || !validation.parsed) {
+    return { ok: false, error: `Versi target tidak lolos validasi: ${validation.errors.join('; ')}` };
+  }
+
+  await asyncDb.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE skills
+       SET slug = ?, name = ?, current_version = ?, manifest_json = ?, skill_md = ?,
+           references_json = ?, scripts_json = ?, assets_json = ?, checksum = ?,
+           description = ?, category = ?, updated_at = datetime('now')
+       WHERE id = ? AND scope_key = 'system'`,
+      validation.parsed!.name,
+      validation.parsed!.name,
+      ver.version,
+      typeof ver.manifest_json === 'string' ? ver.manifest_json : JSON.stringify(ver.manifest_json),
+      ver.skill_md,
+      JSON.stringify(references),
+      JSON.stringify(scripts),
+      JSON.stringify(assets),
+      ver.checksum,
+      validation.parsed!.description,
+      validation.parsed!.manifest.category,
+      existing.id
+    );
+    await tx.run(
+      `INSERT INTO skill_versions (
+        id, skill_id, version, skill_md, manifest_json, references_json, scripts_json, assets_json, checksum, changelog, created_by_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `skv_${crypto.randomUUID().slice(0, 12)}`,
+      existing.id,
+      ver.version,
+      ver.skill_md,
+      typeof ver.manifest_json === 'string' ? ver.manifest_json : JSON.stringify(ver.manifest_json),
+      JSON.stringify(references),
+      JSON.stringify(scripts),
+      JSON.stringify(assets),
+      ver.checksum,
+      `Rollback skill bawaan ke versi ${ver.version}`,
+      adminUserId
+    );
+  });
+
+  const updated = await getSkillPackage(existing.id, { userId: adminUserId, includeBuiltins: true });
+  return { ok: true, skill: updated || undefined };
+}
+
+export async function deleteBuiltinSkillByAdmin(
+  skillId: string,
+  adminUserId?: string
+): Promise<{ ok: boolean; slug?: string; error?: string }> {
+  const existing = await asyncDb.get<{ id: string; slug: string }>(
+    `SELECT id, slug FROM skills WHERE (id = ? OR slug = ?) AND scope_key = 'system' LIMIT 1`,
+    skillId,
+    skillId
+  );
+  if (!existing) return { ok: false, error: 'Skill bawaan tidak ditemukan.' };
+
+  await asyncDb.run(`DELETE FROM skills WHERE id = ? AND scope_key = 'system'`, existing.id);
+  const tombstones = await getDeletedBuiltinSkillSlugsAsync();
+  tombstones.add(existing.slug);
+  await saveDeletedBuiltinSkillSlugsAsync(tombstones, adminUserId);
+  return { ok: true, slug: existing.slug };
 }

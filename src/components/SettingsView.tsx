@@ -279,6 +279,7 @@ export function SettingsView({
       <ProviderKeyModal
         spec={modalSpec}
         locale={user.locale}
+        isAdmin={user.role === 'admin'}
         onClose={() => setModalSpec(null)}
         onSaved={(notice) => {
           setSettingsNotice(notice);

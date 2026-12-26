@@ -4,10 +4,15 @@ import { asyncDb } from '../db';
 import type { AuthMiddleware, AuthedRequest } from '../middleware/auth';
 import { asyncHandler, normalizeJsonBody, skillImportJsonParser } from '../middleware/httpHelpers';
 import { importRateLimiter, skillWriteRateLimiter } from '../middleware/rateLimiter';
+import { isAdminUser } from '../providers';
 import { sanitizeDownloadFilename } from '../security';
+import { recordAdminAuditLogAsync } from '../services/adminService';
 import {
   approveSkillPermissions,
+  BUILTIN_SKILL_ADMIN_ONLY_CODE,
+  BUILTIN_SKILL_ADMIN_ONLY_ERROR,
   createSkillDraft,
+  deleteBuiltinSkillByAdmin,
   deleteUserSkill,
   exportSkillPackageZip,
   getSkillAnalytics,
@@ -15,18 +20,23 @@ import {
   getSkillPackage,
   getSkillPermissionSummary,
   inspectAndImportSkillZip,
+  isBuiltinSkillTargetAsync,
   listSkillInstallHistory,
   listSkillsForContext,
   listSkillVersions,
   MAX_SKILL_IMPORT_ZIP_BYTES,
   recordSkillInstallHistory,
+  rollbackBuiltinSkillVersionByAdmin,
   rollbackSkillVersion,
+  saveBuiltinSkillPackageByAdmin,
   saveUserSkillPackage,
+  setBuiltinSkillGlobalEnabled,
   setProjectSkillConfig,
   setUserSkillEnabled,
   SKILL_CATEGORIES,
   SkillApprovalRequiredError,
   syncBuiltinSkillsAsync,
+  syncPrivateBuiltinSkillsRepoAsync,
   validateSkillPackage,
   type SkillCategory,
   type SkillPermission,
@@ -36,14 +46,19 @@ let builtinSkillsSyncPromise: Promise<void> | null = null;
 
 export async function ensureBuiltinSkillsSyncedAsync(force = false): Promise<void> {
   if (!builtinSkillsSyncPromise || force) {
-    const syncRun = syncBuiltinSkillsAsync()
-      .then(() => undefined)
-      .catch((err) => {
-        if (builtinSkillsSyncPromise === syncRun) {
-          builtinSkillsSyncPromise = null;
-        }
-        console.warn('[CARMEN] Skill sync warning:', err instanceof Error ? err.message : String(err));
-      });
+    const syncRun = (async () => {
+      try {
+        await syncPrivateBuiltinSkillsRepoAsync();
+      } catch (repoErr) {
+        console.warn('[CARMEN] Private skills repo sync warning:', repoErr instanceof Error ? repoErr.message : String(repoErr));
+      }
+      await syncBuiltinSkillsAsync();
+    })().catch((err) => {
+      if (builtinSkillsSyncPromise === syncRun) {
+        builtinSkillsSyncPromise = null;
+      }
+      console.warn('[CARMEN] Skill sync warning:', err instanceof Error ? err.message : String(err));
+    });
     builtinSkillsSyncPromise = syncRun;
   }
   await builtinSkillsSyncPromise;
@@ -68,7 +83,8 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }
 
   app.get('/api/skills', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-    const forceSync = req.query.sync === '1';
+    const isAdmin = isAdminUser(req.user);
+    const forceSync = isAdmin && req.query.sync === '1';
     await ensureBuiltinSkillsSyncedAsync(forceSync);
 
     const projectId = await assertOptionalOwnedProjectId(req.user!.id, req.query.projectId);
@@ -89,10 +105,11 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
         userId: req.user!.id,
         projectId,
         includeDisabled,
+        includeBuiltins: isAdmin,
         category,
         search,
       }),
-      getSkillAnalytics({ userId: req.user!.id, projectId }),
+      getSkillAnalytics({ userId: req.user!.id, projectId, includeBuiltins: isAdmin }),
     ]);
 
     const tools = listRegisteredTools().map((t) => ({
@@ -107,25 +124,28 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.get('/api/skills/marketplace', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     await ensureBuiltinSkillsSyncedAsync();
     const projectId = await assertOptionalOwnedProjectId(req.user!.id, req.query.projectId);
     if (projectId === null) {
       return res.status(404).json({ error: 'Proyek tidak ditemukan.' });
     }
-    const catalog = await getSkillMarketplaceCatalog({ userId: req.user!.id, projectId });
+    const catalog = await getSkillMarketplaceCatalog({ userId: req.user!.id, projectId, includeBuiltins: isAdmin });
     return res.json(catalog);
   }));
 
   app.get('/api/skills/analytics', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const projectId = await assertOptionalOwnedProjectId(req.user!.id, req.query.projectId);
     if (projectId === null) {
       return res.status(404).json({ error: 'Proyek tidak ditemukan.' });
     }
-    const analytics = await getSkillAnalytics({ userId: req.user!.id, projectId });
+    const analytics = await getSkillAnalytics({ userId: req.user!.id, projectId, includeBuiltins: isAdmin });
     return res.json({ analytics });
   }));
 
   app.get('/api/skills/history', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const skillId = typeof req.query.skillId === 'string' && req.query.skillId.trim() ? req.query.skillId.trim() : undefined;
     const rawLimit = typeof req.query.limit === 'string' ? Number(req.query.limit) : 40;
     const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.round(rawLimit))) : 40;
@@ -133,6 +153,7 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
       userId: req.user!.id,
       skillId,
       limit,
+      includeBuiltins: isAdmin,
     });
     return res.json({ history });
   }));
@@ -168,7 +189,10 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.post('/api/skills', requireAuth, skillWriteRateLimiter, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const body = req.body as {
+      scope?: 'user' | 'builtin';
+      isBuiltin?: boolean;
       skillMd?: string;
       references?: Record<string, string>;
       name?: string;
@@ -187,7 +211,13 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
       failureHandling?: string;
       safetyConstraints?: string;
       examples?: string[];
+      enabled?: boolean;
     };
+
+    const wantsBuiltin = body.scope === 'builtin' || body.isBuiltin === true;
+    if (wantsBuiltin && !isAdmin) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
 
     if (Array.isArray(body.permissions) && (body.permissions as string[]).some((p) => String(p).toUpperCase() === 'ADMIN')) {
       return res.status(400).json({ error: 'Izin ADMIN dilarang mutlak untuk seluruh Skill.' });
@@ -195,6 +225,34 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
 
     if (body.references !== undefined && (!body.references || typeof body.references !== 'object' || Array.isArray(body.references))) {
       return res.status(400).json({ error: 'Field references harus berupa objek key-value path dan konten.' });
+    }
+
+    if (wantsBuiltin && isAdmin) {
+      if (typeof body.skillMd !== 'string' || !body.skillMd.trim()) {
+        return res.status(400).json({ error: 'Konten SKILL.md wajib diisi untuk skill bawaan.' });
+      }
+      const saved = await saveBuiltinSkillPackageByAdmin({
+        adminUserId: req.user!.id,
+        skillMd: body.skillMd,
+        references:
+          body.references && typeof body.references === 'object' && !Array.isArray(body.references)
+            ? body.references
+            : {},
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
+        changelog: 'Skill bawaan dibuat oleh admin',
+      });
+      if (!saved.ok || !saved.skill) {
+        return res.status(400).json({ error: saved.error || 'Skill bawaan tidak valid.' });
+      }
+      await recordAdminAuditLogAsync({
+        actorUserId: req.user!.id,
+        actorEmail: req.user!.email,
+        action: 'builtin_skill.create',
+        targetType: 'skill',
+        targetId: saved.skill.id,
+        details: { slug: saved.skill.slug, category: saved.skill.category, version: saved.skill.currentVersion },
+      }).catch(() => {});
+      return res.status(201).json({ skill: saved.skill });
     }
 
     if (typeof body.skillMd === 'string' && body.skillMd.trim()) {
@@ -271,16 +329,20 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.get('/api/skills/:id', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     await ensureBuiltinSkillsSyncedAsync();
     const projectId = await assertOptionalOwnedProjectId(req.user!.id, req.query.projectId);
     if (projectId === null) {
       return res.status(404).json({ error: 'Proyek tidak ditemukan.' });
     }
-    const skill = await getSkillPackage(req.params.id, { userId: req.user!.id, projectId });
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
+    const skill = await getSkillPackage(req.params.id, { userId: req.user!.id, projectId, includeBuiltins: isAdmin });
     if (!skill) {
       return res.status(404).json({ error: 'Skill tidak ditemukan.' });
     }
-    const [versions] = await Promise.all([listSkillVersions(skill.id, req.user!.id)]);
+    const [versions] = await Promise.all([listSkillVersions(skill.id, req.user!.id, { includeBuiltins: isAdmin })]);
     const validation = validateSkillPackage({
       expectedFolderName: skill.slug,
       skillMd: skill.skillMd,
@@ -301,10 +363,12 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.put('/api/skills/:id', requireAuth, skillWriteRateLimiter, asyncHandler(async (req: AuthedRequest, res) => {
-    const { skillMd, references, changelog } = req.body as {
+    const isAdmin = isAdminUser(req.user);
+    const { skillMd, references, changelog, enabled } = req.body as {
       skillMd?: string;
       references?: Record<string, string>;
       changelog?: string;
+      enabled?: boolean;
     };
     if (typeof skillMd !== 'string' || !skillMd.trim()) {
       return res.status(400).json({ error: 'Konten SKILL.md wajib diisi.' });
@@ -312,12 +376,45 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
     if (references !== undefined && (!references || typeof references !== 'object' || Array.isArray(references))) {
       return res.status(400).json({ error: 'Field references harus berupa objek key-value path dan konten.' });
     }
-    const existing = await getSkillPackage(req.params.id, { userId: req.user!.id });
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
+    const existing = await getSkillPackage(req.params.id, { userId: req.user!.id, includeBuiltins: isAdmin });
     if (!existing) {
       return res.status(404).json({ error: 'Skill tidak ditemukan.' });
     }
-    if (existing.source === 'builtin' || existing.ownerUserId !== req.user!.id) {
-      return res.status(403).json({ error: 'Skill bawaan atau milik pengguna lain tidak dapat diedit.' });
+    if (existing.source === 'builtin') {
+      if (!isAdmin) {
+        return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+      }
+      const updated = await saveBuiltinSkillPackageByAdmin({
+        adminUserId: req.user!.id,
+        skillId: existing.id,
+        skillMd,
+        references:
+          references && typeof references === 'object' && !Array.isArray(references)
+            ? references
+            : existing.references,
+        scripts: existing.scripts,
+        assets: existing.assets,
+        enabled: typeof enabled === 'boolean' ? enabled : existing.enabled,
+        changelog: typeof changelog === 'string' && changelog.trim() ? changelog.trim() : 'Pembaruan SKILL.md bawaan oleh admin',
+      });
+      if (!updated.ok || !updated.skill) {
+        return res.status(400).json({ error: updated.error || 'Gagal memperbarui skill bawaan.' });
+      }
+      await recordAdminAuditLogAsync({
+        actorUserId: req.user!.id,
+        actorEmail: req.user!.email,
+        action: 'builtin_skill.update',
+        targetType: 'skill',
+        targetId: updated.skill.id,
+        details: { slug: updated.skill.slug, version: updated.skill.currentVersion },
+      }).catch(() => {});
+      return res.json({ skill: updated.skill });
+    }
+    if (existing.ownerUserId !== req.user!.id) {
+      return res.status(403).json({ error: 'Skill milik pengguna lain tidak dapat diedit.' });
     }
     const updated = await saveUserSkillPackage({
       userId: req.user!.id,
@@ -341,7 +438,11 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.post('/api/skills/:id/validate', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-    const skill = await getSkillPackage(req.params.id, { userId: req.user!.id });
+    const isAdmin = isAdminUser(req.user);
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
+    const skill = await getSkillPackage(req.params.id, { userId: req.user!.id, includeBuiltins: isAdmin });
     if (!skill) {
       return res.status(404).json({ error: 'Skill tidak ditemukan.' });
     }
@@ -361,9 +462,28 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.post('/api/skills/:id/rollback', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const { versionId } = req.body as { versionId?: string };
     if (typeof versionId !== 'string' || !versionId.trim()) {
       return res.status(400).json({ error: 'versionId wajib diisi.' });
+    }
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
+    if (isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      const result = await rollbackBuiltinSkillVersionByAdmin(req.params.id, req.user!.id, versionId.trim());
+      if (!result.ok || !result.skill) {
+        return res.status(400).json({ error: result.error || 'Gagal melakukan rollback versi skill bawaan.' });
+      }
+      await recordAdminAuditLogAsync({
+        actorUserId: req.user!.id,
+        actorEmail: req.user!.email,
+        action: 'builtin_skill.rollback',
+        targetType: 'skill',
+        targetId: result.skill.id,
+        details: { slug: result.skill.slug, versionId: versionId.trim(), version: result.skill.currentVersion },
+      }).catch(() => {});
+      return res.json({ skill: result.skill });
     }
     const result = await rollbackSkillVersion(req.params.id, req.user!.id, versionId.trim());
     if (!result.ok || !result.skill) {
@@ -373,6 +493,25 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.delete('/api/skills/:id', requireAuth, skillWriteRateLimiter, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
+    if (isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      const deleted = await deleteBuiltinSkillByAdmin(req.params.id, req.user!.id);
+      if (!deleted.ok) {
+        return res.status(404).json({ error: deleted.error || 'Skill bawaan tidak ditemukan.' });
+      }
+      await recordAdminAuditLogAsync({
+        actorUserId: req.user!.id,
+        actorEmail: req.user!.email,
+        action: 'builtin_skill.delete',
+        targetType: 'skill',
+        targetId: req.params.id,
+        details: { slug: deleted.slug },
+      }).catch(() => {});
+      return res.json({ ok: true });
+    }
     const result = await deleteUserSkill(req.params.id, req.user!.id);
     if (!result.ok) {
       const status = result.error?.includes('tidak ditemukan') ? 404 : result.error?.includes('ditolak') ? 403 : 400;
@@ -382,12 +521,31 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.post('/api/skills/:id/toggle', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const { enabled } = req.body as { enabled?: unknown };
     if (typeof enabled !== 'boolean') {
       return res.status(400).json({ error: 'Status enabled wajib berupa boolean (true atau false).' });
     }
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
     try {
-      const updated = await setUserSkillEnabled(req.params.id, req.user!.id, enabled);
+      if (isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+        const updated = await setBuiltinSkillGlobalEnabled(req.params.id, enabled, req.user!.id);
+        if (!updated) {
+          return res.status(404).json({ error: 'Skill tidak ditemukan.' });
+        }
+        await recordAdminAuditLogAsync({
+          actorUserId: req.user!.id,
+          actorEmail: req.user!.email,
+          action: 'builtin_skill.toggle',
+          targetType: 'skill',
+          targetId: updated.id,
+          details: { slug: updated.slug, enabled },
+        }).catch(() => {});
+        return res.json({ skill: updated });
+      }
+      const updated = await setUserSkillEnabled(req.params.id, req.user!.id, enabled, { includeBuiltins: isAdmin });
       if (!updated) {
         return res.status(404).json({ error: 'Skill tidak ditemukan.' });
       }
@@ -404,6 +562,7 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.post('/api/projects/:id/skills/:skillId/toggle', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const { enabled, approvedPermissions } = req.body as {
       enabled?: boolean;
       approvedPermissions?: SkillPermission[];
@@ -414,11 +573,20 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
     ) {
       return res.status(400).json({ error: 'Izin ADMIN dilarang mutlak untuk seluruh Skill.' });
     }
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.skillId, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
     try {
-      const updated = await setProjectSkillConfig(req.params.id, req.params.skillId, req.user!.id, {
-        enabled: typeof enabled === 'boolean' ? enabled : undefined,
-        approvedPermissions: Array.isArray(approvedPermissions) ? approvedPermissions : undefined,
-      });
+      const updated = await setProjectSkillConfig(
+        req.params.id,
+        req.params.skillId,
+        req.user!.id,
+        {
+          enabled: typeof enabled === 'boolean' ? enabled : undefined,
+          approvedPermissions: Array.isArray(approvedPermissions) ? approvedPermissions : undefined,
+        },
+        { includeBuiltins: isAdmin }
+      );
       if (!updated) {
         return res.status(404).json({ error: 'Skill atau proyek tidak ditemukan.' });
       }
@@ -435,6 +603,7 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.post('/api/skills/:id/approve', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const { permissions, projectId: rawProjectId, promoteTrust } = req.body as {
       permissions?: SkillPermission[];
       projectId?: string;
@@ -447,7 +616,10 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
     if (projectId === null) {
       return res.status(404).json({ error: 'Proyek tidak ditemukan.' });
     }
-    const existing = await getSkillPackage(req.params.id, { userId: req.user!.id, projectId });
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
+    const existing = await getSkillPackage(req.params.id, { userId: req.user!.id, projectId, includeBuiltins: isAdmin });
     if (!existing) {
       return res.status(404).json({ error: 'Skill tidak ditemukan.' });
     }
@@ -458,6 +630,7 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
       permissions: requestedPerms,
       projectId,
       promoteTrust: promoteTrust !== false,
+      includeBuiltins: isAdmin,
     });
     if (!approved.ok || !approved.skill) {
       return res.status(400).json({ error: approved.error || 'Gagal menyetujui permission skill.' });
@@ -466,7 +639,11 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
   }));
 
   app.get('/api/skills/:id/export.zip', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-    const skill = await getSkillPackage(req.params.id, { userId: req.user!.id });
+    const isAdmin = isAdminUser(req.user);
+    if (!isAdmin && await isBuiltinSkillTargetAsync(req.params.id, req.user!.id)) {
+      return res.status(403).json({ error: BUILTIN_SKILL_ADMIN_ONLY_ERROR, code: BUILTIN_SKILL_ADMIN_ONLY_CODE });
+    }
+    const skill = await getSkillPackage(req.params.id, { userId: req.user!.id, includeBuiltins: isAdmin });
     if (!skill) {
       return res.status(404).json({ error: 'Skill tidak ditemukan.' });
     }
@@ -477,6 +654,4 @@ export function registerSkillRoutes(app: Express, deps: SkillRoutesDeps): void {
     res.setHeader('Content-Disposition', `attachment; filename="${safeName}.zip"`);
     return res.send(buf);
   }));
-
-
 }

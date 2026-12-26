@@ -265,8 +265,24 @@ export default function App() {
   const loadKeysAndModels = useCallback(
     async (forceRefresh = false, profileOverride?: UserProfile) => {
       const seq = ++keysReqSeqRef.current;
-      const activeUserId = profileOverride?.id ?? userRef.current?.id ?? null;
-      const localKeys = activeUserId ? await hydrateLocalOnlyKeys(activeUserId) : [];
+      const effectiveUser = profileOverride ?? userRef.current;
+      const activeUserId = effectiveUser?.id ?? null;
+      const isAdminUser = effectiveUser?.role === 'admin';
+      const rawLocalKeys = activeUserId ? await hydrateLocalOnlyKeys(activeUserId) : [];
+      const localKeys = isAdminUser
+        ? rawLocalKeys
+        : rawLocalKeys.filter((lk) => {
+            if (lk.provider === 'coarena') return false;
+            if (typeof lk.baseUrl === 'string' && lk.baseUrl.trim()) {
+              try {
+                const h = new URL(lk.baseUrl.trim()).hostname.toLowerCase();
+                if (h === 'coarena.ai' || h.endsWith('.coarena.ai')) return false;
+              } catch {
+                if (/coarena\.ai/i.test(lk.baseUrl)) return false;
+              }
+            }
+            return true;
+          });
       if (keysReqSeqRef.current !== seq) return;
       if (activeUserId && userRef.current && userRef.current.id !== activeUserId) return;
       const [keysRes, modelsRes, ephemeralResults] = await Promise.all([
@@ -583,6 +599,7 @@ export default function App() {
     return (
       <OnboardingConnectView
         locale={user.locale}
+        isAdmin={user.role === 'admin'}
         onComplete={async () => {
           await loadKeysAndModels(true);
           setShowOnboarding(false);
@@ -753,7 +770,7 @@ export default function App() {
               </div>
             }
           >
-            <SkillsView locale={user.locale} />
+            <SkillsView locale={user.locale} isAdmin={user.role === 'admin'} />
           </Suspense>
         </ErrorBoundary>
       )}

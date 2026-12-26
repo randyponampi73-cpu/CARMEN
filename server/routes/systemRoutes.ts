@@ -4,6 +4,7 @@ import { getDatabaseDriverStatus } from '../db/postgres';
 import { validateEnvironmentConfig } from '../config/envConfig';
 import { getActiveSessionCount } from '../agent/orchestrator';
 import { providerHealthMonitor } from '../agent/router';
+import { isAdminOnlyProvider, isAdminUser } from '../providers/accessPolicy';
 import { resolveEffectiveFreeSandboxStatusAsync } from '../runtime/freeContainer';
 import { inspectRuntimeCapacitySnapshot } from '../runtime/resourceBudget';
 import { runtimeAdapterRegistry } from '../runtime/runtimeAdapter';
@@ -99,8 +100,16 @@ export function registerSystemRoutes(app: Express, deps: SystemRoutesDeps): void
     });
   }));
 
-  app.get('/api/system/provider-health', requireAuth, (_req, res) => {
-    return res.json({ health: providerHealthMonitor.snapshot() });
+  app.get('/api/system/provider-health', requireAuth, (req, res) => {
+    const isAdmin = isAdminUser((req as { user?: { role?: string | null } }).user);
+    const snapshot = providerHealthMonitor.snapshot();
+    const health = isAdmin
+      ? snapshot
+      : snapshot.filter(
+          (entry) =>
+            !isAdminOnlyProvider(entry.provider) && !String(entry.key || '').toLowerCase().startsWith('coarena:')
+        );
+    return res.json({ health });
   });
 
   app.get('/api/system/sandbox-status', requireAuth, asyncHandler(async (_req, res) => {

@@ -1,5 +1,6 @@
 import type { BuiltInProviderId, ProviderType } from '../../src/types';
 import { maskSecretLast4 } from '../security';
+import { isAdminOnlyProvider, isCoarenaHostnameUrl } from './accessPolicy';
 import { AnthropicAdapter } from './anthropic';
 import { CoarenaAdapter } from './coarena';
 import { GeminiAdapter } from './gemini';
@@ -80,10 +81,13 @@ export function getPlatformFallbackKey(
 }
 
 export function listAvailablePlatformFallbackProviders(
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  opts?: { includeAdminOnly?: boolean }
 ): Array<{ provider: BuiltInProviderId; envVar: string; keyLast4: string; source: 'db' | 'env' }> {
+  const includeAdminOnly = opts?.includeAdminOnly ?? true;
   const out: Array<{ provider: BuiltInProviderId; envVar: string; keyLast4: string; source: 'db' | 'env' }> = [];
   for (const [provider, envVar] of Object.entries(PLATFORM_ENV_KEY_MAP) as Array<[BuiltInProviderId, string]>) {
+    if (!includeAdminOnly && isAdminOnlyProvider(provider)) continue;
     const dbKey = platformDbKeyOverrides.get(provider);
     if (dbKey && dbKey.length >= 4) {
       out.push({ provider, envVar, keyLast4: maskSecretLast4(dbKey), source: 'db' });
@@ -99,8 +103,12 @@ export function listAvailablePlatformFallbackProviders(
 
 export function buildPlatformFallbackAdapterConfig(
   provider: BuiltInProviderId,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  opts?: { allowAdminOnly?: boolean }
 ): ProviderAdapterConfig | null {
+  if (opts?.allowAdminOnly === false && isAdminOnlyProvider(provider)) {
+    return null;
+  }
   const dbKey = platformDbKeyOverrides.get(provider);
   const apiKey = dbKey && dbKey.length >= 4 ? dbKey : getPlatformEnvFallbackKey(provider, env);
   if (!apiKey) return null;
@@ -133,32 +141,40 @@ export function resolveEffectiveProviderConfig(opts: {
   userByokConfigs: ProviderAdapterConfig[];
   requestedProviderKeyId?: string;
   env?: NodeJS.ProcessEnv;
+  allowAdminOnly?: boolean;
 }): ProviderAdapterConfig | null {
   const env = opts.env ?? process.env;
+  const allowAdminOnly = opts.allowAdminOnly ?? true;
   const requestedId = (opts.requestedProviderKeyId || '').trim();
+  const visibleByokConfigs = allowAdminOnly
+    ? opts.userByokConfigs
+    : opts.userByokConfigs.filter((c) => !isAdminOnlyProvider(c.provider) && !isCoarenaHostnameUrl(c.baseUrl));
 
   if (requestedId) {
-    const exactByok = opts.userByokConfigs.find((c) => c.providerKeyId === requestedId);
+    const exactByok = visibleByokConfigs.find((c) => c.providerKeyId === requestedId);
     if (exactByok) return exactByok;
 
     if (requestedId.startsWith('key_platform_')) {
       const platProvider = requestedId.slice('key_platform_'.length) as BuiltInProviderId;
-      const byokForSameProvider = opts.userByokConfigs.find((c) => c.provider === platProvider);
+      if (!allowAdminOnly && isAdminOnlyProvider(platProvider)) {
+        return null;
+      }
+      const byokForSameProvider = visibleByokConfigs.find((c) => c.provider === platProvider);
       if (byokForSameProvider) return byokForSameProvider;
-      return buildPlatformFallbackAdapterConfig(platProvider, env);
+      return buildPlatformFallbackAdapterConfig(platProvider, env, { allowAdminOnly });
     }
 
     // Fail closed when caller explicitly requested an unknown/unowned/undecryptable BYOK key ID
     return null;
   }
 
-  if (opts.userByokConfigs.length > 0) {
-    return opts.userByokConfigs[0];
+  if (visibleByokConfigs.length > 0) {
+    return visibleByokConfigs[0];
   }
 
-  const availablePlatforms = listAvailablePlatformFallbackProviders(env);
+  const availablePlatforms = listAvailablePlatformFallbackProviders(env, { includeAdminOnly: allowAdminOnly });
   if (availablePlatforms.length > 0) {
-    return buildPlatformFallbackAdapterConfig(availablePlatforms[0].provider, env);
+    return buildPlatformFallbackAdapterConfig(availablePlatforms[0].provider, env, { allowAdminOnly });
   }
   return null;
 }
@@ -171,6 +187,7 @@ export function getProviderAdapter(provider: ProviderType): ProviderAdapter {
   return adapter;
 }
 
+export * from './accessPolicy';
 export * from './catalog';
 export * from './coarena';
 export * from './localProviders';

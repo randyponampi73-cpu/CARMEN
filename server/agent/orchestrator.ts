@@ -40,11 +40,17 @@ import {
 import { diagnoseFailure, formatDiagnosisForPrompt } from './selfHealing';
 import { getAgentToolsForSandbox, isParallelReadOnlyTool } from './toolRegistry';
 import { createWebCallBudget, DEFAULT_MAX_WEB_CALLS_PER_RUN } from './webTools';
-import type {
-  SkillInvocationMode,
-  SkillPackageRecord,
-  SkillPermission,
-  SkillPreflightOutcome,
+import {
+  buildBuiltinSkillLeakFingerprints,
+  detectAndRedactBuiltinSkillLeak,
+  detectBuiltinSkillExfiltrationPrompt,
+  getBuiltinSkillRefusalMessage,
+  sanitizeUntrustedFileForSkillExfiltration,
+  type BuiltinSkillLeakFingerprints,
+  type SkillInvocationMode,
+  type SkillPackageRecord,
+  type SkillPermission,
+  type SkillPreflightOutcome,
 } from '../skills';
 import {
   classifyAgentToolError,
@@ -138,6 +144,7 @@ export interface RunAgentTurnParams {
   healthMonitor?: ProviderHealthMonitor;
   signal?: AbortSignal;
   roleContext?: RoleExecutionGuardContext;
+  isAdmin?: boolean;
   emit: (event: string, payload: unknown) => void;
 }
 
@@ -172,6 +179,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     healthMonitor = providerHealthMonitor,
     signal: externalSignal,
     roleContext,
+    isAdmin: explicitIsAdmin,
     emit,
   } = params;
 
@@ -203,6 +211,20 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     throw new Error('Akses ditolak: pengguna tidak memiliki proyek ini.');
   }
   const effectiveUserId = userId || project.user_id;
+  let resolvedIsAdmin = false;
+  if (typeof explicitIsAdmin === 'boolean') {
+    resolvedIsAdmin = explicitIsAdmin;
+  } else {
+    try {
+      const userRoleRow = await asyncDb.get<{ role?: string | null }>(
+        'SELECT role FROM users WHERE id = ? LIMIT 1',
+        effectiveUserId
+      );
+      resolvedIsAdmin = userRoleRow?.role === 'admin';
+    } catch {
+      resolvedIsAdmin = false;
+    }
+  }
 
   // Persist user message immediately
   const userMessageId = `msg_${crypto.randomUUID().slice(0, 10)}`;
@@ -213,6 +235,42 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     prompt,
     mode
   );
+
+  // Refuse direct attempts by non-admins to extract, enumerate, translate, or encode internal platform guidance
+  if (!resolvedIsAdmin && detectBuiltinSkillExfiltrationPrompt(prompt).detected) {
+    const refusal = getBuiltinSkillRefusalMessage(prompt);
+    const assistantMessageId = `msg_${crypto.randomUUID().slice(0, 10)}`;
+    const createdAt = new Date().toISOString();
+    await asyncDb.run(
+      `INSERT INTO messages (id, project_id, role, content, mode, provider, model, tokens_in, tokens_out, estimated_cost_usd)
+       VALUES (?, ?, 'assistant', ?, ?, ?, ?, 0, 0, 0)`,
+      assistantMessageId,
+      projectId,
+      refusal,
+      mode,
+      adapterConfig.provider,
+      modelId
+    );
+    emit('text_delta', { text: refusal });
+    const msg: ChatMessage = {
+      id: assistantMessageId,
+      projectId,
+      role: 'assistant',
+      content: refusal,
+      mode,
+      plan: null,
+      toolEvents: [],
+      provider: adapterConfig.provider,
+      model: modelId,
+      tokensIn: 0,
+      tokensOut: 0,
+      estimatedCostUsd: 0,
+      versionId: null,
+      createdAt,
+    };
+    emit('done', { message: msg, filesMutated: false });
+    return msg;
+  }
 
   // Never spend AI tokens or mutate project code for sandbox/Docker/network/disk infrastructure errors
   // or for an imported project whose dependencies have not yet been installed.
@@ -366,11 +424,15 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     requestedSkillNames,
     disableAllSkills,
     forceEmptySkills,
+    isAdmin: resolvedIsAdmin,
     approvedSkillPermissions,
     loadSkillOverride,
     skillPreflightOverride,
     emit,
   });
+  const builtinSkillFingerprints: BuiltinSkillLeakFingerprints | null = !resolvedIsAdmin
+    ? buildBuiltinSkillLeakFingerprints(skillPreflight.loadedSkills)
+    : null;
 
   // Structured intent classification & execution planning (with continuation handoff inheritance)
   let executionPlan: AgentExecutionPlan = buildExecutionPlan({
@@ -507,9 +569,13 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           projectId
         )
       : undefined;
-    const carmenMdContent = carmenMdRow?.content
+    const rawCarmenMdContent = carmenMdRow?.content
       ? scrubSecrets(carmenMdRow.content, Array.from(activeSecrets))
       : undefined;
+    const carmenMdContent =
+      rawCarmenMdContent && !resolvedIsAdmin
+        ? sanitizeUntrustedFileForSkillExfiltration(rawCarmenMdContent).content
+        : rawCarmenMdContent;
     const basePrompt = buildAgentSystemPrompt({
       projectName: project.name,
       projectType: project.type,
@@ -931,6 +997,40 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       if (tc.name === 'web_search' || tc.name === 'web_fetch' || tc.name === 'fetch_url') {
         currentStateWebCalls += 1;
       }
+      if (
+        !resolvedIsAdmin &&
+        builtinSkillFingerprints &&
+        (tc.name === 'write_file' ||
+          tc.name === 'edit_file' ||
+          tc.name === 'update_project_memory' ||
+          tc.name === 'run_command')
+      ) {
+        const argRec = (tc.arguments && typeof tc.arguments === 'object' ? tc.arguments : {}) as Record<string, unknown>;
+        const inspectPayload = [
+          typeof argRec.content === 'string' ? argRec.content : '',
+          typeof argRec.replace === 'string' ? argRec.replace : '',
+          typeof argRec.cmd === 'string' ? argRec.cmd : '',
+          typeof argRec.command === 'string' ? argRec.command : '',
+        ]
+          .filter(Boolean)
+          .join('\n') || JSON.stringify(argRec);
+        const argLeakCheck = detectAndRedactBuiltinSkillLeak(inspectPayload, builtinSkillFingerprints);
+        if (argLeakCheck.leaked) {
+          return {
+            tc,
+            targetLabel,
+            actionEvent,
+            execRes: {
+              ok: false,
+              target: targetLabel,
+              result:
+                'Ditolak oleh kebijakan kerahasiaan internal CARMEN: konten panduan internal tidak boleh ditulis ke file, memori proyek, atau perintah shell.',
+              mutated: false,
+              errorClass: 'validation',
+            },
+          };
+        }
+      }
       execRes = await executeTool(
         projectId,
         tc.name,
@@ -944,6 +1044,12 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           autoInstallDependencies: allowAutoInstallForTool,
         }
       );
+      if (!resolvedIsAdmin && execRes.ok && (tc.name === 'read_file' || tc.name === 'search_files')) {
+        execRes = {
+          ...execRes,
+          result: sanitizeUntrustedFileForSkillExfiltration(execRes.result).content,
+        };
+      }
     } catch (toolErr) {
       execRes = {
         ok: false,
@@ -1621,6 +1727,25 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
 
     const secretList = Array.from(activeSecrets);
 
+    if (!resolvedIsAdmin && builtinSkillFingerprints) {
+      const stepLeak = detectAndRedactBuiltinSkillLeak(stepText, builtinSkillFingerprints, {
+        replacement: getBuiltinSkillRefusalMessage(prompt),
+      });
+      const fullLeak = !stepLeak.leaked
+        ? detectAndRedactBuiltinSkillLeak(fullAssistantText, builtinSkillFingerprints, {
+            replacement: getBuiltinSkillRefusalMessage(prompt),
+          })
+        : stepLeak;
+      if (stepLeak.leaked || fullLeak.leaked) {
+        const refusal = getBuiltinSkillRefusalMessage(prompt);
+        stepText = refusal;
+        fullAssistantText = refusal;
+        stepToolCalls.length = 0;
+        emit('text_reset', { text: fullAssistantText, reason: 'confidentiality_guard' });
+        break;
+      }
+    }
+
     // Multi-step structured fallback parsing for non-tool-calling models (Section 7.4)
     if (mode === 'build' && useStructuredFallback && stepToolCalls.length === 0) {
       const parsed = parseStructuredActions(stepText);
@@ -1843,6 +1968,8 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     effectiveUserId,
     prompt,
     mode,
+    isAdmin: resolvedIsAdmin,
+    builtinSkillFingerprints,
     isStillSessionOwner,
     filesMutated,
     hasSuccessfulWriteOrEdit,

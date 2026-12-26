@@ -14,11 +14,19 @@ import { asyncHandler, chatJsonParser, normalizeJsonBody } from '../middleware/h
 import { chatRateLimiter } from '../middleware/rateLimiter';
 import {
   buildPlatformFallbackAdapterConfig,
+  canUserAccessProvider,
   DEFAULT_LOCAL_PROVIDER_URLS,
   getCachedModels,
   getProviderAdapter,
+  isAdminOnlyProvider,
+  isAdminUser,
+  isCoarenaHostnameUrl,
+  isCoarenaKeyReference,
+  isCoarenaModelId,
   isLocalProviderId,
   loadModelCatalog,
+  PROVIDER_ADMIN_ONLY_CODE,
+  PROVIDER_ADMIN_ONLY_ERROR,
   resolveEffectiveProviderConfig,
   type ProviderAdapterConfig,
 } from '../providers';
@@ -142,6 +150,13 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       validatedImageMimeType = cleanMime;
     }
 
+    const isAdmin = isAdminUser(req.user);
+    if (!isAdmin && typeof modelId === 'string' && isCoarenaModelId(modelId)) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+    }
+    if (!isAdmin && typeof providerKeyId === 'string' && isCoarenaKeyReference(providerKeyId)) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+    }
     let adapterConfig: ProviderAdapterConfig | null = null;
     const localProviderKeyless =
       Boolean(localProviderConfig) &&
@@ -160,6 +175,9 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         )
       ) {
         return res.status(400).json({ error: 'Provider lokal tidak valid.' });
+      }
+      if (!canUserAccessProvider(req.user, localProviderConfig.provider, localProviderConfig.baseUrl)) {
+        return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
       }
       let normalizedLocalBaseUrl: string | undefined;
       if (localProviderConfig.provider === 'custom') {
@@ -243,10 +261,11 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         ...(sanitizedLocalOllamaOptions ? { ollamaOptions: sanitizedLocalOllamaOptions } : {}),
       };
     } else {
-      const userByokConfigs = await getUserByokAdapterConfigs(req.user!.id);
+      const userByokConfigs = await getUserByokAdapterConfigs(req.user!.id, { allowAdminOnly: isAdmin });
       const resolved = resolveEffectiveProviderConfig({
         userByokConfigs,
         requestedProviderKeyId: providerKeyId,
+        allowAdminOnly: isAdmin,
       });
 
       if (resolved) {
@@ -259,6 +278,15 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
           req.user!.id
         );
         if (rawRow) {
+          if (
+            !isAdmin &&
+            (isAdminOnlyProvider(rawRow.provider) ||
+              rawRow.is_disabled === true ||
+              rawRow.is_disabled === 1 ||
+              isCoarenaHostnameUrl(rawRow.base_url))
+          ) {
+            return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+          }
           try {
             adapterConfig = resolveAdapterConfigFromRow(rawRow);
           } catch (err) {
@@ -273,6 +301,9 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         return res.status(400).json({
           error: 'Belum ada API key provider yang terhubung. Tambahkan key di Pengaturan > Provider & Key atau atur key platform di .env.',
         });
+      }
+      if (!canUserAccessProvider(req.user, adapterConfig.provider, adapterConfig.baseUrl)) {
+        return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
       }
       if (adapterConfig.provider === 'ollama') {
         const sanitizedOllama = sanitizeOllamaModelOptions(rawTopLevelOllamaOptions);
@@ -303,6 +334,9 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         error: 'Model AI belum dipilih. Pilih model pada pemilih model atau Pengaturan terlebih dahulu.',
       });
     }
+    if (!isAdmin && isCoarenaModelId(chosenModel)) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+    }
 
     // Build ordered fallback candidates strictly from:
     //   (1) user's explicitly configured fallback model ("Model cadangan"), and
@@ -312,6 +346,8 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
     if (!localProviderConfig) {
       const seenRoutes = new Set<string>([`${adapterConfig.providerKeyId}::${chosenModel}`]);
       const pushCandidate = (cfg: ProviderAdapterConfig, candModel: string, priority: number) => {
+        if (!canUserAccessProvider(req.user, cfg.provider, cfg.baseUrl)) return;
+        if (!isAdmin && isCoarenaModelId(candModel)) return;
         const k = `${cfg.providerKeyId}::${candModel}`;
         if (seenRoutes.has(k)) return;
         seenRoutes.add(k);
@@ -334,18 +370,20 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       const userFallbackModelId = req.user!.fallbackModelId;
       if (userFallbackKeyId && userFallbackModelId) {
         if (userFallbackKeyId.startsWith('key_platform_')) {
-          const platProvider = userFallbackKeyId.slice('key_platform_'.length) as import('../../src/types').BuiltInProviderId;
-          const platCfg = buildPlatformFallbackAdapterConfig(platProvider);
-          if (platCfg) {
-            pushCandidate(platCfg, userFallbackModelId, 500);
+          if (isAdmin || !isCoarenaKeyReference(userFallbackKeyId)) {
+            const platProvider = userFallbackKeyId.slice('key_platform_'.length) as import('../../src/types').BuiltInProviderId;
+            const platCfg = buildPlatformFallbackAdapterConfig(platProvider, process.env, { allowAdminOnly: isAdmin });
+            if (platCfg) {
+              pushCandidate(platCfg, userFallbackModelId, 500);
+            }
           }
         } else {
           const fbRow = await asyncDb.get<Record<string, unknown>>(
-            'SELECT * FROM provider_keys WHERE id = ? AND user_id = ?',
+            'SELECT * FROM provider_keys WHERE id = ? AND user_id = ? AND is_disabled = FALSE',
             userFallbackKeyId,
             req.user!.id
           );
-          if (fbRow) {
+          if (fbRow && (isAdmin || (!isAdminOnlyProvider(fbRow.provider) && !isCoarenaHostnameUrl(fbRow.base_url)))) {
             try {
               pushCandidate(resolveAdapterConfigFromRow(fbRow), userFallbackModelId, 500);
             } catch {
@@ -462,6 +500,7 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         skillMode,
         requestedSkillNames: selectedSkillNames,
         disableAllSkills,
+        isAdmin,
         emit,
       });
       const routedToPlatformKey = actualRoutedProviderKeyId.startsWith('key_platform_');

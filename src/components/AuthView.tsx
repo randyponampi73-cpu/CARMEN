@@ -1,6 +1,6 @@
 import { AlertCircle, CheckCircle2, ExternalLink, Globe, KeyRound, Loader2, LogOut, Moon, Sun } from 'lucide-react';
 import { useId, useState } from 'react';
-import { COPY, PROVIDER_CATALOG_META, PROVIDER_KEY_PLACEHOLDERS } from '../i18n';
+import { COPY, getVisibleProviderCatalogMeta, PROVIDER_KEY_PLACEHOLDERS } from '../i18n';
 import { ApiError, api } from '../lib/api';
 import { isLoginChallengePayload, solveLoginChallenge } from '../lib/loginChallenge';
 import type { Locale, ModelTier, ProviderType, ThemeMode, UserProfile } from '../types';
@@ -604,8 +604,15 @@ interface OnboardingConnectProps {
   onLogout: () => Promise<void> | void;
 }
 
-export function OnboardingConnectView({ locale, onComplete, onSkip, onLogout }: OnboardingConnectProps) {
+export function OnboardingConnectView({
+  locale,
+  isAdmin = false,
+  onComplete,
+  onSkip,
+  onLogout,
+}: OnboardingConnectProps & { isAdmin?: boolean }) {
   const t = COPY[locale];
+  const visibleCatalog = getVisibleProviderCatalogMeta(isAdmin);
   const [provider, setProvider] = useState<ProviderType>('gemini');
   const [customLabel, setCustomLabel] = useState('Custom Provider');
   const [apiKey, setApiKey] = useState('');
@@ -619,7 +626,7 @@ export function OnboardingConnectView({ locale, onComplete, onSkip, onLogout }: 
   const isLocal = provider === 'ollama' || provider === 'lmstudio';
   const effectiveApiKey = isLocal && !apiKey.trim() ? `${provider}-local` : apiKey;
 
-  const selectedMeta = PROVIDER_CATALOG_META.find((p) => p.id === provider)!;
+  const selectedMeta = visibleCatalog.find((p) => p.id === provider) ?? visibleCatalog[0]!;
 
   async function handleTest() {
     if (testing || saving) return;
@@ -627,13 +634,16 @@ export function OnboardingConnectView({ locale, onComplete, onSkip, onLogout }: 
     setTestResult(null);
     try {
       const res = await api.testEphemeralKey({
-        provider,
-        label: provider === 'custom' ? customLabel.trim() || 'Custom Provider' : selectedMeta.name,
+        provider: selectedMeta.id,
+        label: selectedMeta.id === 'custom' ? customLabel.trim() || 'Custom Provider' : selectedMeta.name,
         apiKey: effectiveApiKey,
         tierDeclared,
-        baseUrl: provider === 'custom' || provider === 'coarena' || isLocal ? baseUrl.trim() || undefined : undefined,
+        baseUrl:
+          selectedMeta.id === 'custom' || (isAdmin && selectedMeta.id === 'coarena') || isLocal
+            ? baseUrl.trim() || undefined
+            : undefined,
         customModels:
-          provider === 'custom' ? customModels.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+          selectedMeta.id === 'custom' ? customModels.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
       });
       setTestResult({ ok: res.ok, message: res.message });
     } catch (err) {
@@ -650,13 +660,16 @@ export function OnboardingConnectView({ locale, onComplete, onSkip, onLogout }: 
     setTestResult(null);
     try {
       await api.addKey({
-        provider,
-        label: provider === 'custom' ? customLabel.trim() || 'Custom Provider' : selectedMeta.name,
+        provider: selectedMeta.id,
+        label: selectedMeta.id === 'custom' ? customLabel.trim() || 'Custom Provider' : selectedMeta.name,
         apiKey: effectiveApiKey,
         tierDeclared,
-        baseUrl: provider === 'custom' || provider === 'coarena' || isLocal ? baseUrl.trim() || undefined : undefined,
+        baseUrl:
+          selectedMeta.id === 'custom' || (isAdmin && selectedMeta.id === 'coarena') || isLocal
+            ? baseUrl.trim() || undefined
+            : undefined,
         customModels:
-          provider === 'custom' ? customModels.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+          selectedMeta.id === 'custom' ? customModels.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
       });
       await onComplete();
     } catch (err) {
@@ -705,12 +718,12 @@ export function OnboardingConnectView({ locale, onComplete, onSkip, onLogout }: 
               id="onb-provider"
               locale={locale}
               ariaLabel={t.onboardingProviderLabel}
-              value={provider}
+              value={selectedMeta.id}
               onChange={(val) => {
                 const nextProv = val as ProviderType;
                 setProvider(nextProv);
                 setBaseUrl(
-                  nextProv === 'coarena'
+                  isAdmin && nextProv === 'coarena'
                     ? 'https://coarena.ai/api/v1'
                     : nextProv === 'ollama'
                       ? 'http://localhost:11434'
@@ -722,14 +735,14 @@ export function OnboardingConnectView({ locale, onComplete, onSkip, onLogout }: 
                 setTestResult(null);
               }}
               triggerClassName="h-9"
-              options={PROVIDER_CATALOG_META.map((p) => ({
+              options={visibleCatalog.map((p) => ({
                 value: p.id,
                 label: p.name,
               }))}
             />
             <div className="mt-1.5 flex items-center justify-between text-[12px] text-[var(--text-muted)]">
               <span>{locale === 'id' ? selectedMeta.noteId : selectedMeta.noteEn}</span>
-              {provider !== 'custom' && (
+              {selectedMeta.id !== 'custom' && (
                 <a
                   href={selectedMeta.keyUrl}
                   target="_blank"
@@ -743,7 +756,7 @@ export function OnboardingConnectView({ locale, onComplete, onSkip, onLogout }: 
             </div>
           </div>
 
-          {provider === 'coarena' && (
+          {isAdmin && selectedMeta.id === 'coarena' && (
             <div>
               <label htmlFor="onb-coarena-baseurl" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
                 {t.coarenaBaseUrlLabel}

@@ -41,33 +41,38 @@ export interface MarketplaceCatalogResponse {
 export async function getSkillMarketplaceCatalog(params: {
   userId: string;
   projectId?: string;
+  includeBuiltins?: boolean;
 }): Promise<MarketplaceCatalogResponse> {
+  const includeBuiltins = params.includeBuiltins ?? true;
   const installed = await listSkillsForContext({
     userId: params.userId,
     projectId: params.projectId,
     includeDisabled: true,
+    includeBuiltins,
   });
 
-  const curatedItems: MarketplaceSkillListing[] = installed
-    .filter((s) => s.source === 'builtin')
-    .map((s) => ({
-      slug: s.slug,
-      name: s.name,
-      category: s.category,
-      description: s.description,
-      version: s.currentVersion,
-      sourceType: 'curated-builtin',
-      installed: true,
-      enabled: s.enabled,
-      trustBadge: s.trustLevel,
-      permissions: s.manifest.permissions,
-      tags: s.manifest.tags || [],
-      frameworks: s.manifest.frameworks || [],
-      dependencies: s.manifest.dependencies || [],
-      conflicts: s.manifest.conflicts || [],
-      quality: s.manifest.quality,
-      provenance: s.manifest.provenance,
-    }));
+  const curatedItems: MarketplaceSkillListing[] = includeBuiltins
+    ? installed
+        .filter((s) => s.source === 'builtin')
+        .map((s) => ({
+          slug: s.slug,
+          name: s.name,
+          category: s.category,
+          description: s.description,
+          version: s.currentVersion,
+          sourceType: 'curated-builtin',
+          installed: true,
+          enabled: s.enabled,
+          trustBadge: s.trustLevel,
+          permissions: s.manifest.permissions,
+          tags: s.manifest.tags || [],
+          frameworks: s.manifest.frameworks || [],
+          dependencies: s.manifest.dependencies || [],
+          conflicts: s.manifest.conflicts || [],
+          quality: s.manifest.quality,
+          provenance: s.manifest.provenance,
+        }))
+    : [];
 
   const buildFacets = (items: MarketplaceSkillListing[]) => {
     const categories = Array.from(new Set(items.map((i) => i.category))).sort() as SkillCategory[];
@@ -82,9 +87,10 @@ export async function getSkillMarketplaceCatalog(params: {
       items: curatedItems,
       remoteConfigured: false,
       remoteAvailable: false,
-      remoteNotice:
-        'Menampilkan katalog terkurasi lokal CARMEN (CARMEN_SKILL_REGISTRY_URL belum dikonfigurasi). Tidak ada metrik rating/unduhan palsu.',
-      totalBuiltinCount: curatedItems.length,
+      remoteNotice: includeBuiltins
+        ? 'Menampilkan katalog terkurasi lokal CARMEN (CARMEN_SKILL_REGISTRY_URL belum dikonfigurasi). Tidak ada metrik rating/unduhan palsu.'
+        : 'Registry eksternal belum dikonfigurasi (CARMEN_SKILL_REGISTRY_URL). Kamu dapat membuat atau mengimpor skill kustom sendiri.',
+      totalBuiltinCount: includeBuiltins ? curatedItems.length : 0,
       ...facets,
     };
   }

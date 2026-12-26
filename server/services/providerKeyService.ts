@@ -4,6 +4,8 @@ import { parseJsonColumn, toBooleanFlag, toIsoTimestamp } from '../db/dialect';
 import { getUserGitHubSecretsForScrubAsync } from '../git/gitService';
 import {
   buildPlatformFallbackAdapterConfig,
+  isAdminOnlyProvider,
+  isCoarenaHostnameUrl,
   listAvailablePlatformFallbackProviders,
   type ProviderAdapterConfig,
 } from '../providers';
@@ -89,15 +91,22 @@ export function resolveAdapterConfigFromRow(row: Record<string, unknown>): Provi
   };
 }
 
-export async function getUserByokAdapterConfigs(userId: string): Promise<ProviderAdapterConfig[]> {
+export async function getUserByokAdapterConfigs(
+  userId: string,
+  opts?: { allowAdminOnly?: boolean }
+): Promise<ProviderAdapterConfig[]> {
+  const allowAdminOnly = opts?.allowAdminOnly ?? true;
   const { refreshPlatformDbKeyCacheIfStaleAsync } = await import('./adminService');
   await refreshPlatformDbKeyCacheIfStaleAsync().catch(() => {});
   const rows = await asyncDb.all<Record<string, unknown>>(
-    'SELECT * FROM provider_keys WHERE user_id = ? AND is_server_env = 0 ORDER BY created_at DESC',
+    'SELECT * FROM provider_keys WHERE user_id = ? AND is_server_env = 0 AND is_disabled = FALSE ORDER BY created_at DESC',
     userId
   );
   const configs: ProviderAdapterConfig[] = [];
   for (const row of rows) {
+    if (!allowAdminOnly && (isAdminOnlyProvider(row.provider) || isCoarenaHostnameUrl(row.base_url))) {
+      continue;
+    }
     try {
       configs.push(resolveAdapterConfigFromRow(row));
     } catch {

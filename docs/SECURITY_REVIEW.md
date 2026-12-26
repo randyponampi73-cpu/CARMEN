@@ -23,5 +23,31 @@
 ## 2. Known Security & Operational Boundaries (Honest Disclosure)
 
 1. **GitHub Token Scope**: Users supply their own Personal Access Token (PAT). CARMEN stores it encrypted at rest and never returns it to the frontend, but users are responsible for scoping fine-grained PAT permissions to specific repositories.
-2. **PostgreSQL 16+ Live Requirement**: Both CARMEN platform storage and per-project tenant schemas require PostgreSQL 16+ (`DATABASE_URL`, migrations `001`–`018_user_deploy_tokens`). All test suites run against live PostgreSQL 16 via `npm run db:test:up && npm test` and in GitHub Actions CI.
+2. **PostgreSQL 16+ Live Requirement**: Both CARMEN platform storage and per-project tenant schemas require PostgreSQL 16+ (`DATABASE_URL`, migrations `001`–`021_admin_only_coarena_and_builtin_skills`). All test suites run against live PostgreSQL 16 via `npm run db:test:up && npm test` and in GitHub Actions CI.
 3. **Production Hosting Checklist**: Before public production deployment, set strong `ENCRYPTION_SECRET`, `SESSION_SECRET`, `PREVIEW_ORIGIN` (dedicated preview subdomain for true browser origin isolation), `CARMEN_TRUSTED_ORIGINS` (for custom reverse-proxy domains), `DATABASE_URL` (PostgreSQL 16+ with `PGSSLMODE=verify-full`), optional `REDIS_URL` (distributed rate limiting), and keep `CARMEN_ENABLE_DEMO=0`.
+
+---
+
+## 3. Admin-Only Coarena AI, Built-in Skills Isolation & Anti-Exfiltration (Fase 1)
+
+1. **Admin-Only Coarena AI Provider**:
+   - Server-enforced via `server/providers/accessPolicy.ts` across provider key CRUD, ephemeral test/discovery, `/api/providers/models`, `/api/models/identity`, `/api/system/provider-health`, `/api/auth/profile`, `/api/projects/:id/chat`, failover selection, and `/api/projects/:id/workflows/:workflowId/execute`.
+   - Non-admin attempts to use `provider: 'coarena'`, `key_platform_coarena`, Coarena model IDs, or `provider: 'custom'` pointing at `coarena.ai` return HTTP `403` (`PROVIDER_ADMIN_ONLY`).
+   - Migration `021_admin_only_coarena_and_builtin_skills` adds `is_disabled`, `disabled_at`, `disabled_reason` to `provider_keys`, disables legacy non-admin Coarena keys, clears non-admin Coarena default/fallback references, and deletes non-admin `user_skill_preferences` and `project_skill_configs` rows for system built-in skills.
+
+2. **Private Built-in Skills Repository & Admin-Only Management**:
+   - The `skills/` directory has been removed from CARMEN's tracked tree and placed in a separate local Git repository (`CARMEN-skills`). Production loads built-in skills via `CARMEN_BUILTIN_SKILLS_DIR` or `CARMEN_BUILTIN_SKILLS_REPO_URL` (+ `CARMEN_BUILTIN_SKILLS_REPO_BRANCH` and `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` passed via an ephemeral `0700` `GIT_ASKPASS` script deleted in `finally`, never embedded in URLs or `.git/config`).
+   - **Public Git History Disclosure**: Removing `skills/` from `main` in the public repository does **not** erase historical commits that previously contained `skills/`. If full historical removal from the public GitHub remote is required, run `git filter-repo` or BFG Repo-Cleaner followed by a coordinated force-push — deferred until explicit user approval at Fase 9.
+   - All `/api/skills*` routes enforce `isAdmin`: non-admins receive empty built-in listings/analytics/history and HTTP `403` (`BUILTIN_SKILL_ADMIN_ONLY`) when targeting any system built-in skill (while foreign private skills and unknown IDs continue returning `404`). Admin deletions record slug tombstones in `platform_settings` (`deleted_builtin_skill_slugs`) so subsequent syncs do not re-insert deleted skills.
+
+3. **Invisible Built-in Execution & Exfiltration Defenses (Honest Disclaimer)**:
+   - For non-admin agent turns, built-in engineering guidance is still applied silently inside `<internal_engineering_guidance>` tags without exposing slugs, versions, sources, counts, warnings, or `skill_selected`/`skill_execution` SSE/DB telemetry.
+   - Layered defenses (`server/skills/skillConfidentiality.ts`, `server/agent/orchestrator.ts`, `server/agent/orchestratorFinalize.ts`, `server/export/zipExporter.ts`) include:
+     - system-prompt confidentiality rules,
+     - pre-model prompt-extraction guard (direct copy, enumeration, translation, encoding),
+     - prompt-injection neutralization on untrusted project files (`CARMEN.md`, `read_file`, `search_files`),
+     - write/edit/memory/shell tool-argument leak blocking,
+     - step-end and final-response fingerprint/encoding leak detection (`Base64`, `Hex`, `URL-encoding`, `ROT13`) with `text_reset`,
+     - ZIP export scrubbing of `<internal_engineering_guidance>` and `<skill_playbook>` blocks.
+   - **Honest Limitation**: Because large language models are probabilistic, these controls provide **defense-in-depth** and **cannot guarantee 100% prevention** against novel indirect paraphrasing, semantic summarization, or multi-turn extraction attacks. Keeping built-in skill source code in a private repository and enforcing server-side RBAC on every API route remain the primary hard boundaries.
+

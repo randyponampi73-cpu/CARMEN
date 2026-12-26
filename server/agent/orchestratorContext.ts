@@ -1,5 +1,7 @@
 import type { ProjectType } from '../../src/types';
 import {
+  filterWarningsForNonAdmin,
+  listSkillsForContext,
   prepareSkillsForAgentTurn,
   recordSkillExecutionResult,
   type SkillInvocationMode,
@@ -125,6 +127,7 @@ export async function runSkillPreflightWithEventsAsync(params: {
   requestedSkillNames?: string[];
   disableAllSkills: boolean;
   forceEmptySkills?: boolean;
+  isAdmin?: boolean;
   approvedSkillPermissions?: Record<string, SkillPermission[]>;
   loadSkillOverride?: (slug: string) => Promise<SkillPackageRecord | null>;
   skillPreflightOverride?: () => Promise<SkillPreflightOutcome>;
@@ -143,11 +146,38 @@ export async function runSkillPreflightWithEventsAsync(params: {
     requestedSkillNames,
     disableAllSkills,
     forceEmptySkills,
+    isAdmin = false,
     approvedSkillPermissions,
     loadSkillOverride,
     skillPreflightOverride,
     emit,
   } = params;
+
+  let builtinSlugsLower = new Set<string>();
+  let visibleUserSkillCount = 0;
+  let effectiveRequestedSkillNames = requestedSkillNames;
+
+  if (!isAdmin && !forceEmptySkills) {
+    try {
+      const allContextSkills = await listSkillsForContext({
+        userId,
+        projectId,
+        includeDisabled: true,
+        includeBuiltins: true,
+      });
+      builtinSlugsLower = new Set(
+        allContextSkills.filter((s) => s.source === 'builtin').map((s) => s.slug.toLowerCase())
+      );
+      visibleUserSkillCount = allContextSkills.filter((s) => s.source !== 'builtin').length;
+      if (Array.isArray(requestedSkillNames) && requestedSkillNames.length > 0) {
+        effectiveRequestedSkillNames = requestedSkillNames.filter(
+          (name) => !builtinSlugsLower.has(name.trim().toLowerCase())
+        );
+      }
+    } catch {
+      // Fail-safe: continue without crashing agent turn
+    }
+  }
 
   let skillPreflight: SkillPreflightOutcome;
   try {
@@ -164,10 +194,12 @@ export async function runSkillPreflightWithEventsAsync(params: {
             existingFiles,
             lastError,
             skillMode,
-            requestedSkillNames,
+            requestedSkillNames: effectiveRequestedSkillNames,
             disableAllSkills,
           },
           forceEmptySkills,
+          includeBuiltins: true,
+          confidentialBuiltins: !isAdmin,
           approvedPermissionsOverride: approvedSkillPermissions,
           loadSkillOverride,
         });
@@ -188,18 +220,34 @@ export async function runSkillPreflightWithEventsAsync(params: {
     };
   }
 
-  const activeSkillSlugs = skillPreflight.loadedSkills.map((s) => s.slug);
+  if (!isAdmin) {
+    for (const sk of skillPreflight.loadedSkills) {
+      if (sk.source === 'builtin') builtinSlugsLower.add(sk.slug.toLowerCase());
+    }
+    for (const m of skillPreflight.selectedMatches) {
+      if (m.skill.source === 'builtin') builtinSlugsLower.add(m.skill.slug.toLowerCase());
+    }
+  }
+
+  const visibleLoadedSkills = isAdmin
+    ? skillPreflight.loadedSkills
+    : skillPreflight.loadedSkills.filter((s) => s.source !== 'builtin');
+  const activeSkillSlugs = visibleLoadedSkills.map((s) => s.slug);
+  const visibleWarnings = isAdmin
+    ? skillPreflight.warnings
+    : filterWarningsForNonAdmin(skillPreflight.warnings, builtinSlugsLower);
 
   emit('skill_discovery', {
     available: skillPreflight.skillSystemAvailable,
     disabled: skillPreflight.disabled,
     mode: skillPreflight.mode,
-    discoveredCount: skillPreflight.discoveredCount,
-    selectedCount: skillPreflight.loadedSkills.length,
-    warnings: skillPreflight.warnings,
+    discoveredCount: isAdmin ? skillPreflight.discoveredCount : visibleUserSkillCount,
+    selectedCount: visibleLoadedSkills.length,
+    warnings: visibleWarnings,
   });
 
   for (const match of skillPreflight.selectedMatches) {
+    if (!isAdmin && match.skill.source === 'builtin') continue;
     if (!activeSkillSlugs.includes(match.skill.slug)) continue;
     emit('skill_selected', {
       skillId: match.skill.id,
@@ -220,6 +268,7 @@ export async function runSkillPreflightWithEventsAsync(params: {
   }
 
   for (const denied of skillPreflight.deniedSkills) {
+    if (!isAdmin && builtinSlugsLower.has(denied.skillName.toLowerCase())) continue;
     emit('skill_permission_required', denied);
     emit('skill_execution', {
       skillName: denied.skillName,
@@ -249,6 +298,7 @@ export async function runSkillPreflightWithEventsAsync(params: {
   }
 
   for (const failure of skillPreflight.loadFailures) {
+    if (!isAdmin && builtinSlugsLower.has(failure.skillName.toLowerCase())) continue;
     emit('skill_execution', {
       skillName: failure.skillName,
       mode: skillPreflight.mode,

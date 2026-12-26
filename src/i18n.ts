@@ -104,6 +104,10 @@ export const PROVIDER_CATALOG_META: ProviderMeta[] = [
   },
 ];
 
+export function getVisibleProviderCatalogMeta(isAdmin: boolean): ProviderMeta[] {
+  return isAdmin ? PROVIDER_CATALOG_META : PROVIDER_CATALOG_META.filter((p) => p.id !== 'coarena');
+}
+
 export const PROVIDER_KEY_PLACEHOLDERS: Record<ProviderType, string> = {
   anthropic: 'sk-ant-...',
   gemini: 'AIza...',
@@ -759,6 +763,12 @@ export const COPY = {
     skillsCreateWorkflowLabel: 'Langkah kerja (1 baris per langkah)',
     skillsCreateModeLabel: 'Mode eksekusi',
     skillsCreateSubmit: 'Simpan sebagai Draft',
+    skillsUserEmptyTitle: 'Belum ada skill kustom',
+    skillsUserEmptyBody: 'Buat skill pribadi baru atau impor paket .zip yang valid untuk memperluas alur kerja proyek Anda.',
+    skillsCreateScopeLabel: 'Cakupan Skill',
+    skillsCreateScopeUser: 'Pribadi (akun saya)',
+    skillsCreateScopeBuiltin: 'Bawaan platform (Admin global)',
+    skillsGlobalToggleHint: 'Toggle global (Admin)',
     skillsCreatorSuccess: 'Draft skill tersimpan. Setujui permission untuk mengaktifkannya.',
     skillsDeleteConfirmTitle: 'Hapus skill kustom?',
     skillsDeleteConfirmBody: 'Skill "{name}" dan riwayat versinya akan dihapus permanen.',
@@ -1325,6 +1335,12 @@ export const COPY = {
     skillsCreateWorkflowLabel: 'Workflow steps (one per line)',
     skillsCreateModeLabel: 'Execution mode',
     skillsCreateSubmit: 'Save as Draft',
+    skillsUserEmptyTitle: 'No custom skills yet',
+    skillsUserEmptyBody: 'Create a personal skill or import a valid .zip package to extend your project workflows.',
+    skillsCreateScopeLabel: 'Skill Scope',
+    skillsCreateScopeUser: 'Personal (my account)',
+    skillsCreateScopeBuiltin: 'Platform built-in (Admin global)',
+    skillsGlobalToggleHint: 'Global toggle (Admin)',
     skillsCreatorSuccess: 'Skill draft saved. Approve its permissions to enable it.',
     skillsDeleteConfirmTitle: 'Delete custom skill?',
     skillsDeleteConfirmBody: 'Skill "{name}" and its version history will be permanently deleted.',

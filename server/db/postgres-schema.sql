@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS provider_keys (
   supports_tools TEXT NOT NULL DEFAULT 'unknown',
   supports_vision TEXT NOT NULL DEFAULT 'unknown',
   is_server_env BOOLEAN NOT NULL DEFAULT FALSE,
+  is_disabled BOOLEAN NOT NULL DEFAULT FALSE,
+  disabled_at TIMESTAMPTZ,
+  disabled_reason TEXT,
   last_test_status TEXT,
   last_test_message TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -455,7 +458,10 @@ VALUES
   ('015_security_and_session_hardening', 'Add users.sessions_revoked_at for global session/preview revocation, project_mcp_servers.approved_tool_hashes_json for MCP rug-pull defense, and deployments ordering index'),
   ('016_admin_rbac_and_platform_settings', 'Add users.role and users.is_active plus platform_provider_keys, platform_settings, and admin_audit_logs tables'),
   ('017_password_reset_tokens', 'Add password_reset_tokens table storing SHA-256 hashed single-use password reset tokens'),
-  ('018_user_deploy_tokens', 'Add user_deploy_tokens table storing AES-256-GCM encrypted per-user deployment provider tokens')
+  ('018_user_deploy_tokens', 'Add user_deploy_tokens table storing AES-256-GCM encrypted per-user deployment provider tokens'),
+  ('019_sandbox_free_network', 'Add projects.sandbox_network_enabled toggle for free container mode network access'),
+  ('020_permission_mode', 'Add projects.permission_mode for per-project agent permission mode (ask/auto/default)'),
+  ('021_admin_only_coarena_and_builtin_skills', 'Disable pre-existing non-admin Coarena provider keys and remove non-admin built-in skill preferences')
 ON CONFLICT (version) DO NOTHING;
 
 -- Core platform tables remain strictly in the platform schema (`users`, `sessions`, `projects`, `provider_keys`).

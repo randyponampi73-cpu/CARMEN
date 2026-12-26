@@ -34,6 +34,7 @@ import { ConfirmDialog, ModalShell } from './ConfirmDialog';
 
 interface SkillsViewProps {
   locale: Locale;
+  isAdmin?: boolean;
 }
 
 type SkillsTab = 'installed' | 'create' | 'marketplace' | 'analytics';
@@ -70,7 +71,7 @@ function trustTextClass(trust: SkillMetadataItem['trustLevel']): string {
   }
 }
 
-export function SkillsView({ locale }: SkillsViewProps) {
+export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
   const t = COPY[locale];
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inspectTitleId = useId();
@@ -122,6 +123,7 @@ export function SkillsView({ locale }: SkillsViewProps) {
   const inspectSeqRef = useRef(0);
 
   // Create Skill form state
+  const [createScope, setCreateScope] = useState<'user' | 'builtin'>('user');
   const [createName, setCreateName] = useState('');
   const [createCategory, setCreateCategory] = useState<SkillCategory>('development');
   const [createDesc, setCreateDesc] = useState('');
@@ -404,8 +406,43 @@ export function SkillsView({ locale }: SkillsViewProps) {
         .split('\n')
         .map((s) => s.trim())
         .filter(Boolean);
+      const wantsBuiltin = isAdmin && createScope === 'builtin';
+      const slug = createName.trim().toLowerCase();
+      const skillMd = wantsBuiltin
+        ? [
+            '---',
+            `name: ${slug}`,
+            `description: ${createDesc.trim()}`,
+            `category: ${createCategory}`,
+            'version: 1.0.0',
+            `tags: [${createCategory}]`,
+            `tools: [${createTools.join(', ')}]`,
+            'permissions: [READ]',
+            `execution_mode: ${createExecutionMode}`,
+            '---',
+            '## Purpose',
+            createDesc.trim(),
+            '## When to use',
+            `Use when the task matches ${createCategory} workflows for ${slug}.`,
+            '## Required context',
+            'Inspect project structure and relevant source files before modifying code.',
+            '## Workflow',
+            ...workflowSteps.map((s, idx) => `${idx + 1}. ${s}`),
+            '## Tool mapping',
+            createTools.length > 0 ? createTools.map((tool) => `- ${tool}`).join('\n') : '- read_file',
+            '## Verification',
+            '- Run validate_project or relevant project tests after edits.',
+            '## Failure handling',
+            '- Stop and report exact diagnostics if verification fails; apply minimal targeted fixes.',
+            '## Safety constraints',
+            '- Never bypass sandbox restrictions or expose secrets.',
+            '## Examples',
+            `- Apply ${slug} on a matching ${createCategory} request.`,
+          ].join('\n')
+        : undefined;
       const res = await api.createSkill({
-        name: createName.trim().toLowerCase(),
+        ...(wantsBuiltin ? { scope: 'builtin' as const, enabled: true, skillMd } : {}),
+        name: slug,
         category: createCategory,
         description: createDesc.trim(),
         tools: createTools,
@@ -414,10 +451,15 @@ export function SkillsView({ locale }: SkillsViewProps) {
       });
       setCreateName('');
       setCreateDesc('');
+      setCreateScope('user');
       await loadSkillsData();
       setTab('installed');
-      setNotice(t.skillsCreatorSuccess);
-      openPermissionModal(res.skill);
+      if (wantsBuiltin) {
+        setNotice(locale === 'id' ? 'Skill bawaan global berhasil dibuat.' : 'Global built-in skill created.');
+      } else {
+        setNotice(t.skillsCreatorSuccess);
+        openPermissionModal(res.skill);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal membuat skill baru.');
     } finally {
@@ -577,12 +619,12 @@ export function SkillsView({ locale }: SkillsViewProps) {
                 </select>
                 <select
                   aria-label={locale === 'id' ? 'Filter asal skill' : 'Filter by origin'}
-                  value={originFilter}
+                  value={!isAdmin && originFilter === 'builtin' ? 'all' : originFilter}
                   onChange={(e) => setOriginFilter(e.target.value as 'all' | 'builtin' | 'created' | 'imported')}
                   className="h-9 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)]"
                 >
                   <option value="all">{locale === 'id' ? 'Semua Sumber' : 'All Sources'}</option>
-                  <option value="builtin">Built-in</option>
+                  {isAdmin && <option value="builtin">Built-in</option>}
                   <option value="created">{locale === 'id' ? 'Dibuat' : 'Created'}</option>
                   <option value="imported">{locale === 'id' ? 'Diimpor' : 'Imported'}</option>
                 </select>
@@ -640,8 +682,12 @@ export function SkillsView({ locale }: SkillsViewProps) {
             </div>
           ) : filteredSkills.length === 0 ? (
             <div className="rounded-[var(--radius-xl)] border border-[var(--border)] carmen-glass p-8 text-center space-y-2">
-              <div className="text-[14px] font-medium text-[var(--text)]">{t.skillsEmptyTitle}</div>
-              <div className="text-[13px] text-[var(--text-muted)]">{t.skillsEmptyBody}</div>
+              <div className="text-[14px] font-medium text-[var(--text)]">
+                {!isAdmin && skills.length === 0 ? t.skillsUserEmptyTitle : t.skillsEmptyTitle}
+              </div>
+              <div className="text-[13px] text-[var(--text-muted)]">
+                {!isAdmin && skills.length === 0 ? t.skillsUserEmptyBody : t.skillsEmptyBody}
+              </div>
             </div>
           ) : (
             <div className="rounded-[var(--radius-xl)] border border-[var(--border)] carmen-glass divide-y divide-[var(--border)]">
@@ -676,6 +722,11 @@ export function SkillsView({ locale }: SkillsViewProps) {
                         <span className="text-[12px] font-mono text-[var(--text-muted)]">
                           {skill.manifest.permissions.join(' · ') || 'READ'}
                         </span>
+                        {isAdmin && skill.source === 'builtin' && (
+                          <span className="text-[11px] font-medium text-[var(--accent-text)]">
+                            {t.skillsGlobalToggleHint}
+                          </span>
+                        )}
                       </div>
                       <p className="text-[13px] text-[var(--text-muted)] line-clamp-2">{skill.description}</p>
                       {frameworks.length > 0 && (
@@ -720,7 +771,7 @@ export function SkillsView({ locale }: SkillsViewProps) {
                       >
                         <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </button>
-                      {skill.source !== 'builtin' && (
+                      {(skill.source !== 'builtin' || isAdmin) && (
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(skill)}
@@ -734,6 +785,7 @@ export function SkillsView({ locale }: SkillsViewProps) {
                       <button
                         type="button"
                         disabled={busySkillId === skill.id}
+                        title={isAdmin && skill.source === 'builtin' ? t.skillsGlobalToggleHint : undefined}
                         onClick={() => void handleToggleEnabled(skill)}
                         className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium min-w-[84px] flex items-center justify-center cursor-pointer border ${
                           skill.enabled
@@ -764,6 +816,22 @@ export function SkillsView({ locale }: SkillsViewProps) {
           onSubmit={(e) => void handleCreateDraft(e)}
           className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4 max-w-3xl"
         >
+          {isAdmin && (
+            <div className="space-y-1.5">
+              <label htmlFor="skill-create-scope" className="block text-[12px] font-medium text-[var(--text)]">
+                {t.skillsCreateScopeLabel}
+              </label>
+              <select
+                id="skill-create-scope"
+                value={createScope}
+                onChange={(e) => setCreateScope(e.target.value as 'user' | 'builtin')}
+                className="w-full sm:w-80 h-9 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] text-[var(--text)]"
+              >
+                <option value="user">{t.skillsCreateScopeUser}</option>
+                <option value="builtin">{t.skillsCreateScopeBuiltin}</option>
+              </select>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label htmlFor="skill-create-name" className="block text-[12px] font-medium text-[var(--text)]">
@@ -1111,7 +1179,7 @@ export function SkillsView({ locale }: SkillsViewProps) {
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                {inspectDetail.ownerUserId && (
+                {(inspectDetail.ownerUserId || isAdmin) && (
                   <button
                     type="button"
                     onClick={() => setEditingMd((e) => !e)}
@@ -1258,7 +1326,7 @@ export function SkillsView({ locale }: SkillsViewProps) {
                         <span className="font-mono tabular-nums text-[var(--text-muted)]">
                           {formatDateTime(ver.createdAt, locale)}
                         </span>
-                        {inspectDetail.ownerUserId && (
+                        {(inspectDetail.ownerUserId || isAdmin) && (
                           <button
                             type="button"
                             onClick={() => void handleRollback(ver.id)}

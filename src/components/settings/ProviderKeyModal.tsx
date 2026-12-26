@@ -5,7 +5,7 @@ import {
   getCustomProviderPreset,
   type CustomProviderPresetId,
 } from '../../../shared/customProviderPresets';
-import { COPY, PROVIDER_CATALOG_META, PROVIDER_KEY_PLACEHOLDERS } from '../../i18n';
+import { COPY, getVisibleProviderCatalogMeta, PROVIDER_KEY_PLACEHOLDERS } from '../../i18n';
 import { api, saveLocalOnlyKey, updateLocalOnlyKey } from '../../lib/api';
 import { testBrowserLocalConnection } from '../../lib/browserLocalOllama';
 import { isEncryptedIndexedDbVaultSupported } from '../../lib/localKeyVault';
@@ -37,21 +37,22 @@ export type ProviderModalSpec =
 export interface ProviderKeyModalProps {
   spec: ProviderModalSpec | null;
   locale: Locale;
+  isAdmin?: boolean;
   onClose: () => void;
   onSaved: (notice: string | null) => void;
   onRefreshKeysAndModels: (forceRefresh?: boolean) => Promise<void>;
 }
 
-function computeInitialModalState(spec: ProviderModalSpec) {
+function computeInitialModalState(spec: ProviderModalSpec, isAdmin = false) {
   if (spec.mode === 'builtin') {
-    const provider = spec.provider;
-    const meta = PROVIDER_CATALOG_META.find((p) => p.id === provider);
+    const provider = !isAdmin && spec.provider === 'coarena' ? 'gemini' : spec.provider;
+    const meta = getVisibleProviderCatalogMeta(isAdmin).find((p) => p.id === provider);
     return {
       provider,
       presetId: null as CustomProviderPresetId | null,
       label: meta?.name || provider,
       baseUrl:
-        provider === 'coarena'
+        isAdmin && provider === 'coarena'
           ? 'https://coarena.ai/api/v1'
           : provider === 'ollama' || provider === 'lmstudio'
             ? LOCAL_DEFAULT_URL[provider]
@@ -124,6 +125,7 @@ interface ProviderKeyModalContentProps extends Omit<ProviderKeyModalProps, 'spec
 function ProviderKeyModalContent({
   spec,
   locale,
+  isAdmin = false,
   onClose,
   onSaved,
   onRefreshKeysAndModels,
@@ -131,7 +133,7 @@ function ProviderKeyModalContent({
   const t = COPY[locale];
   const providerModalTitleId = useId();
   const localVaultSupported = isEncryptedIndexedDbVaultSupported();
-  const initial = computeInitialModalState(spec);
+  const initial = computeInitialModalState(spec, isAdmin);
 
   const modalMode = spec.mode;
   const editingKey = spec.mode === 'rotate' ? spec.editingKey : null;
@@ -283,8 +285,8 @@ function ProviderKeyModalContent({
       : { loading: true, enabled: false, status: 'checking' };
 
   const selectedModalProviderMeta = useMemo(
-    () => PROVIDER_CATALOG_META.find((p) => p.id === formProvider),
-    [formProvider]
+    () => getVisibleProviderCatalogMeta(isAdmin).find((p) => p.id === formProvider),
+    [formProvider, isAdmin]
   );
 
   async function handleTestFormKey() {
@@ -484,7 +486,7 @@ function ProviderKeyModalContent({
               ? t.modalAddCustomTitle
               : `${t.addKey} · ${selectedModalProviderMeta?.name || formProvider}`}
         </h2>
-        {formProvider === 'coarena' && (
+        {isAdmin && formProvider === 'coarena' && (
           <a
             href="https://coarena.ai/developers"
             target="_blank"
@@ -503,7 +505,7 @@ function ProviderKeyModalContent({
         </div>
       )}
 
-      {formProvider === 'coarena' && (
+      {isAdmin && formProvider === 'coarena' && (
         <div className="mb-4 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--text-muted)] space-y-1">
           <div>{t.coarenaAdapterInfo}</div>
           <a
@@ -585,7 +587,7 @@ function ProviderKeyModalContent({
               required
               value={formLabel}
               onChange={(e) => setFormLabel(e.target.value)}
-              placeholder={formProvider === 'coarena' ? 'Coarena AI' : 'Custom Provider'}
+              placeholder={isAdmin && formProvider === 'coarena' ? 'Coarena AI' : 'Custom Provider'}
               className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
             />
           </div>
@@ -608,7 +610,7 @@ function ProviderKeyModalContent({
           </div>
         </div>
 
-        {formProvider === 'coarena' && (
+        {isAdmin && formProvider === 'coarena' && (
           <div>
             <label htmlFor="prov-coarena-baseurl" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
               {t.coarenaBaseUrlLabel}

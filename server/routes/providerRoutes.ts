@@ -13,16 +13,24 @@ import type { AuthMiddleware, AuthedRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/httpHelpers';
 import {
   buildPlatformFallbackAdapterConfig,
+  canUserAccessProvider,
   DEFAULT_LOCAL_PROVIDER_URLS,
   deduplicateModels,
   getAllBrandCatalogSummary,
   getCachedModels,
   getProviderAdapter,
   invalidateCachedModels,
+  isAdminOnlyProvider,
+  isAdminUser,
+  isCoarenaHostnameUrl,
+  isCoarenaKeyReference,
+  isCoarenaModelId,
   isLocalProviderId,
   isNonChatModel,
   listAvailablePlatformFallbackProviders,
   loadModelCatalog,
+  PROVIDER_ADMIN_ONLY_CODE,
+  PROVIDER_ADMIN_ONLY_ERROR,
   registerLocalProviderRoutes,
   resolveModelIdentity,
   resolveModelTier,
@@ -58,12 +66,16 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
   const { requireAuth } = deps.auth;
 
   app.get('/api/providers/keys', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const rows = await asyncDb.all<Record<string, unknown>>(
-      'SELECT * FROM provider_keys WHERE user_id = ? ORDER BY created_at DESC',
+      'SELECT * FROM provider_keys WHERE user_id = ? AND is_disabled = FALSE ORDER BY created_at DESC',
       req.user!.id
     );
+    const visibleRows = isAdmin
+      ? rows
+      : rows.filter((row) => !isAdminOnlyProvider(row.provider) && !isCoarenaHostnameUrl(row.base_url));
     const undecryptableKeyIds: string[] = [];
-    const userKeys = rows.map((row) => {
+    const userKeys = visibleRows.map((row) => {
       const mapped = mapProviderKeyRow(row);
       if (!mapped.isServerEnv) {
         try {
@@ -78,10 +90,10 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       return mapped;
     });
     const platformFallbacks: ProviderKeyRecord[] = [];
-    for (const plat of listAvailablePlatformFallbackProviders()) {
+    for (const plat of listAvailablePlatformFallbackProviders(process.env, { includeAdminOnly: isAdmin })) {
       const alreadyDbEnv = userKeys.some((k) => k.isServerEnv && k.provider === plat.provider);
       if (alreadyDbEnv) continue;
-      const cfg = buildPlatformFallbackAdapterConfig(plat.provider);
+      const cfg = buildPlatformFallbackAdapterConfig(plat.provider, process.env, { allowAdminOnly: isAdmin });
       if (!cfg) continue;
       platformFallbacks.push({
         id: cfg.providerKeyId,
@@ -154,6 +166,9 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       !['anthropic', 'openai', 'openrouter', 'groq', 'gemini', 'coarena', 'ollama', 'lmstudio', 'custom'].includes(provider)
     ) {
       return res.status(400).json({ error: 'Provider tidak valid.' });
+    }
+    if (!canUserAccessProvider(req.user, provider, baseUrl)) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
     }
     const effectiveApiKey =
       isLocalProviderId(provider) && (typeof apiKey !== 'string' || !apiKey.trim())
@@ -278,6 +293,7 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       req.user!.id
     );
     if (!row) return res.status(404).json({ error: 'Key tidak ditemukan.' });
+    const isAdmin = isAdminUser(req.user);
 
     const {
       label,
@@ -304,6 +320,16 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       supportsVision?: TriState;
       ollamaOptions?: unknown;
     };
+
+    if (
+      !isAdmin &&
+      (isAdminOnlyProvider(row.provider) ||
+        toBooleanFlag(row.is_disabled) ||
+        isCoarenaHostnameUrl(row.base_url) ||
+        isCoarenaHostnameUrl(baseUrl))
+    ) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+    }
 
     if (tierDeclared !== undefined && !['free', 'paid', 'unknown'].includes(tierDeclared)) {
       return res.status(400).json({ error: 'Tier provider tidak valid (harus free, paid, atau unknown).' });
@@ -433,6 +459,15 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
   }));
 
   app.delete('/api/providers/keys/:id', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
+    const existing = await asyncDb.get<{ provider?: string; base_url?: string | null }>(
+      'SELECT provider, base_url FROM provider_keys WHERE id = ? AND user_id = ?',
+      req.params.id,
+      req.user!.id
+    );
+    if (existing && !isAdmin && (isAdminOnlyProvider(existing.provider) || isCoarenaHostnameUrl(existing.base_url))) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+    }
     await asyncDb.run('DELETE FROM provider_keys WHERE id = ? AND user_id = ?', req.params.id, req.user!.id);
     await asyncDb.run(
       `UPDATE users
@@ -452,9 +487,13 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
   }));
 
   app.post('/api/providers/keys/:id/test', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     if (req.params.id.startsWith('key_platform_')) {
+      if (!isAdmin && isCoarenaKeyReference(req.params.id)) {
+        return res.status(403).json({ ok: false, error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+      }
       const platProvider = req.params.id.slice('key_platform_'.length) as import('../../src/types').BuiltInProviderId;
-      const platConfig = buildPlatformFallbackAdapterConfig(platProvider);
+      const platConfig = buildPlatformFallbackAdapterConfig(platProvider, process.env, { allowAdminOnly: isAdmin });
       if (!platConfig) return res.status(404).json({ error: 'Key platform fallback tidak dikonfigurasi.' });
       const adapter = getProviderAdapter(platConfig.provider);
       const result = await adapter.testConnection(platConfig);
@@ -468,6 +507,12 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       req.user!.id
     );
     if (!row) return res.status(404).json({ error: 'Key tidak ditemukan.' });
+    if (
+      !isAdmin &&
+      (isAdminOnlyProvider(row.provider) || toBooleanFlag(row.is_disabled) || isCoarenaHostnameUrl(row.base_url))
+    ) {
+      return res.status(403).json({ ok: false, error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+    }
 
     let config: ProviderAdapterConfig;
     try {
@@ -525,6 +570,9 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       !['anthropic', 'openai', 'openrouter', 'groq', 'gemini', 'coarena', 'ollama', 'lmstudio', 'custom'].includes(provider)
     ) {
       return res.status(400).json({ ok: false, message: 'Provider tidak valid.' });
+    }
+    if (!canUserAccessProvider(req.user, provider, baseUrl)) {
+      return res.status(403).json({ ok: false, code: PROVIDER_ADMIN_ONLY_CODE, message: PROVIDER_ADMIN_ONLY_ERROR });
     }
     if (!['free', 'paid', 'unknown'].includes(tierDeclared)) {
       return res.status(400).json({ ok: false, message: 'Tier provider tidak valid (harus free, paid, atau unknown).' });
@@ -632,6 +680,9 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       !['anthropic', 'openai', 'openrouter', 'groq', 'gemini', 'coarena', 'ollama', 'lmstudio', 'custom'].includes(provider)
     ) {
       return res.status(400).json({ error: 'Provider tidak valid.' });
+    }
+    if (!canUserAccessProvider(req.user, provider, baseUrl)) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
     }
     if (!['free', 'paid', 'unknown'].includes(tierDeclared)) {
       return res.status(400).json({ error: 'Tier provider tidak valid (harus free, paid, atau unknown).' });
@@ -743,27 +794,41 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
     }
   }));
 
-  app.get('/api/models/identity', requireAuth, (req, res) => {
+  app.get('/api/models/identity', requireAuth, (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const catalog = getAllBrandCatalogSummary();
     const provider = typeof req.query.provider === 'string' ? req.query.provider.trim() : '';
     const modelId = typeof req.query.modelId === 'string' ? req.query.modelId.trim() : '';
     const modelName = typeof req.query.modelName === 'string' ? req.query.modelName.trim() : undefined;
+    if (!isAdmin && (isAdminOnlyProvider(provider) || isCoarenaModelId(modelId))) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+    }
+    const visibleCatalog = isAdmin
+      ? catalog
+      : {
+          providers: catalog.providers.filter((p) => !isAdminOnlyProvider(p.id)),
+          creators: catalog.creators.filter((c) => !isAdminOnlyProvider(c.id)),
+        };
     const resolved =
       provider && modelId
         ? resolveModelIdentity({ provider, modelId, modelName })
         : null;
     return res.json({
-      ...catalog,
+      ...visibleCatalog,
       ...(resolved ? { resolved, identity: resolved } : {}),
     });
   });
 
   app.get('/api/providers/models', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    const isAdmin = isAdminUser(req.user);
     const forceRefresh = req.query.refresh === '1';
-    const rows = await asyncDb.all<Record<string, unknown>>(
-      'SELECT * FROM provider_keys WHERE user_id = ? ORDER BY created_at DESC',
+    const rawRows = await asyncDb.all<Record<string, unknown>>(
+      'SELECT * FROM provider_keys WHERE user_id = ? AND is_disabled = FALSE ORDER BY created_at DESC',
       req.user!.id
     );
+    const rows = isAdmin
+      ? rawRows
+      : rawRows.filter((r) => !isAdminOnlyProvider(r.provider) && !isCoarenaHostnameUrl(r.base_url));
 
     const allModels: ProviderModel[] = [];
     const warnings: string[] = [];
@@ -845,12 +910,12 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
     );
     for (const rm of perRowModels) allModels.push(...rm);
 
-    const platformEntries = listAvailablePlatformFallbackProviders();
+    const platformEntries = listAvailablePlatformFallbackProviders(process.env, { includeAdminOnly: isAdmin });
     const virtualConfigs: ProviderAdapterConfig[] = [];
     for (const plat of platformEntries) {
       const hasDbEnvRow = rows.some((r) => toBooleanFlag(r.is_server_env) && String(r.provider) === plat.provider);
       if (hasDbEnvRow) continue;
-      const cfg = buildPlatformFallbackAdapterConfig(plat.provider);
+      const cfg = buildPlatformFallbackAdapterConfig(plat.provider, process.env, { allowAdminOnly: isAdmin });
       if (cfg) virtualConfigs.push(cfg);
     }
 
@@ -896,7 +961,12 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       }
     }
 
-    return res.json({ models: deduplicateModels(allModels), warnings });
+    const filteredModels = isAdmin
+      ? allModels
+      : allModels.filter((m) => !isAdminOnlyProvider(m.provider) && !isCoarenaModelId(m.id));
+    const filteredWarnings = isAdmin ? warnings : warnings.filter((w) => !/coarena/i.test(w));
+
+    return res.json({ models: deduplicateModels(filteredModels), warnings: filteredWarnings });
   }));
 
 }

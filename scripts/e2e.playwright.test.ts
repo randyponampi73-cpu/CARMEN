@@ -673,10 +673,13 @@ describe('Playwright + Chromium Real Browser E2E Verification', () => {
       await bottomNav.getByRole('button', { name: /Skill/i }).click();
       await page.waitForTimeout(250);
       await assertNoOverflow('Skills');
+      await page.getByText(/Belum ada skill kustom|No custom skills yet/i).waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await page.locator('option[value="builtin"]').count(), 0, 'Non-admin must not see Built-in filter option');
 
       await bottomNav.getByRole('button', { name: /Pengaturan|Settings/i }).click();
       await page.waitForTimeout(250);
       await assertNoOverflow('Settings (Providers)');
+      assert.equal(await page.getByText(/Coarena/i).count(), 0, 'Non-admin must not see Coarena in Settings -> Providers');
 
       // Test modularized Settings tabs on mobile: Models, Appearance, Account
       for (const tabRegex of [/Model/i, /Tampilan|Appearance/i, /Akun|Account/i]) {

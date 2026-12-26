@@ -8,6 +8,7 @@ coverage/
 
 # Runtime Data, Backups, Databases & Generated Build Artifacts
 /data/
+/skills/
 backups/
 *.dump
 artifacts/

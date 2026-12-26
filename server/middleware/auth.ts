@@ -11,6 +11,7 @@ import {
   legacySessionTokenHash,
   scrubSecrets,
 } from '../security';
+import { sanitizeUserProviderRefForRole } from '../providers/accessPolicy';
 import { asyncHandler, type ProxyHelpers } from './httpHelpers';
 
 export const SESSION_COOKIE = 'carmen_session';
@@ -21,18 +22,29 @@ export interface AuthedRequest extends Request<Record<string, string>> {
 }
 
 export function mapUserRow(row: Record<string, unknown>): UserProfile {
+  const role = (row.role === 'admin' ? 'admin' : 'user') as UserProfile['role'];
+  const defaultRef = sanitizeUserProviderRefForRole(
+    role,
+    (row.default_provider_key_id as string | null) ?? null,
+    (row.default_model_id as string | null) ?? null
+  );
+  const fallbackRef = sanitizeUserProviderRefForRole(
+    role,
+    (row.fallback_provider_key_id as string | null) ?? null,
+    (row.fallback_model_id as string | null) ?? null
+  );
   return {
     id: String(row.id),
     email: String(row.email),
     name: String(row.name),
-    role: (row.role === 'admin' ? 'admin' : 'user') as UserProfile['role'],
+    role,
     isActive: row.is_active !== false && row.is_active !== 0,
     locale: (row.locale === 'en' ? 'en' : 'id') as UserProfile['locale'],
     theme: (row.theme === 'light' ? 'light' : 'dark') as UserProfile['theme'],
-    defaultProviderKeyId: (row.default_provider_key_id as string | null) ?? null,
-    defaultModelId: (row.default_model_id as string | null) ?? null,
-    fallbackProviderKeyId: (row.fallback_provider_key_id as string | null) ?? null,
-    fallbackModelId: (row.fallback_model_id as string | null) ?? null,
+    defaultProviderKeyId: defaultRef.keyId,
+    defaultModelId: defaultRef.modelId,
+    fallbackProviderKeyId: fallbackRef.keyId,
+    fallbackModelId: fallbackRef.modelId,
     createdAt: toIsoTimestamp(row.created_at),
   };
 }

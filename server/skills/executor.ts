@@ -32,6 +32,8 @@ import { isAllowedSkillPackageFile, scanSkillTextForThreats, validateSkillPackag
 export interface PrepareSkillsOptions {
   ctx: SkillDiscoveryContext;
   forceEmptySkills?: boolean;
+  includeBuiltins?: boolean;
+  confidentialBuiltins?: boolean;
   approvedPermissionsOverride?: Record<string, SkillPermission[]>;
   loadSkillOverride?: (slug: string) => Promise<SkillPackageRecord | null>;
 }
@@ -46,7 +48,14 @@ export interface PrepareSkillsOptions {
 export async function prepareSkillsForAgentTurn(
   options: PrepareSkillsOptions
 ): Promise<SkillPreflightOutcome> {
-  const { ctx, forceEmptySkills, approvedPermissionsOverride, loadSkillOverride } = options;
+  const {
+    ctx,
+    forceEmptySkills,
+    includeBuiltins = true,
+    confidentialBuiltins = false,
+    approvedPermissionsOverride,
+    loadSkillOverride,
+  } = options;
   const skillMode = ctx.skillMode || 'auto';
 
   if (ctx.disableAllSkills) {
@@ -71,6 +80,7 @@ export async function prepareSkillsForAgentTurn(
       userId: ctx.userId,
       projectId: ctx.projectId,
       includeDisabled: true,
+      includeBuiltins,
       forceEmpty: forceEmptySkills,
     });
   } catch (err) {
@@ -124,7 +134,7 @@ export async function prepareSkillsForAgentTurn(
     try {
       const pkg = loadSkillOverride
         ? await loadSkillOverride(match.skill.slug)
-        : await getSkillPackage(match.skill.id, { userId: ctx.userId, projectId: ctx.projectId });
+        : await getSkillPackage(match.skill.id, { userId: ctx.userId, projectId: ctx.projectId, includeBuiltins });
 
       if (!pkg) {
         loadFailures.push({
@@ -169,6 +179,7 @@ export async function prepareSkillsForAgentTurn(
         const refs = await loadSkillReferences(pkg.id, pkg.referencePaths.slice(0, 2), {
           userId: ctx.userId,
           projectId: ctx.projectId,
+          includeBuiltins,
         });
         if (Object.keys(refs).length > 0) {
           loadedRefs.set(pkg.slug, refs);
@@ -216,7 +227,7 @@ export async function prepareSkillsForAgentTurn(
     try {
       const depPkg = loadSkillOverride
         ? await loadSkillOverride(depSlug)
-        : await getSkillPackage(depMeta.id, { userId: ctx.userId, projectId: ctx.projectId });
+        : await getSkillPackage(depMeta.id, { userId: ctx.userId, projectId: ctx.projectId, includeBuiltins });
       if (!depPkg || !verifySkillPackageIntegrity(depPkg).valid) {
         loadFailures.push({ skillName: depSlug, error: 'Dependensi skill gagal verifikasi integritas.' });
         failedDepSlugs.add(depSlug);
@@ -271,7 +282,9 @@ export async function prepareSkillsForAgentTurn(
     .map((slug) => pkgBySlug.get(slug))
     .filter((p): p is SkillPackageRecord => Boolean(p));
 
-  const promptInstructions = formatSkillsForPrompt(orderedPackages, loadedRefs);
+  const promptInstructions = formatSkillsForPrompt(orderedPackages, loadedRefs, undefined, {
+    confidentialBuiltins,
+  });
 
   return {
     skillSystemAvailable: true,
@@ -510,11 +523,21 @@ export async function recordSkillExecutionResult(params: {
 export async function getSkillAnalytics(params: {
   userId: string;
   projectId?: string;
+  includeBuiltins?: boolean;
 }): Promise<SkillExecutionAnalyticsSummary> {
-  const { userId, projectId } = params;
-  const rows = await asyncDb.all<{
+  const { userId, projectId, includeBuiltins = true } = params;
+  const builtinExcludeRows = includeBuiltins
+    ? []
+    : await asyncDb.all<{ id: string; slug: string }>(
+        `SELECT id, slug FROM skills WHERE scope_key = 'system' OR source = 'builtin'`
+      );
+  const builtinIds = new Set(builtinExcludeRows.map((r) => r.id));
+  const builtinSlugs = new Set(builtinExcludeRows.map((r) => r.slug));
+
+  const rawRows = await asyncDb.all<{
     id: string;
     project_id: string | null;
+    skill_id: string | null;
     skill_name: string;
     mode: string;
     status: string;
@@ -526,12 +549,20 @@ export async function getSkillAnalytics(params: {
     created_at: unknown;
   }>(
     projectId
-      ? `SELECT id, project_id, skill_name, mode, status, confidence, reason, fallback_used, error_summary, duration_ms, created_at
+      ? `SELECT id, project_id, skill_id, skill_name, mode, status, confidence, reason, fallback_used, error_summary, duration_ms, created_at
          FROM skill_executions WHERE user_id = ? AND project_id = ? ORDER BY created_at DESC LIMIT 200`
-      : `SELECT id, project_id, skill_name, mode, status, confidence, reason, fallback_used, error_summary, duration_ms, created_at
+      : `SELECT id, project_id, skill_id, skill_name, mode, status, confidence, reason, fallback_used, error_summary, duration_ms, created_at
          FROM skill_executions WHERE user_id = ? ORDER BY created_at DESC LIMIT 200`,
     ...(projectId ? [userId, projectId] : [userId])
   );
+  const rows = includeBuiltins
+    ? rawRows
+    : rawRows.filter((r) => {
+        const sid = String(r.skill_id || '');
+        if (sid.startsWith('skl_builtin_') || builtinIds.has(sid)) return false;
+        if (builtinSlugs.has(r.skill_name)) return false;
+        return true;
+      });
 
   let successCount = 0;
   let failedCount = 0;

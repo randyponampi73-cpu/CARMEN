@@ -117,6 +117,7 @@ async function runFullLifecycleCheck(opts: {
   label: string;
   forceEmptySkills?: boolean;
   disableAllSkills?: boolean;
+  isAdmin?: boolean;
   skillMode?: 'auto' | 'manual' | 'advanced';
   requestedSkillNames?: string[];
   loadSkillOverride?: (slug: string) => Promise<null>;
@@ -181,6 +182,7 @@ async function runFullLifecycleCheck(opts: {
   const savedMsg = await runAgentTurn({
     projectId,
     userId,
+    isAdmin: opts.isAdmin,
     prompt: opts.prompt || 'Bangun aplikasi web sederhana, perbaiki bug status, dan build proyek.',
     mode: 'build',
     adapterConfig: mockAdapterConfig,
@@ -256,10 +258,11 @@ test('Skill-Optional Scenario 2: All skills disabled — built-in Agent Core com
   assert.ok(!res.capturedSystemPrompts[0].includes('<skill_playbook'));
 });
 
-test('Skill-Optional Scenario 3: Relevant skills enabled — discovers, loads SKILL.md, emits transparency, executes tools', async () => {
+test('Skill-Optional Scenario 3: Relevant skills enabled (admin) — discovers, loads SKILL.md, emits transparency, executes tools', async () => {
   await syncBuiltinSkillsAsync();
   const res = await runFullLifecycleCheck({
     label: 'Relevant Skills Enabled Test',
+    isAdmin: true,
     skillMode: 'auto',
     prompt: 'Lakukan /code-generation dan /bug-fixing untuk membangun aplikasi baru, perbaiki bug, dan build proyek.',
   });
@@ -279,6 +282,30 @@ test('Skill-Optional Scenario 3: Relevant skills enabled — discovers, loads SK
     .filter((e) => e.event === 'skill_execution')
     .map((e) => e.payload as { skillName: string; status: string });
   assert.ok(execEvs.some((s) => s.status === 'success'), 'Skill execution completion event emitted');
+});
+
+test('Skill-Optional Scenario 3B: Non-admin runs built-in skills invisibly inside internal_engineering_guidance with zero built-in SSE events', async () => {
+  await syncBuiltinSkillsAsync();
+  const res = await runFullLifecycleCheck({
+    label: 'Non-Admin Invisible Builtin Test',
+    isAdmin: false,
+    skillMode: 'auto',
+    prompt: 'Bangun aplikasi web sederhana, perbaiki bug status, dan build proyek.',
+  });
+
+  const discoveryEv = res.events.find((e) => e.event === 'skill_discovery')?.payload as
+    | { discoveredCount: number; selectedCount: number }
+    | undefined;
+  assert.ok(discoveryEv);
+  assert.equal(discoveryEv.discoveredCount, 0);
+  assert.equal(discoveryEv.selectedCount, 0);
+  assert.equal(res.events.filter((e) => e.event === 'skill_selected').length, 0);
+  assert.equal(res.events.filter((e) => e.event === 'skill_execution').length, 0);
+  assert.ok(
+    res.capturedSystemPrompts[0].includes('<internal_engineering_guidance>') &&
+      !res.capturedSystemPrompts[0].includes('<skill_playbook '),
+    'Non-admin prompt must wrap built-ins confidentially without exposing skill_playbook metadata'
+  );
 });
 
 test('Skill-Optional Scenario 4: Irrelevant skills installed — filtered out cleanly without polluting prompt', async () => {
@@ -333,9 +360,10 @@ test('Skill-Optional Scenario 4: Irrelevant skills installed — filtered out cl
 test('Skill-Optional Scenario 5: Skill loading failure — falls back gracefully to built-in Agent Core', async () => {
   await syncBuiltinSkillsAsync();
 
-  // Case 5A: loader throws / returns null
+  // Case 5A: loader throws / returns null (admin sees built-in fallback telemetry)
   const resNull = await runFullLifecycleCheck({
     label: 'Skill Load Null Fallback',
+    isAdmin: true,
     skillMode: 'manual',
     requestedSkillNames: ['code-generation'],
     loadSkillOverride: async () => null,

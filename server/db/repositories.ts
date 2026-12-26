@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { BuildLogEntry, DeploymentRecord, DeploymentTarget, ProjectType, UserProfile } from '../../src/types';
+import { sanitizeUserProviderRefForRole } from '../providers/accessPolicy';
 import { hashSessionToken, legacySessionTokenHash, sha256 } from '../security';
 import type { AsyncDbClient } from './client';
 import { isUniqueConstraintError, parseJsonColumn, toBooleanFlag, toIsoTimestamp } from './dialect';
@@ -22,18 +23,29 @@ export interface PaginationOptions {
 }
 
 function mapUser(row: Record<string, unknown>): UserProfile {
+  const role: UserProfile['role'] = row.role === 'admin' ? 'admin' : 'user';
+  const defaultRef = sanitizeUserProviderRefForRole(
+    role,
+    (row.default_provider_key_id as string | null) ?? null,
+    (row.default_model_id as string | null) ?? null
+  );
+  const fallbackRef = sanitizeUserProviderRefForRole(
+    role,
+    (row.fallback_provider_key_id as string | null) ?? null,
+    (row.fallback_model_id as string | null) ?? null
+  );
   return {
     id: String(row.id),
     email: String(row.email),
     name: String(row.name),
-    role: row.role === 'admin' ? 'admin' : 'user',
+    role,
     isActive: row.is_active !== false && row.is_active !== 0,
     locale: row.locale === 'en' ? 'en' : 'id',
     theme: row.theme === 'light' ? 'light' : 'dark',
-    defaultProviderKeyId: (row.default_provider_key_id as string | null) ?? null,
-    defaultModelId: (row.default_model_id as string | null) ?? null,
-    fallbackProviderKeyId: (row.fallback_provider_key_id as string | null) ?? null,
-    fallbackModelId: (row.fallback_model_id as string | null) ?? null,
+    defaultProviderKeyId: defaultRef.keyId,
+    defaultModelId: defaultRef.modelId,
+    fallbackProviderKeyId: fallbackRef.keyId,
+    fallbackModelId: fallbackRef.modelId,
     createdAt: toIsoTimestamp(row.created_at),
   };
 }

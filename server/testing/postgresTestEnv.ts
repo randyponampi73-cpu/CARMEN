@@ -80,6 +80,13 @@ export async function setupPostgresTestEnv(label: string): Promise<PostgresTestE
   delete process.env.DIRECT_URL;
   delete process.env.DATABASE_DIRECT_URL;
   if (!process.env.PGSSLMODE) process.env.PGSSLMODE = 'disable';
+  if (!process.env.CARMEN_BUILTIN_SKILLS_DIR?.trim()) {
+    const localSkillsDir = path.resolve(process.cwd(), 'skills');
+    const siblingPrivateSkillsDir = path.resolve(process.cwd(), '..', 'CARMEN-skills');
+    if (!fs.existsSync(localSkillsDir) && fs.existsSync(siblingPrivateSkillsDir)) {
+      process.env.CARMEN_BUILTIN_SKILLS_DIR = siblingPrivateSkillsDir;
+    }
+  }
 
   return {
     databaseName,

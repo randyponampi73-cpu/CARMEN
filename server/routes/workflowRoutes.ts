@@ -26,8 +26,16 @@ import type { AuthMiddleware, AuthedRequest } from '../middleware/auth';
 import { asyncHandler } from '../middleware/httpHelpers';
 import { chatRateLimiter } from '../middleware/rateLimiter';
 import {
+  canUserAccessProvider,
   getCachedModels,
+  isAdminOnlyProvider,
+  isAdminUser,
+  isCoarenaHostnameUrl,
+  isCoarenaKeyReference,
+  isCoarenaModelId,
   loadModelCatalog,
+  PROVIDER_ADMIN_ONLY_CODE,
+  PROVIDER_ADMIN_ONLY_ERROR,
   resolveEffectiveProviderConfig,
 } from '../providers';
 import {
@@ -116,19 +124,61 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
       });
     }
 
+    const isAdmin = isAdminUser(req.user);
     const body = req.body && typeof req.body === 'object'
-      ? (req.body as { providerKeyId?: string; modelId?: string; maxTasksPerRun?: number })
+      ? (req.body as {
+          providerKeyId?: string;
+          modelId?: string;
+          maxTasksPerRun?: number;
+          localProviderConfig?: { provider?: unknown; baseUrl?: unknown };
+        })
       : {};
 
-    const userByokConfigs = await getUserByokAdapterConfigs(req.user!.id);
+    if (!isAdmin) {
+      if (
+        body.localProviderConfig &&
+        typeof body.localProviderConfig === 'object' &&
+        !canUserAccessProvider(req.user, body.localProviderConfig.provider, body.localProviderConfig.baseUrl)
+      ) {
+        return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+      }
+      if (typeof body.providerKeyId === 'string' && isCoarenaKeyReference(body.providerKeyId)) {
+        return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+      }
+      if (typeof body.modelId === 'string' && isCoarenaModelId(body.modelId)) {
+        return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+      }
+      if (typeof body.providerKeyId === 'string' && body.providerKeyId.trim() && !body.providerKeyId.startsWith('key_platform_')) {
+        const keyRow = await asyncDb.get<{ provider?: string; base_url?: string | null; is_disabled?: boolean | number }>(
+          'SELECT provider, base_url, is_disabled FROM provider_keys WHERE id = ? AND user_id = ?',
+          body.providerKeyId.trim(),
+          req.user!.id
+        );
+        if (
+          keyRow &&
+          (isAdminOnlyProvider(keyRow.provider) ||
+            keyRow.is_disabled === true ||
+            keyRow.is_disabled === 1 ||
+            isCoarenaHostnameUrl(keyRow.base_url))
+        ) {
+          return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+        }
+      }
+    }
+
+    const userByokConfigs = await getUserByokAdapterConfigs(req.user!.id, { allowAdminOnly: isAdmin });
     const adapterConfig = resolveEffectiveProviderConfig({
       userByokConfigs,
       requestedProviderKeyId: typeof body.providerKeyId === 'string' ? body.providerKeyId : undefined,
+      allowAdminOnly: isAdmin,
     });
     if (!adapterConfig) {
       return res.status(400).json({
         error: 'Belum ada API key provider AI yang terhubung. Hubungkan API key di Pengaturan > Provider & Key sebelum menjalankan workflow.',
       });
+    }
+    if (!canUserAccessProvider(req.user, adapterConfig.provider, adapterConfig.baseUrl)) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
     }
 
     const defaultModelForProvider =
@@ -141,6 +191,9 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
       return res.status(400).json({
         error: 'Model AI belum dipilih untuk menjalankan workflow.',
       });
+    }
+    if (!isAdmin && isCoarenaModelId(chosenModel)) {
+      return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
     }
 
     const usesPlatformSharedKey = adapterConfig.providerKeyId.startsWith('key_platform_');
@@ -235,6 +288,7 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
           const saved = await runAgentTurn({
             projectId: req.params.id,
             userId: req.user!.id,
+            isAdmin,
             prompt: promptText,
             mode: 'build',
             adapterConfig,

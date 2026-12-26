@@ -717,6 +717,8 @@ export const api = {
       validation: { valid: boolean; errors: string[]; warnings: string[] };
     }>(`/api/skills/${encodeURIComponent(id)}${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`),
   createSkill: (body: {
+    scope?: 'user' | 'builtin';
+    enabled?: boolean;
     name?: string;
     category?: SkillCategory;
     description?: string;
@@ -727,7 +729,7 @@ export const api = {
     executionMode?: 'sequential' | 'parallel-safe';
     skillMd?: string;
   }) => request<{ skill: SkillPackageDetail; warnings?: string[] }>('/api/skills', { method: 'POST', body: JSON.stringify(body) }),
-  updateSkill: (id: string, body: { skillMd: string; changelog?: string }) =>
+  updateSkill: (id: string, body: { skillMd: string; changelog?: string; enabled?: boolean }) =>
     request<{ skill: SkillPackageDetail }>(`/api/skills/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(body),

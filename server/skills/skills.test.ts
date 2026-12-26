@@ -501,13 +501,31 @@ test('HTTP Integration: Skill APIs enforce Auth, RBAC/IDOR, ADMIN rejection, Cre
   const unauth = await apiJson('/api/skills');
   assert.equal(unauth.status, 401);
 
-  // Authenticated list returns 71 built-ins + all canonical registered tools
+  // Regular user list returns 0 built-in skills + all canonical registered tools
   const listRes = await apiJson('/api/skills', { token: tokenA });
   assert.equal(listRes.status, 200);
   const skillsArr = listRes.json.skills as Array<{ id: string; slug: string }>;
   const toolsArr = listRes.json.tools as Array<{ name: string }>;
-  assert.equal(skillsArr.length, 71);
+  assert.equal(skillsArr.length, 0);
   assert.equal(toolsArr.length, 23);
+
+  // Non-admin targeting a built-in skill returns 403 BUILTIN_SKILL_ADMIN_ONLY
+  const nonAdminBuiltin = await apiJson('/api/skills/code-generation', { token: tokenA });
+  assert.equal(nonAdminBuiltin.status, 403);
+  assert.equal(nonAdminBuiltin.json.code, 'BUILTIN_SKILL_ADMIN_ONLY');
+
+  // Promote temporary admin user and verify admin sees all 71 built-ins
+  const regAdmin = await apiJson('/api/auth/register', {
+    method: 'POST',
+    body: { email: 'skilladmin@example.com', password: 'CarmenSkill#2026!Qa', name: 'SkillAdmin' },
+  });
+  assert.equal(regAdmin.status, 201);
+  await asyncDb.run(`UPDATE users SET role = 'admin' WHERE email = ?`, 'skilladmin@example.com');
+  const tokenAdmin = String(regAdmin.cookieToken || regAdmin.json.sessionToken || '');
+
+  const adminListRes = await apiJson('/api/skills', { token: tokenAdmin });
+  assert.equal(adminListRes.status, 200);
+  assert.equal((adminListRes.json.skills as Array<{ id: string }>).length, 71);
 
   // ADMIN permission rejected via API
   const adminCreate = await apiJson('/api/skills', {
@@ -557,11 +575,16 @@ test('HTTP Integration: Skill APIs enforce Auth, RBAC/IDOR, ADMIN rejection, Cre
   assert.equal(exportRes.status, 200);
   assert.match(exportRes.headers.get('content-type') || '', /zip/);
 
-  // Marketplace & Analytics endpoints
-  const mkt = await apiJson('/api/skills/marketplace', { token: tokenA });
-  assert.equal(mkt.status, 200);
-  assert.equal((mkt.json.items as unknown[]).length, 71);
-  assert.equal(mkt.json.totalBuiltinCount, 71);
+  // Marketplace & Analytics endpoints (non-admin sees 0 built-ins; admin sees 71 built-ins)
+  const mktUser = await apiJson('/api/skills/marketplace', { token: tokenA });
+  assert.equal(mktUser.status, 200);
+  assert.equal((mktUser.json.items as unknown[]).length, 0);
+  assert.equal(mktUser.json.totalBuiltinCount, 0);
+
+  const mktAdmin = await apiJson('/api/skills/marketplace', { token: tokenAdmin });
+  assert.equal(mktAdmin.status, 200);
+  assert.equal((mktAdmin.json.items as unknown[]).length, 71);
+  assert.equal(mktAdmin.json.totalBuiltinCount, 71);
 
   const hist = await apiJson('/api/skills/history', { token: tokenA });
   assert.equal(hist.status, 200);
@@ -669,21 +692,20 @@ test('Security 4.2: Streaming ZIP import rejects bombs, spoofed headers, oversiz
   assert.match(corruptPkRes.error || '', /korup|Gagal membaca arsip ZIP/i);
 });
 
-test('Security 4.3: Built-in skills load cleanly in production Docker layout & Dockerfile preserves non-root access', () => {
+test('Security 4.3: Built-in skills load cleanly in production Docker layout & Dockerfile preserves private repo separation', () => {
   const dockerfile = fs.readFileSync(path.resolve(process.cwd(), 'Dockerfile'), 'utf8');
-  assert.match(dockerfile, /COPY skills \.\/skills/);
-  assert.match(dockerfile, /chmod -R u=rwX,go=rX \/app\/skills/);
+  assert.equal(/COPY skills \.\/skills/.test(dockerfile), false, 'Dockerfile must NOT bundle private built-in skills/ directly');
+  assert.match(dockerfile, /\/app\/data\/builtin-skills/);
   assert.match(dockerfile, /USER node/);
 
-  const dockerignore = fs.readFileSync(path.resolve(process.cwd(), '.dockerignore'), 'utf8');
-  assert.equal(/^skills\/?$/m.test(dockerignore), false, '.dockerignore must NOT exclude built-in skills/');
-
-  // Simulate production image layout (/tmp/.../app/skills) and verify CARMEN_BUILTIN_SKILLS_DIR + scanBuiltinSkillPackages
+  // Simulate production private-repo mount layout (/tmp/.../app/skills) and verify CARMEN_BUILTIN_SKILLS_DIR + scanBuiltinSkillPackages
   const prodLayoutRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-prod-skills-'));
   const prevEnv = process.env.CARMEN_BUILTIN_SKILLS_DIR;
   try {
+    const sourceSkillsRoot = getBuiltinSkillsRoot();
+    assert.ok(fs.existsSync(sourceSkillsRoot), `Built-in skills source directory must exist: ${sourceSkillsRoot}`);
     const prodSkillsDir = path.join(prodLayoutRoot, 'skills');
-    fs.cpSync(path.resolve(process.cwd(), 'skills'), prodSkillsDir, { recursive: true });
+    fs.cpSync(sourceSkillsRoot, prodSkillsDir, { recursive: true });
     process.env.CARMEN_BUILTIN_SKILLS_DIR = prodSkillsDir;
 
     assert.equal(getBuiltinSkillsRoot(), prodSkillsDir);

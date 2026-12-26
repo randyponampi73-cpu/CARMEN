@@ -6,7 +6,13 @@ import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { inspectPreviewEntryHealth } from '../runtime/preview';
 import { projectRuntime } from '../runtime/sandbox';
 import { scrubSecrets } from '../security';
-import { recordSkillExecutionResult, type SkillPreflightOutcome } from '../skills';
+import {
+  detectAndRedactBuiltinSkillLeak,
+  getBuiltinSkillRefusalMessage,
+  recordSkillExecutionResult,
+  type BuiltinSkillLeakFingerprints,
+  type SkillPreflightOutcome,
+} from '../skills';
 import { refreshProjectCodeIndexAsync } from './codeMemory';
 import { NO_CHANGE_WARNING_TEXT } from './contextCompaction';
 import type { AgentTaskState } from './orchestratorPolicy';
@@ -21,6 +27,8 @@ export interface FinalizeAgentTurnInput {
   effectiveUserId: string;
   prompt: string;
   mode: 'build' | 'discuss';
+  isAdmin?: boolean;
+  builtinSkillFingerprints?: BuiltinSkillLeakFingerprints | null;
   isStillSessionOwner: () => boolean;
   filesMutated: boolean;
   hasSuccessfulWriteOrEdit: boolean;
@@ -63,6 +71,8 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
     effectiveUserId,
     prompt,
     mode,
+    isAdmin = false,
+    builtinSkillFingerprints = null,
     isStillSessionOwner,
     filesMutated,
     hasSuccessfulWriteOrEdit,
@@ -245,6 +255,16 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
     }
   }
 
+  if (!isAdmin && builtinSkillFingerprints && finalText) {
+    const leakCheck = detectAndRedactBuiltinSkillLeak(finalText, builtinSkillFingerprints, {
+      replacement: getBuiltinSkillRefusalMessage(prompt),
+    });
+    if (leakCheck.leaked) {
+      finalText = leakCheck.sanitizedText;
+      emit('text_reset', { text: finalText, reason: 'confidentiality_guard' });
+    }
+  }
+
   if (aborted) {
     setTaskState('cancelled');
   } else if (lastStreamError || loopBrokenReason || verificationGateStatus === 'verified_fail') {
@@ -360,6 +380,9 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
     const hadToolRecovery = toolEvents.some((e) => e.status === 'error') && turnSucceeded;
 
     for (const pkg of skillPreflight.loadedSkills) {
+      if (!isAdmin && pkg.source === 'builtin') {
+        continue;
+      }
       const match = skillPreflight.selectedMatches.find((m) => m.skill.slug === pkg.slug);
       const status = turnSucceeded ? (hadToolRecovery ? 'fallback' : 'success') : 'failed';
       const reason = match?.reason || 'Skill dijalankan bersama CARMEN Agent Core.';

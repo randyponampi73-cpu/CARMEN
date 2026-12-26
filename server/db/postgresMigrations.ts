@@ -540,6 +540,59 @@ export const POSTGRES_MIGRATIONS: DbMigration[] = [
       ALTER TABLE projects DROP COLUMN IF EXISTS permission_mode;
     `,
   },
+  {
+    version: '021_admin_only_coarena_and_builtin_skills',
+    name: 'Disable pre-existing non-admin Coarena provider keys and remove non-admin built-in skill preferences',
+    upSql: `
+      ALTER TABLE provider_keys ADD COLUMN IF NOT EXISTS is_disabled BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE provider_keys ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ;
+      ALTER TABLE provider_keys ADD COLUMN IF NOT EXISTS disabled_reason TEXT;
+
+      UPDATE provider_keys
+      SET is_disabled = TRUE,
+          disabled_at = COALESCE(disabled_at, NOW()),
+          disabled_reason = COALESCE(disabled_reason, 'admin_only_provider')
+      WHERE LOWER(provider) = 'coarena'
+        AND user_id IN (SELECT id FROM users WHERE COALESCE(LOWER(role), 'user') <> 'admin');
+
+      UPDATE users
+      SET default_provider_key_id = NULL,
+          default_model_id = NULL
+      WHERE COALESCE(LOWER(role), 'user') <> 'admin'
+        AND (
+          default_provider_key_id = 'key_platform_coarena'
+          OR default_provider_key_id IN (SELECT id FROM provider_keys WHERE LOWER(provider) = 'coarena')
+          OR LOWER(COALESCE(default_model_id, '')) LIKE 'coarena%'
+        );
+
+      UPDATE users
+      SET fallback_provider_key_id = NULL,
+          fallback_model_id = NULL
+      WHERE COALESCE(LOWER(role), 'user') <> 'admin'
+        AND (
+          fallback_provider_key_id = 'key_platform_coarena'
+          OR fallback_provider_key_id IN (SELECT id FROM provider_keys WHERE LOWER(provider) = 'coarena')
+          OR LOWER(COALESCE(fallback_model_id, '')) LIKE 'coarena%'
+        );
+
+      DELETE FROM user_skill_preferences
+      WHERE skill_id IN (SELECT id FROM skills WHERE scope_key = 'system')
+        AND user_id IN (SELECT id FROM users WHERE COALESCE(LOWER(role), 'user') <> 'admin');
+
+      DELETE FROM project_skill_configs
+      WHERE skill_id IN (SELECT id FROM skills WHERE scope_key = 'system')
+        AND project_id IN (
+          SELECT p.id FROM projects p
+          JOIN users u ON u.id = p.user_id
+          WHERE COALESCE(LOWER(u.role), 'user') <> 'admin'
+        );
+    `,
+    downSql: `
+      ALTER TABLE provider_keys DROP COLUMN IF EXISTS disabled_reason;
+      ALTER TABLE provider_keys DROP COLUMN IF EXISTS disabled_at;
+      ALTER TABLE provider_keys DROP COLUMN IF EXISTS is_disabled;
+    `,
+  },
 ];
 
 export async function runPostgresMigrations(

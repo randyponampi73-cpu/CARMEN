@@ -30,7 +30,16 @@ import {
   registerRateLimiter,
   verifyAndConsumeLoginChallengeAsync,
 } from '../middleware/rateLimiter';
-import { buildPlatformFallbackAdapterConfig } from '../providers';
+import {
+  buildPlatformFallbackAdapterConfig,
+  isAdminOnlyProvider,
+  isAdminUser,
+  isCoarenaHostnameUrl,
+  isCoarenaKeyReference,
+  isCoarenaModelId,
+  PROVIDER_ADMIN_ONLY_CODE,
+  PROVIDER_ADMIN_ONLY_ERROR,
+} from '../providers';
 import { isPublicRegistrationEnabledAsync } from '../services/adminService';
 import { isSmtpConfigured, sendPasswordResetEmail } from '../services/emailService';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
@@ -590,6 +599,18 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
           ? fallbackProviderKeyId.trim()
           : null;
 
+    const isAdmin = isAdminUser(req.user);
+    if (!isAdmin) {
+      for (const candidateModelId of [
+        defaultModelId !== undefined && typeof defaultModelId === 'string' ? defaultModelId.trim() : '',
+        fallbackModelId !== undefined && typeof fallbackModelId === 'string' ? fallbackModelId.trim() : '',
+      ]) {
+        if (candidateModelId && isCoarenaModelId(candidateModelId)) {
+          return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+        }
+      }
+    }
+
     // Verify ownership of referenced provider key IDs (or valid virtual platform fallback IDs)
     for (const candidateKeyId of [
       defaultProviderKeyId !== undefined ? safeDefaultKeyId : undefined,
@@ -597,19 +618,31 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
     ]) {
       if (candidateKeyId) {
         if (candidateKeyId.startsWith('key_platform_')) {
+          if (!isAdmin && isCoarenaKeyReference(candidateKeyId)) {
+            return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
+          }
           const platId = candidateKeyId.slice('key_platform_'.length) as import('../../src/types').BuiltInProviderId;
-          if (!buildPlatformFallbackAdapterConfig(platId)) {
+          if (!buildPlatformFallbackAdapterConfig(platId, process.env, { allowAdminOnly: isAdmin })) {
             return res.status(403).json({ error: 'Key platform fallback tidak tersedia pada server ini.' });
           }
           continue;
         }
-        const owned = await asyncDb.get<{ id: string }>(
-          'SELECT id FROM provider_keys WHERE id = ? AND user_id = ?',
+        const owned = await asyncDb.get<{ id: string; provider?: string; base_url?: string | null; is_disabled?: boolean | number }>(
+          'SELECT id, provider, base_url, is_disabled FROM provider_keys WHERE id = ? AND user_id = ?',
           candidateKeyId,
           u.id
         );
         if (!owned) {
           return res.status(403).json({ error: 'Provider key tidak ditemukan pada akun Anda.' });
+        }
+        if (
+          !isAdmin &&
+          (isAdminOnlyProvider(owned.provider) ||
+            owned.is_disabled === true ||
+            owned.is_disabled === 1 ||
+            isCoarenaHostnameUrl(owned.base_url))
+        ) {
+          return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
         }
       }
     }

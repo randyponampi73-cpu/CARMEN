@@ -3,6 +3,7 @@ import path from 'node:path';
 import JSZip from 'jszip';
 import { asyncDb, SANDBOX_DIR } from '../db';
 import { normalizeProjectPath, sanitizeDownloadFilename, scrubSecrets, validateTenantWorkspacePath } from '../security';
+import { scrubInternalSkillTagsFromExport } from '../skills/skillConfidentiality';
 
 const BINARY_EXPORT_EXT_RE =
   /\.(woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|ico|wasm|svgz|mp3|mp4|wav|ogg|webm|bin)$/i;
@@ -110,7 +111,7 @@ export async function collectProjectFilesForDistribution(
     const norm = normalizeProjectPath(file.path);
     if (!norm || isExcludedFromExport(norm)) continue;
     if (norm === '.env.example' && envVars.length > 0) continue;
-    const scrubbed = scrubSecrets(file.content, activeUserSecrets);
+    const scrubbed = scrubInternalSkillTagsFromExport(scrubSecrets(file.content, activeUserSecrets)).content;
     const buf = Buffer.from(scrubbed, 'utf8');
     if (buf.byteLength > MAX_EXPORT_FILE_BYTES) continue;
     if (collected.length >= MAX_EXPORT_FILE_COUNT) {
@@ -186,7 +187,7 @@ export async function collectProjectFilesForDistribution(
                   buffer: buf,
                 });
               } else {
-                const scrubbed = scrubSecrets(buf.toString('utf8'), activeUserSecrets);
+                const scrubbed = scrubInternalSkillTagsFromExport(scrubSecrets(buf.toString('utf8'), activeUserSecrets)).content;
                 if (norm === 'package.json') {
                   hasPackageJson = true;
                   packageJsonContent = scrubbed;

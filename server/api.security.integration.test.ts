@@ -413,11 +413,19 @@ test('Model Identity API, Local SVG Logos & Expanded Skills Marketplace/History 
   assert.equal(reg.status, 201);
   const token = reg.cookieToken;
 
-  // 1. /api/models/identity brand catalog + query resolution
+  // 1. /api/models/identity brand catalog + query resolution (non-admin hides Coarena)
   const catalogRes = await apiJson('/api/models/identity', { token });
   assert.equal(catalogRes.status, 200);
   assert.ok(Array.isArray(catalogRes.json.creators) && (catalogRes.json.creators as unknown[]).length >= 14);
-  assert.ok(Array.isArray(catalogRes.json.providers) && (catalogRes.json.providers as unknown[]).length === 9);
+  const nonAdminProviders = catalogRes.json.providers as Array<{ id: string }>;
+  assert.ok(Array.isArray(nonAdminProviders) && nonAdminProviders.length === 8);
+  assert.ok(!nonAdminProviders.some((p) => p.id === 'coarena'));
+
+  const coarenaIdentityBlocked = await apiJson(
+    '/api/models/identity?provider=coarena&modelId=gpt-4o',
+    { token }
+  );
+  assert.equal(coarenaIdentityBlocked.status, 403);
 
   const resolveRes = await apiJson(
     '/api/models/identity?provider=openrouter&modelId=anthropic/claude-3.7-sonnet',
@@ -444,8 +452,27 @@ test('Model Identity API, Local SVG Logos & Expanded Skills Marketplace/History 
   const svgBody = await svgRes.text();
   assert.match(svgBody, /<svg[\s>]/i);
 
-  // 3. Skill toggle writes lifecycle entry visible in /api/skills/history
-  const skillsRes = await apiJson('/api/skills', { token });
+  // Non-admin cannot see built-in skills
+  const userSkillsRes = await apiJson('/api/skills', { token });
+  assert.equal(userSkillsRes.status, 200);
+  const userSkillsArr = userSkillsRes.json.skills as Array<{ id: string }>;
+  assert.equal(userSkillsArr.length, 0);
+
+  // 3. Admin sees all 9 providers (including Coarena) and 71 built-in skills; toggle writes lifecycle entry
+  const adminReg = await apiJson('/api/auth/register', {
+    method: 'POST',
+    body: { email: 'identity-admin@example.com', password: 'CarmenSec#2026!Qa', name: 'IdentityAdmin' },
+  });
+  assert.equal(adminReg.status, 201);
+  const adminUserId = String((adminReg.json.user as { id: string }).id);
+  await asyncDb.run(`UPDATE users SET role = 'admin' WHERE id = ?`, adminUserId);
+  const adminToken = adminReg.cookieToken;
+
+  const adminCatalogRes = await apiJson('/api/models/identity', { token: adminToken });
+  assert.equal(adminCatalogRes.status, 200);
+  assert.ok(Array.isArray(adminCatalogRes.json.providers) && (adminCatalogRes.json.providers as unknown[]).length === 9);
+
+  const skillsRes = await apiJson('/api/skills', { token: adminToken });
   assert.equal(skillsRes.status, 200);
   const skillsArr = skillsRes.json.skills as Array<{ id: string; slug: string; enabled: boolean }>;
   assert.equal(skillsArr.length, 71);
@@ -453,16 +480,25 @@ test('Model Identity API, Local SVG Logos & Expanded Skills Marketplace/History 
 
   const toggleRes = await apiJson(`/api/skills/${firstSkill.id}/toggle`, {
     method: 'POST',
-    token,
+    token: adminToken,
     body: { enabled: !firstSkill.enabled },
   });
   assert.equal(toggleRes.status, 200);
 
-  const historyRes = await apiJson(`/api/skills/history?skillId=${encodeURIComponent(firstSkill.id)}`, { token });
+  const historyRes = await apiJson(`/api/skills/history?skillId=${encodeURIComponent(firstSkill.id)}`, {
+    token: adminToken,
+  });
   assert.equal(historyRes.status, 200);
   const historyArr = historyRes.json.history as Array<{ action: string; skillSlug: string }>;
   assert.ok(historyArr.length >= 1, 'Expected install/lifecycle history entry after skill toggle');
   assert.equal(historyArr[0].skillSlug, firstSkill.slug);
+
+  // Restore original built-in toggle state so subsequent tests see clean defaults
+  await apiJson(`/api/skills/${firstSkill.id}/toggle`, {
+    method: 'POST',
+    token: adminToken,
+    body: { enabled: firstSkill.enabled },
+  });
 });
 
 test('Password policy, login throttle, pre-auth body limits, magic-link/verify 501, requestId, undecryptable keys, scrubbedFiles, and global shared-key cap', async () => {
