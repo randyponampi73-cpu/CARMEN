@@ -35,6 +35,7 @@ import { registerAuthRoutes } from './server/routes/authRoutes';
 import { registerChatRoutes } from './server/routes/chatRoutes';
 import { registerDeploymentRoutes } from './server/routes/deploymentRoutes';
 import { registerGitRoutes } from './server/routes/gitRoutes';
+import { registerPluginRoutes } from './server/plugins/routes';
 import { registerPreviewRoutes } from './server/routes/previewRoutes';
 import { registerProjectRoutes } from './server/routes/projectRoutes';
 import { registerProviderRoutes } from './server/routes/providerRoutes';
@@ -199,6 +200,7 @@ registerDeploymentRoutes(app, {
   asyncHandler,
 });
 registerSkillRoutes(app, { auth });
+registerPluginRoutes(app, { auth });
 registerPreviewRoutes(app, { auth, proxy: proxyHelpers });
 
 // Return JSON 404 for unknown /api/* routes instead of falling through to SPA index.html

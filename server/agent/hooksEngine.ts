@@ -85,7 +85,7 @@ export function validateHookRules(raw: unknown): ProjectHookRule[] {
   return rules;
 }
 
-export async function loadProjectHooksAsync(projectId: string): Promise<ProjectHookRule[]> {
+export async function loadProjectHooksAsync(projectId: string, userId?: string): Promise<ProjectHookRule[]> {
   const combined: ProjectHookRule[] = [];
 
   // 1) DB-stored hooks (projects.hooks_json)
@@ -115,6 +115,19 @@ export async function loadProjectHooksAsync(projectId: string): Promise<ProjectH
       combined.push(...validateHookRules(arr));
     } catch {
       // Ignore malformed .carmen/hooks.json
+    }
+  }
+
+  // 3) Active approved plugin hooks (when userId is known)
+  if (userId) {
+    try {
+      const { getActivePluginComponentsForProjectAsync } = await import('../plugins/manager');
+      const active = await getActivePluginComponentsForProjectAsync(userId, projectId);
+      if (active.hooks.length > 0) {
+        combined.push(...validateHookRules(active.hooks));
+      }
+    } catch {
+      // Ignore if plugins table unavailable during isolated unit tests
     }
   }
 

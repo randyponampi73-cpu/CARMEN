@@ -187,6 +187,7 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       const userSecretsForSlash = await getAllUserSecrets(req.user!.id).catch(() => []);
       const slash = await dispatchSlashCommandAsync({
         projectId: req.params.id,
+        userId: req.user!.id,
         rawPrompt: effectivePrompt,
         locale: reqLocale,
         activeSecrets: userSecretsForSlash,

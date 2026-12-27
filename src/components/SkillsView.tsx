@@ -31,13 +31,14 @@ import type {
   SkillVersionItem,
 } from '../types';
 import { ConfirmDialog, ModalShell } from './ConfirmDialog';
+import { PluginsTabPanel } from './skills/PluginsTabPanel';
 
 interface SkillsViewProps {
   locale: Locale;
   isAdmin?: boolean;
 }
 
-type SkillsTab = 'installed' | 'create' | 'marketplace' | 'analytics';
+type SkillsTab = 'installed' | 'create' | 'marketplace' | 'plugins' | 'analytics';
 
 const SKILL_CATEGORY_LIST: SkillCategory[] = [
   'frontend',
@@ -546,6 +547,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
             ['installed', t.skillsTabInstalled],
             ['create', t.skillsTabCreate],
             ['marketplace', t.skillsTabMarketplace],
+            ['plugins', t.skillsTabPlugins],
             ['analytics', t.skillsTabAnalytics],
           ] as Array<[SkillsTab, string]>
         ).map(([id, label]) => {
@@ -1151,6 +1153,8 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
           )}
         </div>
       )}
+
+      {tab === 'plugins' && <PluginsTabPanel locale={locale} />}
 
       {/* INSPECT / VERSION / EDIT MODAL */}
       <ModalShell

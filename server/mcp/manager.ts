@@ -34,6 +34,8 @@ interface ProjectMcpRow {
   command: string | null;
   args_json: string;
   encrypted_secrets: string | null;
+  auth_type?: string | null;
+  oauth_config_json?: string | null;
   timeout_ms: number;
   approved: number | boolean;
   approved_at: string | null;
@@ -68,6 +70,8 @@ export async function ensureMcpTableAsync(): Promise<void> {
       command TEXT,
       args_json TEXT NOT NULL DEFAULT '[]',
       encrypted_secrets TEXT,
+      auth_type TEXT NOT NULL DEFAULT 'none',
+      oauth_config_json TEXT,
       timeout_ms INTEGER NOT NULL DEFAULT 15000,
       approved ${isPg ? 'BOOLEAN NOT NULL DEFAULT FALSE' : 'INTEGER NOT NULL DEFAULT 0'},
       approved_at TEXT,
@@ -83,15 +87,21 @@ export async function ensureMcpTableAsync(): Promise<void> {
   `);
   if (isPg) {
     await asyncDb.exec(
-      `ALTER TABLE project_mcp_servers ADD COLUMN IF NOT EXISTS approved_tool_hashes_json TEXT NOT NULL DEFAULT '{}';`
+      `ALTER TABLE project_mcp_servers ADD COLUMN IF NOT EXISTS approved_tool_hashes_json TEXT NOT NULL DEFAULT '{}';
+       ALTER TABLE project_mcp_servers ADD COLUMN IF NOT EXISTS auth_type TEXT NOT NULL DEFAULT 'none';
+       ALTER TABLE project_mcp_servers ADD COLUMN IF NOT EXISTS oauth_config_json TEXT;`
     );
   } else {
-    try {
-      await asyncDb.exec(
-        `ALTER TABLE project_mcp_servers ADD COLUMN approved_tool_hashes_json TEXT NOT NULL DEFAULT '{}';`
-      );
-    } catch {
-      // Column already exists
+    for (const ddl of [
+      `ALTER TABLE project_mcp_servers ADD COLUMN approved_tool_hashes_json TEXT NOT NULL DEFAULT '{}';`,
+      `ALTER TABLE project_mcp_servers ADD COLUMN auth_type TEXT NOT NULL DEFAULT 'none';`,
+      `ALTER TABLE project_mcp_servers ADD COLUMN oauth_config_json TEXT;`,
+    ]) {
+      try {
+        await asyncDb.exec(ddl);
+      } catch {
+        // Column already exists
+      }
     }
   }
   tableEnsured = true;
@@ -116,6 +126,17 @@ function decryptMcpSecrets(encrypted: string | null): McpSecretBundle {
 
 function toPublicRecord(row: ProjectMcpRow): PublicMcpServerRecord {
   const secrets = decryptMcpSecrets(row.encrypted_secrets);
+  const headerKeys = Object.keys(secrets.headers);
+  const rawAuthType = String(row.auth_type || '').trim();
+  const authType: 'none' | 'headers' | 'oauth' =
+    rawAuthType === 'oauth'
+      ? 'oauth'
+      : rawAuthType === 'headers' || headerKeys.length > 0
+        ? 'headers'
+        : 'none';
+  const oauthConnected =
+    authType === 'oauth' &&
+    Boolean(secrets.headers.Authorization || secrets.headers.authorization);
   return {
     id: String(row.id),
     projectId: String(row.project_id),
@@ -125,8 +146,10 @@ function toPublicRecord(row: ProjectMcpRow): PublicMcpServerRecord {
     url: row.url || null,
     command: row.command || null,
     args: parseJsonColumn<string[]>(row.args_json, []),
-    headerKeys: Object.keys(secrets.headers),
+    headerKeys,
     envKeys: Object.keys(secrets.env),
+    authType,
+    oauthConnected,
     timeoutMs: Number(row.timeout_ms) || 15_000,
     approved: Boolean(row.approved),
     approvedAt: row.approved_at ? toIsoTimestamp(row.approved_at) : null,
@@ -655,4 +678,74 @@ export async function callApprovedMcpToolAsync(params: {
   } finally {
     await client.close().catch(() => {});
   }
+}
+
+/**
+ * Revokes user approval and clears pinned tool hashes for an MCP server so it cannot run
+ * until explicitly re-approved.
+ */
+export async function revokeProjectMcpServerAsync(
+  projectId: string,
+  name: string
+): Promise<{ ok: true; server: PublicMcpServerRecord } | { ok: false; status: number; error: string }> {
+  await ensureMcpTableAsync();
+  const cleanName = name.trim();
+  const existing = await asyncDb.get<ProjectMcpRow>(
+    'SELECT * FROM project_mcp_servers WHERE project_id = ? AND name = ?',
+    projectId,
+    cleanName
+  );
+  if (!existing) {
+    return { ok: false, status: 404, error: `Server MCP "${cleanName}" tidak ditemukan.` };
+  }
+  const now = new Date().toISOString();
+  await asyncDb.run(
+    `UPDATE project_mcp_servers
+        SET approved = ?, approved_at = NULL, approved_tools_json = '[]',
+            approved_tool_hashes_json = '{}', updated_at = ?
+      WHERE project_id = ? AND name = ?`,
+    dbBool(asyncDb.dialect, false),
+    now,
+    projectId,
+    cleanName
+  );
+  const updated = await asyncDb.get<ProjectMcpRow>(
+    'SELECT * FROM project_mcp_servers WHERE project_id = ? AND name = ?',
+    projectId,
+    cleanName
+  );
+  return { ok: true, server: toPublicRecord(updated!) };
+}
+
+/**
+ * Imports one or more MCP servers from a `.mcp.json` / `mcp.json` payload.
+ * Every imported server is stored unapproved (`approved = false`) until explicitly approved.
+ */
+export async function importProjectMcpJsonAsync(
+  projectId: string,
+  rawJson: string
+): Promise<{
+  ok: true;
+  imported: PublicMcpServerRecord[];
+  incompatibilities: Array<{ component: string; item: string; reason: string }>;
+}> {
+  const { parseMcpJsonConfig } = await import('../plugins/parser');
+  const parsed = parseMcpJsonConfig(rawJson);
+  const imported: PublicMcpServerRecord[] = [];
+  const incompatibilities = [...parsed.incompatibilities];
+
+  for (const cfg of parsed.servers) {
+    const res = await upsertProjectMcpServerAsync(projectId, cfg);
+    if (res.ok) {
+      imported.push(res.server);
+    } else {
+      incompatibilities.push({
+        component: 'mcp',
+        item: cfg.name,
+        reason: res.error,
+      });
+    }
+  }
+
+  return { ok: true, imported, incompatibilities };
 }

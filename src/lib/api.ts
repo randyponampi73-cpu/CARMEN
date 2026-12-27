@@ -828,6 +828,136 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body || {}),
     }),
+
+  // Unified Plugins (Fase 6)
+  listPlugins: () =>
+    request<{ plugins: import('../types').InstalledPluginItem[] }>('/api/plugins'),
+  previewPlugin: (body: {
+    sourceType: import('../types').PluginSourceType;
+    gitUrl?: string;
+    zipBase64?: string;
+    folderPath?: string;
+    mcpJson?: string;
+  }) =>
+    request<{ preview: import('../types').PluginPreviewInfo }>('/api/plugins/preview', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  installPlugin: (body: {
+    sourceType: import('../types').PluginSourceType;
+    gitUrl?: string;
+    zipBase64?: string;
+    folderPath?: string;
+    mcpJson?: string;
+    projectId?: string;
+  }) =>
+    request<{ plugin: import('../types').InstalledPluginItem }>('/api/plugins/install', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  approvePlugin: (
+    id: string,
+    body: { approvedPermissions: import('../types').PluginPermission[]; secrets?: Record<string, string> }
+  ) =>
+    request<{ plugin: import('../types').InstalledPluginItem }>(`/api/plugins/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokePlugin: (id: string) =>
+    request<{ plugin: import('../types').InstalledPluginItem }>(`/api/plugins/${encodeURIComponent(id)}/revoke`, {
+      method: 'POST',
+    }),
+  updatePluginSecrets: (id: string, secrets: Record<string, string>) =>
+    request<{ plugin: import('../types').InstalledPluginItem }>(`/api/plugins/${encodeURIComponent(id)}/secrets`, {
+      method: 'PUT',
+      body: JSON.stringify({ secrets }),
+    }),
+  deletePlugin: (id: string) =>
+    request<{ ok: boolean }>(`/api/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Project MCP Servers & OAuth 2.0 PKCE (Fase 6)
+  listMcpServers: (projectId: string) =>
+    request<{ servers: import('../types').McpServerItem[] }>(`/api/projects/${encodeURIComponent(projectId)}/mcp`),
+  upsertMcpServer: (
+    projectId: string,
+    name: string,
+    body: {
+      transport: import('../types').McpTransportType;
+      enabled?: boolean;
+      url?: string;
+      headers?: Record<string, string>;
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      timeoutMs?: number;
+    }
+  ) =>
+    request<{ server: import('../types').McpServerItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/mcp/${encodeURIComponent(name)}`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    ),
+  deleteMcpServer: (projectId: string, name: string) =>
+    request<{ ok: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/mcp/${encodeURIComponent(name)}`,
+      { method: 'DELETE' }
+    ),
+  approveMcpServer: (projectId: string, name: string, approvedTools?: string[]) =>
+    request<{ server: import('../types').McpServerItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/mcp/${encodeURIComponent(name)}/approve`,
+      { method: 'POST', body: JSON.stringify(approvedTools ? { approvedTools } : {}) }
+    ),
+  revokeMcpServer: (projectId: string, name: string) =>
+    request<{ server: import('../types').McpServerItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/mcp/${encodeURIComponent(name)}/revoke`,
+      { method: 'POST' }
+    ),
+  checkMcpServer: (projectId: string, name: string) =>
+    request<{
+      ok: boolean;
+      server: import('../types').McpServerItem;
+      tools: import('../types').McpDiscoveredTool[];
+    }>(`/api/projects/${encodeURIComponent(projectId)}/mcp/${encodeURIComponent(name)}/check`, {
+      method: 'POST',
+    }),
+  importMcpJson: (projectId: string, json: string) =>
+    request<{
+      ok: boolean;
+      imported: import('../types').McpServerItem[];
+      incompatibilities: import('../types').PluginIncompatibility[];
+    }>(`/api/projects/${encodeURIComponent(projectId)}/mcp/import-json`, {
+      method: 'POST',
+      body: JSON.stringify({ json }),
+    }),
+  startMcpOAuth: (
+    projectId: string,
+    name: string,
+    body: {
+      authorizationUrl: string;
+      tokenUrl: string;
+      clientId: string;
+      scope?: string;
+      redirectUri?: string;
+    }
+  ) =>
+    request<{
+      ok: boolean;
+      state: string;
+      authorizationUrl: string;
+      codeChallengeMethod: 'S256';
+      expiresAt: string;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/mcp/${encodeURIComponent(name)}/oauth/start`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  exchangeMcpOAuth: (
+    projectId: string,
+    name: string,
+    body: { state: string; code: string; clientSecret?: string }
+  ) =>
+    request<{ ok: boolean; server: import('../types').McpServerItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/mcp/${encodeURIComponent(name)}/oauth/exchange`,
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
   importSkillZip: (zipBase64: string) =>
     request<{ skill: SkillPackageDetail; warnings?: string[] }>('/api/skills/import', {
       method: 'POST',

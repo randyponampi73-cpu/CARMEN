@@ -12,6 +12,7 @@ import {
   KeyRound,
   Loader2,
   PanelLeft,
+  Plug,
   Rocket,
   Search,
 } from 'lucide-react';
@@ -19,7 +20,7 @@ import type { MutableRefObject, RefObject } from 'react';
 import { COPY, formatDateTime } from '../../i18n';
 import type { Locale, ProjectVersion } from '../../types';
 
-export type WorkspaceModalKind = 'none' | 'env' | 'rules' | 'deploy' | 'git' | 'workflow';
+export type WorkspaceModalKind = 'none' | 'env' | 'rules' | 'deploy' | 'git' | 'workflow' | 'mcp';
 
 export interface WorkspaceHeaderProps {
   locale: Locale;
@@ -304,6 +305,15 @@ export function WorkspaceHeader({
               >
                 <Cpu className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.55} />
                 <span>Workflows &amp; AST</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => onOpenModal('mcp')}
+                className="w-full px-2.5 h-8 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--text)] flex items-center gap-2 text-left cursor-pointer"
+              >
+                <Plug className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.55} />
+                <span>{t.mcpMenuLabel}</span>
               </button>
               <button
                 type="button"

@@ -876,7 +876,8 @@ export interface SlashCommandMeta {
   name: string;
   descriptionId: string;
   descriptionEn: string;
-  source: 'builtin' | 'project';
+  source: 'builtin' | 'project' | 'plugin';
+  pluginSlug?: string;
   argumentHint?: string;
   mode?: 'build' | 'discuss';
 }
@@ -912,4 +913,118 @@ export interface TurnCheckpointSummary {
   createdAt: string;
   updatedAt: string;
 }
+
+export type PluginSourceFormat = 'carmen' | 'claude-code' | 'codex' | 'agent-plugin' | 'mcp-only';
+export type PluginSourceType = 'git' | 'zip' | 'folder' | 'json';
+export type PluginPermission =
+  | 'skills:inject'
+  | 'subagents:delegate'
+  | 'commands:register'
+  | 'hooks:run'
+  | 'mcp:connect'
+  | 'mcp:stdio'
+  | 'mcp:http'
+  | 'network:external'
+  | 'secrets:read';
+
+export interface PluginIncompatibility {
+  component: string;
+  item: string;
+  reason: string;
+}
+
+export interface PluginPreviewInfo {
+  slug: string;
+  name: string;
+  version: string;
+  description: string;
+  sourceFormat: PluginSourceFormat;
+  sourceType: PluginSourceType;
+  sourceRef: string;
+  requestedPermissions: PluginPermission[];
+  incompatibilities: PluginIncompatibility[];
+  componentCounts: {
+    skills: number;
+    subagents: number;
+    commands: number;
+    hooks: number;
+    mcpServers: number;
+  };
+  components: {
+    skills: Array<{ slug: string; name: string; description: string }>;
+    subagents: Array<{ name: string; description: string; role: string }>;
+    commands: Array<{ name: string; description: string }>;
+    hooks: Array<{ id: string; name?: string; event: string; action: string }>;
+    mcpServers: Array<{ name: string; transport: string; url?: string; command?: string }>;
+  };
+}
+
+export interface InstalledPluginItem {
+  id: string;
+  userId: string;
+  projectId: string | null;
+  slug: string;
+  name: string;
+  version: string;
+  description: string;
+  sourceFormat: PluginSourceFormat;
+  sourceType: PluginSourceType;
+  sourceRef: string;
+  componentCounts: PluginPreviewInfo['componentCounts'];
+  components: {
+    skills: Array<{ slug: string; name: string; description: string; sourcePath?: string }>;
+    subagents: Array<{ name: string; description: string; role: string; sourcePath?: string }>;
+    commands: Array<{ name: string; description: string; argumentHint?: string; sourcePath?: string }>;
+    hooks: Array<{ id: string; name?: string; event: string; action: string; enabled: boolean }>;
+    mcpServers: Array<{ name: string; transport: string; url?: string; command?: string }>;
+  };
+  requestedPermissions: PluginPermission[];
+  approvedPermissions: PluginPermission[];
+  incompatibilities: PluginIncompatibility[];
+  secretKeys: string[];
+  enabled: boolean;
+  approved: boolean;
+  approvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type McpTransportType = 'stdio' | 'sse' | 'streamable-http';
+
+export interface McpDiscoveredTool {
+  name: string;
+  fullName: string;
+  description: string;
+  inputSchema: {
+    type: 'object';
+    properties: Record<string, { type: string; description: string }>;
+    required: string[];
+  };
+  mutating: boolean;
+  definitionHash?: string;
+}
+
+export interface McpServerItem {
+  id: string;
+  projectId: string;
+  name: string;
+  transport: McpTransportType;
+  enabled: boolean;
+  url: string | null;
+  command: string | null;
+  args: string[];
+  headerKeys: string[];
+  envKeys: string[];
+  authType?: 'none' | 'headers' | 'oauth';
+  oauthConnected?: boolean;
+  timeoutMs: number;
+  approved: boolean;
+  approvedAt: string | null;
+  approvedTools: string[];
+  discoveredTools: McpDiscoveredTool[];
+  lastStatus: 'untested' | 'available' | 'error';
+  lastError: string | null;
+  updatedAt: string;
+}
+
 

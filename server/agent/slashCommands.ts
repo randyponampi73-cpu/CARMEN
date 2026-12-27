@@ -10,13 +10,14 @@ export interface SlashCommandMeta {
   name: string;
   descriptionId: string;
   descriptionEn: string;
-  source: 'builtin' | 'project';
+  source: 'builtin' | 'project' | 'plugin';
+  pluginSlug?: string;
   argumentHint?: string;
   mode?: 'build' | 'discuss';
 }
 
 export interface CustomProjectCommand extends SlashCommandMeta {
-  source: 'project';
+  source: 'project' | 'plugin';
   body: string;
   filePath: string;
 }
@@ -86,16 +87,50 @@ function parseFrontmatterCommand(
 export async function loadProjectSlashCommandsAsync(
   projectId: string,
   activeSecrets: string[] = [],
-  isAdmin = false
+  isAdmin = false,
+  userId?: string
 ): Promise<{ commands: SlashCommandMeta[]; customCommands: CustomProjectCommand[] }> {
   const rows = await asyncDb.all<{ path: string; content: string }>(
     `SELECT path, content FROM project_files WHERE project_id = ? AND path LIKE '.carmen/commands/%.md' ORDER BY path`,
     projectId
   );
   const customCommands: CustomProjectCommand[] = [];
+  const usedNames = new Set(BUILTIN_SLASH_COMMANDS.map((c) => c.name));
   for (const r of rows) {
     const parsed = parseFrontmatterCommand(r.path, r.content, activeSecrets, isAdmin);
-    if (parsed) customCommands.push(parsed);
+    if (parsed) {
+      customCommands.push(parsed);
+      usedNames.add(parsed.name);
+    }
+  }
+  if (userId) {
+    try {
+      const { getActivePluginComponentsForProjectAsync } = await import('../plugins/manager');
+      const active = await getActivePluginComponentsForProjectAsync(userId, projectId);
+      for (const pc of active.commands) {
+        const cleanName = pc.name.trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(cleanName)) continue;
+        if (usedNames.has(cleanName)) continue;
+        const rawBody = scrubSecrets(pc.body, activeSecrets);
+        const safeBody = isAdmin ? rawBody : sanitizeUntrustedFileForSkillExfiltration(rawBody).content;
+        if (!safeBody.trim()) continue;
+        const safeDesc = scrubSecrets(pc.description || `Plugin command /${cleanName}`, activeSecrets).slice(0, 140);
+        customCommands.push({
+          name: cleanName,
+          descriptionId: safeDesc,
+          descriptionEn: safeDesc,
+          source: 'plugin',
+          pluginSlug: pc.pluginSlug,
+          ...(pc.argumentHint ? { argumentHint: pc.argumentHint } : {}),
+          ...(pc.mode ? { mode: pc.mode } : {}),
+          body: safeBody.slice(0, 8000),
+          filePath: `plugin:${pc.pluginSlug}/${cleanName}`,
+        });
+        usedNames.add(cleanName);
+      }
+    } catch {
+      // Ignore if plugins table unavailable during isolated unit tests
+    }
   }
   return {
     commands: [
@@ -117,12 +152,13 @@ export type SlashDispatchResult =
     };
 
 /**
- * Parses and dispatches built-in and `.carmen/commands/*.md` slash commands BEFORE calling the LLM.
+ * Parses and dispatches built-in, `.carmen/commands/*.md`, and active approved plugin slash commands BEFORE calling the LLM.
  * Deterministic commands return `{ kind: 'instant', text }` (zero LLM token cost).
  * Unknown `/slug` inputs fall through cleanly as `{ kind: 'passthrough' }` so user/admin skills continue working.
  */
 export async function dispatchSlashCommandAsync(params: {
   projectId: string;
+  userId?: string;
   rawPrompt: string;
   locale?: 'id' | 'en';
   activeSecrets?: string[];
@@ -138,10 +174,17 @@ export async function dispatchSlashCommandAsync(params: {
   const activeSecrets = params.activeSecrets ?? [];
 
   if (cmd === 'help') {
-    const { commands } = await loadProjectSlashCommandsAsync(params.projectId, activeSecrets, params.isAdmin);
+    const { commands } = await loadProjectSlashCommandsAsync(
+      params.projectId,
+      activeSecrets,
+      params.isAdmin,
+      params.userId
+    );
     const lines = commands.map(
       (c) =>
-        `- \`/${c.name}${c.argumentHint ? ` ${c.argumentHint}` : ''}\` — ${locale === 'en' ? c.descriptionEn : c.descriptionId}${c.source === 'project' ? ' (project)' : ''}`
+        `- \`/${c.name}${c.argumentHint ? ` ${c.argumentHint}` : ''}\` — ${locale === 'en' ? c.descriptionEn : c.descriptionId}${
+          c.source === 'project' ? ' (project)' : c.source === 'plugin' ? ` (plugin:${c.pluginSlug || 'ext'})` : ''
+        }`
     );
     return {
       kind: 'instant',
@@ -214,7 +257,7 @@ export async function dispatchSlashCommandAsync(params: {
   }
 
   if (cmd === 'hooks') {
-    const hooks = await loadProjectHooksAsync(params.projectId);
+    const hooks = await loadProjectHooksAsync(params.projectId, params.userId);
     if (hooks.length === 0) {
       return {
         kind: 'instant',
@@ -307,8 +350,13 @@ export async function dispatchSlashCommandAsync(params: {
     };
   }
 
-  // Custom project command from .carmen/commands/*.md
-  const { customCommands } = await loadProjectSlashCommandsAsync(params.projectId, activeSecrets, params.isAdmin);
+  // Custom project or plugin command
+  const { customCommands } = await loadProjectSlashCommandsAsync(
+    params.projectId,
+    activeSecrets,
+    params.isAdmin,
+    params.userId
+  );
   const custom = customCommands.find((c) => c.name === cmd);
   if (custom) {
     const rendered = custom.body.includes('$ARGUMENTS')

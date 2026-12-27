@@ -557,7 +557,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
   const forcedStructuredRoutes = new Set<string>();
   const compactionCounts = new Map<string, number>();
   const rateLimitRetryCounts = new Map<string, number>();
-  let projectHooks: ProjectHookRule[] = await loadProjectHooksAsync(projectId).catch(() => []);
+  let projectHooks: ProjectHookRule[] = await loadProjectHooksAsync(projectId, effectiveUserId).catch(() => []);
   const checklistRef: { items: RequirementChecklistItem[] } = {
     items: mode === 'build' ? buildInitialRequirementChecklist(prompt, executionPlan) : [],
   };
@@ -1421,7 +1421,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         summary: execRes.result.slice(0, 200),
       });
       if (execRes.mutated && String(tc.arguments.path || targetLabel) === '.carmen/hooks.json') {
-        projectHooks = await loadProjectHooksAsync(projectId).catch(() => projectHooks);
+        projectHooks = await loadProjectHooksAsync(projectId, effectiveUserId).catch(() => projectHooks);
       }
       const hookNotes = [...beforeHookInjected];
       if (projectHooks.length > 0) {

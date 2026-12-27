@@ -372,9 +372,37 @@ CREATE TABLE IF NOT EXISTS project_mcp_servers (
   discovered_tools_json TEXT NOT NULL DEFAULT '[]',
   last_status TEXT NOT NULL DEFAULT 'untested',
   last_error TEXT,
+  auth_type TEXT NOT NULL DEFAULT 'none',
+  oauth_config_json TEXT NOT NULL DEFAULT '{}',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE(project_id, name)
 );
+
+CREATE TABLE IF NOT EXISTS installed_plugins (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL DEFAULT '1.0.0',
+  description TEXT NOT NULL DEFAULT '',
+  source_format TEXT NOT NULL DEFAULT 'carmen',
+  source_type TEXT NOT NULL DEFAULT 'zip',
+  source_ref TEXT NOT NULL DEFAULT '',
+  manifest_json TEXT NOT NULL DEFAULT '{}',
+  components_json TEXT NOT NULL DEFAULT '{}',
+  requested_permissions_json TEXT NOT NULL DEFAULT '[]',
+  approved_permissions_json TEXT NOT NULL DEFAULT '[]',
+  incompatibilities_json TEXT NOT NULL DEFAULT '[]',
+  encrypted_secrets TEXT,
+  enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  approved BOOLEAN NOT NULL DEFAULT FALSE,
+  approved_at TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id, slug)
+);
+CREATE INDEX IF NOT EXISTS idx_installed_plugins_user ON installed_plugins(user_id, enabled);
 
 CREATE TABLE IF NOT EXISTS workflow_execution_leases (
   workflow_id TEXT PRIMARY KEY REFERENCES project_workflows(id) ON DELETE CASCADE,
@@ -507,7 +535,8 @@ VALUES
   ('020_permission_mode', 'Add projects.permission_mode for per-project agent permission mode (ask/auto/default)'),
   ('021_admin_only_coarena_and_builtin_skills', 'Disable pre-existing non-admin Coarena provider keys and remove non-admin built-in skill preferences'),
   ('022_fase2_agent_core', 'Add project budgets/hooks columns, agent_turn_checkpoints, project_todos, and project_requirement_checklists tables'),
-  ('023_dark_only_theme_migration', 'Migrate all users to dark-only theme')
+  ('023_dark_only_theme_migration', 'Migrate all users to dark-only theme'),
+  ('024_unified_plugins_and_mcp_oauth', 'Add installed_plugins table and MCP OAuth metadata columns')
 ON CONFLICT (version) DO NOTHING;
 
 -- Core platform tables remain strictly in the platform schema (`users`, `sessions`, `projects`, `provider_keys`).

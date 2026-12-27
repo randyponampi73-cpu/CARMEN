@@ -662,6 +662,44 @@ export const POSTGRES_MIGRATIONS: DbMigration[] = [
       SELECT 1;
     `,
   },
+  {
+    version: '024_unified_plugins_and_mcp_oauth',
+    name: 'Add installed_plugins table and MCP OAuth metadata columns',
+    upSql: `
+      CREATE TABLE IF NOT EXISTS installed_plugins (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+        slug TEXT NOT NULL,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL DEFAULT '1.0.0',
+        description TEXT NOT NULL DEFAULT '',
+        source_format TEXT NOT NULL DEFAULT 'carmen',
+        source_type TEXT NOT NULL DEFAULT 'zip',
+        source_ref TEXT NOT NULL DEFAULT '',
+        manifest_json TEXT NOT NULL DEFAULT '{}',
+        components_json TEXT NOT NULL DEFAULT '{}',
+        requested_permissions_json TEXT NOT NULL DEFAULT '[]',
+        approved_permissions_json TEXT NOT NULL DEFAULT '[]',
+        incompatibilities_json TEXT NOT NULL DEFAULT '[]',
+        encrypted_secrets TEXT,
+        enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        approved BOOLEAN NOT NULL DEFAULT FALSE,
+        approved_at TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(user_id, slug)
+      );
+      CREATE INDEX IF NOT EXISTS idx_installed_plugins_user ON installed_plugins(user_id, enabled);
+      ALTER TABLE project_mcp_servers ADD COLUMN IF NOT EXISTS auth_type TEXT NOT NULL DEFAULT 'none';
+      ALTER TABLE project_mcp_servers ADD COLUMN IF NOT EXISTS oauth_config_json TEXT NOT NULL DEFAULT '{}';
+    `,
+    downSql: `
+      DROP TABLE IF EXISTS installed_plugins;
+      ALTER TABLE project_mcp_servers DROP COLUMN IF EXISTS oauth_config_json;
+      ALTER TABLE project_mcp_servers DROP COLUMN IF EXISTS auth_type;
+    `,
+  },
 ];
 
 export async function runPostgresMigrations(

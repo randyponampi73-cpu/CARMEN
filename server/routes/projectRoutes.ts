@@ -968,7 +968,7 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
         dbHooks = [];
       }
     }
-    const effectiveHooks = await loadProjectHooksAsync(req.params.id);
+    const effectiveHooks = await loadProjectHooksAsync(req.params.id, req.user!.id);
     const fileHooksCount = Math.max(0, effectiveHooks.length - dbHooks.length);
     return res.json({ hooks: dbHooks, effectiveHooks, fileHooksCount });
   }));
@@ -988,13 +988,13 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
       req.params.id,
       req.user!.id
     );
-    const effectiveHooks = await loadProjectHooksAsync(req.params.id);
+    const effectiveHooks = await loadProjectHooksAsync(req.params.id, req.user!.id);
     return res.json({ ok: true, hooks: sanitized, effectiveHooks });
   }));
 
   app.get('/api/projects/:id/commands', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
     const activeSecrets = await getAllUserSecrets(req.user!.id).catch(() => []);
-    const { commands } = await loadProjectSlashCommandsAsync(req.params.id, activeSecrets, isAdminUser(req.user));
+    const { commands } = await loadProjectSlashCommandsAsync(req.params.id, activeSecrets, isAdminUser(req.user), req.user!.id);
     return res.json({ commands });
   }));
 

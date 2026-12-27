@@ -48,6 +48,8 @@ export interface PublicMcpServerRecord {
   args: string[];
   headerKeys: string[];
   envKeys: string[];
+  authType?: 'none' | 'headers' | 'oauth';
+  oauthConnected?: boolean;
   timeoutMs: number;
   approved: boolean;
   approvedAt: string | null;

@@ -45,6 +45,9 @@ const GitModal = lazy(() =>
 const WorkflowModal = lazy(() =>
   import('./workspace/WorkflowModal').then((m) => ({ default: m.WorkflowModal }))
 );
+const McpModal = lazy(() =>
+  import('./workspace/McpModal').then((m) => ({ default: m.McpModal }))
+);
 
 interface WorkspaceViewProps {
   projectId: string;
@@ -1525,6 +1528,12 @@ export function WorkspaceView({
             }}
             onClose={() => setModal('none')}
           />
+        </Suspense>
+      )}
+
+      {modal === 'mcp' && (
+        <Suspense fallback={null}>
+          <McpModal projectId={projectId} locale={locale} onClose={() => setModal('none')} />
         </Suspense>
       )}
 
