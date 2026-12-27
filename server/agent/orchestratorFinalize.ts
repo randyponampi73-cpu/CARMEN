@@ -6,6 +6,7 @@ import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { inspectPreviewEntryHealth } from '../runtime/preview';
 import { projectRuntime } from '../runtime/sandbox';
 import { scrubSecrets } from '../security';
+import { sanitizeAssistantOutputForDisplay, type ServerLocale } from '../i18n';
 import {
   detectAndRedactBuiltinSkillLeak,
   getBuiltinSkillRefusalMessage,
@@ -34,6 +35,7 @@ export interface FinalizeAgentTurnInput {
   sessionId?: string;
   prompt: string;
   mode: 'build' | 'discuss';
+  locale?: ServerLocale;
   isAdmin?: boolean;
   builtinSkillFingerprints?: BuiltinSkillLeakFingerprints | null;
   isStillSessionOwner: () => boolean;
@@ -83,6 +85,7 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
     sessionId,
     prompt,
     mode,
+    locale = 'id',
     isAdmin = false,
     builtinSkillFingerprints = null,
     isStillSessionOwner,
@@ -289,9 +292,10 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
     setTaskState('completed');
   }
 
-  const planText = executionPlan.requiresHeavyPlanning ? formatPlanMarkdown(executionPlan) : null;
+  const planText = executionPlan.requiresHeavyPlanning ? formatPlanMarkdown(executionPlan, locale) : null;
   const secretListForScrub = Array.from(activeSecrets);
-  const scrubbedFinalText = scrubSecrets(finalText, secretListForScrub);
+  const sanitizedFinalText = sanitizeAssistantOutputForDisplay(finalText);
+  const scrubbedFinalText = scrubSecrets(sanitizedFinalText || finalText, secretListForScrub);
 
   if (mode === 'build' && isStillSessionOwner()) {
     const handoffStatus: HandoffTurnStatus = aborted
@@ -478,7 +482,10 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
         .map((i) => `${i.id}: ${i.text.slice(0, 80)}`)
         .join('; ');
       if (!saved.content.includes('[CHECKLIST:')) {
-        const checklistNote = `\n\n[CHECKLIST: ${compliance.unmetMandatory.length} kebutuhan wajib belum memiliki bukti verifikasi — ${unmetSummary}]`;
+        const checklistNote =
+          locale === 'en'
+            ? `\n\n[CHECKLIST: ${requirementChecklist.length > 0 ? compliance.unmetMandatory.length : 0} mandatory requirement(s) missing verification evidence — ${unmetSummary}]`
+            : `\n\n[CHECKLIST: ${compliance.unmetMandatory.length} kebutuhan wajib belum memiliki bukti verifikasi — ${unmetSummary}]`;
         saved.content = scrubSecrets(`${saved.content}${checklistNote}`, secretListForScrub);
         await asyncDb.run('UPDATE messages SET content = ? WHERE id = ?', saved.content, saved.id).catch(() => {});
       }

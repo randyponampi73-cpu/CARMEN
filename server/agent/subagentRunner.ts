@@ -10,6 +10,7 @@ import {
 import { getProviderAdapter, type ProviderAdapterConfig } from '../providers';
 import type { AdapterMessage } from '../providers/types';
 import { scrubSecrets } from '../security';
+import { buildLanguageDirective, type ServerLocale } from '../i18n';
 import { acquireSubagentFileLocks, releaseSubagentFileLocks } from './fileLockManager';
 import {
   createRoleHandoffPacket,
@@ -130,6 +131,7 @@ export interface RunSubagentParams {
   adapterOverride?: ReturnType<typeof getProviderAdapter>;
   signal?: AbortSignal;
   activeSecrets?: string[];
+  locale?: ServerLocale;
   emitSubagentEvent?: (event: SubagentEventPayload) => void;
   webOptions?: WebToolExecutionOptions;
 }
@@ -287,13 +289,21 @@ export async function runSubagentTurn(params: RunSubagentParams): Promise<Subage
       completedTaskSummaries: [],
     });
 
+    const subLocale: ServerLocale = params.locale || 'id';
     const systemPrompt = [
-      `Kamu adalah subagent spesialis CARMEN (${spec.title}) dengan konteks terisolasi.`,
-      `Proyek: ${projRow?.name || params.projectId} (stack: ${projRow?.stack || 'web'})`,
-      `File saat ini (${fileRows.length}): ${fileRows.slice(0, 60).map((f) => f.path).join(', ')}`,
+      subLocale === 'en'
+        ? `You are a specialized CARMEN subagent (${spec.title}) with an isolated context.`
+        : `Kamu adalah subagent spesialis CARMEN (${spec.title}) dengan konteks terisolasi.`,
+      `${subLocale === 'en' ? 'Project' : 'Proyek'}: ${projRow?.name || params.projectId} (stack: ${projRow?.stack || 'web'})`,
+      `${subLocale === 'en' ? 'Current files' : 'File saat ini'} (${fileRows.length}): ${fileRows.slice(0, 60).map((f) => f.path).join(', ')}`,
       roleContextBlock,
-      ownedFiles.length > 0 ? `Fokus eksklusif pada file: ${ownedFiles.join(', ')}` : '',
-      'Berikan laporan akhir ringkas berisi hasil, file yang diubah, dan bukti verifikasi nyata.',
+      ownedFiles.length > 0
+        ? `${subLocale === 'en' ? 'Focus exclusively on files' : 'Fokus eksklusif pada file'}: ${ownedFiles.join(', ')}`
+        : '',
+      subLocale === 'en'
+        ? 'Return a concise final report with result, changed files, and real verification evidence.'
+        : 'Berikan laporan akhir ringkas berisi hasil, file yang diubah, dan bukti verifikasi nyata.',
+      buildLanguageDirective(subLocale),
     ]
       .filter(Boolean)
       .join('\n\n');

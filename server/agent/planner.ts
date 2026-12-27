@@ -705,28 +705,33 @@ export function replanExecutionPlan(params: {
   };
 }
 
-export function formatPlanMarkdown(plan: AgentExecutionPlan): string {
+export function formatPlanMarkdown(plan: AgentExecutionPlan, locale: 'id' | 'en' = 'id'): string {
+  const isEn = locale === 'en';
   const lines: string[] = [];
-  lines.push(`Tujuan: ${plan.objective}`);
-  lines.push(`Klasifikasi: ${plan.intent} (kompleksitas: ${plan.complexity})`);
+  lines.push(`${isEn ? 'Objective' : 'Tujuan'}: ${plan.objective}`);
+  lines.push(
+    isEn
+      ? `Classification: ${plan.intent} (complexity: ${plan.complexity})`
+      : `Klasifikasi: ${plan.intent} (kompleksitas: ${plan.complexity})`
+  );
   if (plan.activeSkills && plan.activeSkills.length > 0) {
-    lines.push(`Skill Opsional: ${plan.activeSkills.join(', ')}`);
+    lines.push(`${isEn ? 'Optional Skills' : 'Skill Opsional'}: ${plan.activeSkills.join(', ')}`);
   }
   if (plan.ambiguities && plan.ambiguities.length > 0) {
-    lines.push(`Catatan Ambiguitas: ${plan.ambiguities.join(' | ')}`);
+    lines.push(`${isEn ? 'Ambiguity Notes' : 'Catatan Ambiguitas'}: ${plan.ambiguities.join(' | ')}`);
   }
   if (plan.architecturalRisks && plan.architecturalRisks.length > 0) {
     lines.push(
-      `Risiko Arsitektur: ${plan.architecturalRisks.map((r) => `[${r.area}/${r.severity}] ${r.detail}`).join(' ; ')}`
+      `${isEn ? 'Architectural Risks' : 'Risiko Arsitektur'}: ${plan.architecturalRisks.map((r) => `[${r.area}/${r.severity}] ${r.detail}`).join(' ; ')}`
     );
   }
   if (plan.steps.length > 0) {
-    lines.push('Langkah:');
+    lines.push(isEn ? 'Steps:' : 'Langkah:');
     plan.steps.forEach((step, idx) => {
       const icon = step.status === 'done' ? '[x]' : step.status === 'failed' ? '[!]' : '[ ]';
       const verifyHint =
         step.verificationCommands && step.verificationCommands.length > 0
-          ? ` (verifikasi: ${step.verificationCommands.join(', ')})`
+          ? ` (${isEn ? 'verify' : 'verifikasi'}: ${step.verificationCommands.join(', ')})`
           : '';
       lines.push(`${idx + 1}. ${icon} ${step.title}${verifyHint}`);
     });

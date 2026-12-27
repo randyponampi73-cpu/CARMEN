@@ -17,6 +17,7 @@ import { listPendingApprovalsForProject, resolveToolApproval } from '../agent/pe
 import { type RouteCandidate } from '../agent/router';
 import { listResumableTurnCheckpointsAsync } from '../agent/turnCheckpoint';
 import { asyncDb } from '../db';
+import { normalizeServerLocale, tServer } from '../i18n';
 import type { AuthMiddleware, AuthedRequest } from '../middleware/auth';
 import { asyncHandler, chatJsonParser, normalizeJsonBody } from '../middleware/httpHelpers';
 import { chatRateLimiter } from '../middleware/rateLimiter';
@@ -73,10 +74,15 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
   const { chatAdmittingProjects } = deps;
 
   app.post('/api/projects/:id/chat', requireAuth, requireProjectOwner, chatRateLimiter, chatJsonParser, normalizeJsonBody, asyncHandler(async (req: AuthedRequest, res) => {
+    const reqLocale = normalizeServerLocale(
+      (req.body as { locale?: unknown })?.locale ?? req.user?.locale,
+      typeof req.headers['accept-language'] === 'string' ? req.headers['accept-language'] : undefined
+    );
+
     // Reject concurrent chat turns on the same project explicitly with HTTP 409
     if (hasActiveSession(req.params.id) || chatAdmittingProjects.has(req.params.id)) {
       return res.status(409).json({
-        error: 'Sesi AI sedang berjalan untuk proyek ini. Tunggu hingga selesai atau klik Hentikan terlebih dahulu.',
+        error: tServer(reqLocale, 'errSessionActive'),
         code: 'AGENT_SESSION_ACTIVE',
       });
     }
@@ -140,14 +146,18 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
 
     // Strict input validation on prompt and optional image attachment
     if (typeof prompt !== 'string' || !prompt.trim()) {
-      return res.status(400).json({ error: 'Prompt wajib berupa teks dan tidak boleh kosong.' });
+      return res.status(400).json({ error: tServer(reqLocale, 'errInvalidPrompt') });
     }
     const maxPromptCharsInitial =
       localProviderConfig && typeof localProviderConfig === 'object' && localProviderConfig.provider === 'ollama'
         ? 1_000_000
         : 100_000;
     if (prompt.length > maxPromptCharsInitial && !(providerKeyId && !localProviderConfig)) {
-      return res.status(400).json({ error: `Prompt melebihi batas maksimal ${maxPromptCharsInitial.toLocaleString('id-ID')} karakter.` });
+      return res.status(400).json({
+        error: tServer(reqLocale, 'errPromptTooLong', {
+          max: maxPromptCharsInitial.toLocaleString(reqLocale === 'en' ? 'en-US' : 'id-ID'),
+        }),
+      });
     }
 
     let validatedImageBase64: string | undefined;
@@ -155,25 +165,20 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
     const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
     if (imageBase64 !== undefined && imageBase64 !== null && imageBase64 !== '') {
       if (typeof imageBase64 !== 'string') {
-        return res.status(400).json({ error: 'Lampiran gambar harus berupa string base64.' });
+        return res.status(400).json({ error: tServer(reqLocale, 'errImageMustBeBase64') });
       }
       if (imageBase64.length > 14_000_000) {
-        return res.status(400).json({ error: 'Ukuran lampiran gambar melebihi batas maksimal 10 MB.' });
+        return res.status(400).json({ error: tServer(reqLocale, 'errImageTooLarge') });
       }
       const cleanMime = typeof imageMimeType === 'string' ? imageMimeType.trim().toLowerCase() : 'image/png';
       if (!ALLOWED_IMAGE_MIME.has(cleanMime)) {
-        return res.status(400).json({ error: 'Format gambar tidak didukung. Gunakan PNG, JPEG, WebP, atau GIF.' });
+        return res.status(400).json({ error: tServer(reqLocale, 'errUnsupportedImage') });
       }
       validatedImageBase64 = imageBase64;
       validatedImageMimeType = cleanMime;
     }
 
     const isAdmin = isAdminUser(req.user);
-    const reqLocale =
-      (req.body as { locale?: unknown }).locale === 'en' ||
-      String(req.headers['accept-language'] || '').toLowerCase().startsWith('en')
-        ? 'en'
-        : 'id';
 
     let effectivePrompt = prompt.trim();
     let effectiveMode: 'build' | 'discuss' = mode === 'discuss' ? 'discuss' : 'build';
@@ -573,6 +578,7 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         projectId: req.params.id,
         userId: req.user!.id,
         prompt: effectivePrompt,
+        locale: reqLocale,
         mode: effectiveMode,
         imageBase64: validatedImageBase64,
         imageMimeType: validatedImageMimeType,

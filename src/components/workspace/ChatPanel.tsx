@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   FileText,
   GitCompare,
   Globe,
@@ -31,6 +32,7 @@ import {
   parseRunCommandPresentation,
   summarizeAgentSteps,
 } from '../../lib/agentStepsFormat';
+import { extractPlanSection, parseMarkdownSegments } from '../../lib/chatMarkdown';
 import type {
   AgentPlanSummary,
   AgentTaskState,
@@ -149,78 +151,167 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   });
 }
 
-function SafeMarkdownContent({ content }: { content: string }) {
-  const segments = useMemo(() => {
-    const out: Array<{ type: 'text' | 'code'; content: string; lang?: string }> = [];
-    const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = fenceRe.exec(content)) !== null) {
-      if (match.index > lastIndex) {
-        out.push({ type: 'text', content: content.slice(lastIndex, match.index) });
+function CodeBlockWithCopy({
+  lang,
+  content,
+  locale,
+}: {
+  lang?: string;
+  content: string;
+  locale: Locale;
+}) {
+  const t = COPY[locale];
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Fallback textarea copy for restricted contexts
+      const ta = document.createElement('textarea');
+      ta.value = content;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1800);
+      } finally {
+        ta.remove();
       }
-      out.push({ type: 'code', lang: match[1] || undefined, content: match[2] });
-      lastIndex = fenceRe.lastIndex;
     }
-    if (lastIndex < content.length) {
-      out.push({ type: 'text', content: content.slice(lastIndex) });
-    }
-    return out;
-  }, [content]);
+  };
+
+  return (
+    <div className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1 border-b border-[var(--border)] bg-[var(--surface-2)]">
+        <span className="font-mono text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">
+          {lang || t.activityCodeLabel}
+        </span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? t.copiedCode : t.copyCode}
+          className="inline-flex items-center gap-1 min-h-[28px] sm:min-h-[26px] px-2 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[11px] text-[var(--text)] cursor-pointer transition-colors"
+        >
+          {copied ? (
+            <>
+              <Check className="w-3 h-3 text-[var(--success-text)]" strokeWidth={1.8} />
+              <span>{t.copiedCode}</span>
+            </>
+          ) : (
+            <>
+              <Copy className="w-3 h-3 text-[var(--text-muted)]" strokeWidth={1.6} />
+              <span>{t.copyCode}</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="p-2.5 overflow-x-auto font-mono text-[12px] leading-relaxed text-[var(--text)]">
+        <code>{content}</code>
+      </pre>
+    </div>
+  );
+}
+
+function SafeMarkdownContent({ content, locale }: { content: string; locale: Locale }) {
+  const segments = useMemo(() => parseMarkdownSegments(content), [content]);
+  if (segments.length === 0) return null;
 
   return (
     <div className="text-[13px] leading-relaxed text-[var(--text)] space-y-2 break-words">
       {segments.map((seg, sIdx) => {
         if (seg.type === 'code') {
+          return <CodeBlockWithCopy key={sIdx} lang={seg.lang} content={seg.content} locale={locale} />;
+        }
+        if (seg.type === 'hr') {
+          return <hr key={sIdx} className="border-[var(--border)] my-2" />;
+        }
+        if (seg.type === 'heading') {
+          const cls =
+            seg.level === 1
+              ? 'text-[15px] font-semibold text-[var(--text)] pt-1'
+              : seg.level === 2
+                ? 'text-[14px] font-semibold text-[var(--text)] pt-0.5'
+                : 'text-[13px] font-semibold text-[var(--text)]';
           return (
-            <pre
-              key={sIdx}
-              className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2.5 overflow-x-auto font-mono text-[12px] leading-relaxed text-[var(--text)]"
-            >
-              <code>{seg.content.replace(/\n$/, '')}</code>
-            </pre>
+            <div key={sIdx} role="heading" aria-level={seg.level} className={cls}>
+              {renderInlineMarkdown(seg.text)}
+            </div>
           );
         }
-
-        const blocks = seg.content.split(/\n{2,}/);
-        return blocks.map((block, bIdx) => {
-          const trimmed = block.trim();
-          if (!trimmed) return null;
-          const lines = trimmed.split('\n');
-          const isUnorderedList = lines.every((l) => /^\s*[-*]\s+/.test(l));
-          const isOrderedList = lines.every((l) => /^\s*\d+\.\s+/.test(l));
-
-          if (isUnorderedList) {
-            return (
-              <ul key={`${sIdx}-${bIdx}`} className="list-disc pl-5 space-y-1">
-                {lines.map((l, i) => (
-                  <li key={i}>{renderInlineMarkdown(l.replace(/^\s*[-*]\s+/, ''))}</li>
-                ))}
-              </ul>
-            );
-          }
-
-          if (isOrderedList) {
-            return (
-              <ol key={`${sIdx}-${bIdx}`} className="list-decimal pl-5 space-y-1">
-                {lines.map((l, i) => (
-                  <li key={i}>{renderInlineMarkdown(l.replace(/^\s*\d+\.\s+/, ''))}</li>
-                ))}
-              </ol>
-            );
-          }
-
+        if (seg.type === 'blockquote') {
           return (
-            <p key={`${sIdx}-${bIdx}`} className="whitespace-pre-wrap">
-              {lines.map((line, lIdx) => (
-                <Fragment key={lIdx}>
-                  {lIdx > 0 && <br />}
-                  {renderInlineMarkdown(line)}
-                </Fragment>
+            <blockquote
+              key={sIdx}
+              className="border-l-2 border-[var(--border)] pl-3 text-[var(--text-muted)] italic space-y-1"
+            >
+              {seg.lines.map((line, i) => (
+                <p key={i}>{renderInlineMarkdown(line)}</p>
               ))}
-            </p>
+            </blockquote>
           );
-        });
+        }
+        if (seg.type === 'table') {
+          return (
+            <div key={sIdx} className="overflow-x-auto rounded-[6px] border border-[var(--border)]">
+              <table className="w-full text-[12px] border-collapse">
+                <thead className="bg-[var(--surface-2)]">
+                  <tr>
+                    {seg.headers.map((h, i) => (
+                      <th key={i} className="text-left font-medium px-2.5 py-1.5 border-b border-[var(--border)] text-[var(--text)]">
+                        {renderInlineMarkdown(h)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {seg.rows.map((row, rIdx) => (
+                    <tr key={rIdx} className="border-b last:border-b-0 border-[var(--border)]">
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} className="px-2.5 py-1.5 text-[var(--text)] align-top">
+                          {renderInlineMarkdown(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
+        if (seg.type === 'ul') {
+          return (
+            <ul key={sIdx} className="list-disc pl-5 space-y-1">
+              {seg.items.map((item, i) => (
+                <li key={i}>{renderInlineMarkdown(item)}</li>
+              ))}
+            </ul>
+          );
+        }
+        if (seg.type === 'ol') {
+          return (
+            <ol key={sIdx} className="list-decimal pl-5 space-y-1">
+              {seg.items.map((item, i) => (
+                <li key={i}>{renderInlineMarkdown(item)}</li>
+              ))}
+            </ol>
+          );
+        }
+        return (
+          <p key={sIdx} className="whitespace-pre-wrap">
+            {seg.lines.map((line, lIdx) => (
+              <Fragment key={lIdx}>
+                {lIdx > 0 && <br />}
+                {renderInlineMarkdown(line)}
+              </Fragment>
+            ))}
+          </p>
+        );
       })}
     </div>
   );
@@ -390,24 +481,30 @@ function ActionRow({ action, locale }: { action: ToolActionEvent; locale: Locale
 
 function AgentStepsCard({
   actions,
+  planMarkdown,
   locale,
   isWorking,
 }: {
   actions: ToolActionEvent[];
+  planMarkdown?: string | null;
   locale: Locale;
   isWorking: boolean;
 }) {
   const t = COPY[locale];
   const [expanded, setExpanded] = useState(false);
   const summary = useMemo(() => summarizeAgentSteps(actions), [actions]);
+  const hasPlan = Boolean(planMarkdown && planMarkdown.trim());
 
-  if (actions.length === 0) return null;
+  if (actions.length === 0 && !hasPlan) return null;
 
   const visibleActions = expanded ? actions : isWorking ? actions.slice(-3) : [];
   const hiddenCount = !expanded && isWorking ? Math.max(0, actions.length - visibleActions.length) : 0;
 
   return (
-    <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-2)]/75 overflow-hidden">
+    <div
+      data-testid="chat-activity-card"
+      className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-2)]/75 overflow-hidden"
+    >
       <button
         type="button"
         onClick={() => setExpanded((e) => !e)}
@@ -419,25 +516,35 @@ function AgentStepsCard({
             <CarmenArcLoader label={t.statusRunningAria} />
           ) : summary.failed > 0 ? (
             <AlertCircle className="w-3.5 h-3.5 text-[var(--error-text)] shrink-0" strokeWidth={1.6} />
-          ) : (
+          ) : actions.length > 0 ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success-text)] shrink-0" strokeWidth={1.6} />
+          ) : (
+            <ListChecks className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.6} />
           )}
           <span
             className={`font-medium tabular-nums ${
               isWorking ? 'carmen-status-shimmer' : 'text-[var(--text)]'
             }`}
           >
-            {summary.total} {t.stepsCountLabel}
+            {actions.length > 0 ? `${summary.total} ${t.stepsCountLabel}` : t.activitySectionTitle}
           </span>
-          <span className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
-            {[
-              summary.exploration > 0 ? `${summary.exploration} ${t.stepsExploreLabel}` : '',
-              summary.edits > 0 ? `${summary.edits} ${t.stepsEditLabel}` : '',
-              summary.commands > 0 ? `${summary.commands} ${t.stepsCommandLabel}` : '',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
+          {actions.length > 0 && (
+            <span className="text-[11px] text-[var(--text-muted)] tabular-nums truncate">
+              {[
+                hasPlan ? t.activityPlanLabel : '',
+                summary.exploration > 0 ? `${summary.exploration} ${t.stepsExploreLabel}` : '',
+                summary.edits > 0 ? `${summary.edits} ${t.stepsEditLabel}` : '',
+                summary.commands > 0 ? `${summary.commands} ${t.stepsCommandLabel}` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          )}
+          {actions.length === 0 && hasPlan && (
+            <span className="text-[11px] text-[var(--text-muted)] truncate">
+              {t.activityPlanLabel}
+            </span>
+          )}
           {summary.failed > 0 && (
             <span className="px-1.5 py-0.5 rounded-[5px] border border-[var(--error)] bg-[var(--error-soft)] text-[10.5px] font-medium text-[var(--error-text)] tabular-nums">
               {summary.failed} {t.stepsFailedLabel}
@@ -454,16 +561,30 @@ function AgentStepsCard({
         </div>
       </button>
 
-      {visibleActions.length > 0 && (
-        <div className="border-t border-[var(--border)] px-2 py-2 space-y-1.5 max-h-72 overflow-y-auto">
-          {hiddenCount > 0 && (
-            <div className="px-1 text-[11px] text-[var(--text-muted)]">
-              +{hiddenCount} · {t.stepsLatestPreview}
+      {((expanded && hasPlan) || visibleActions.length > 0) && (
+        <div className="border-t border-[var(--border)] px-2 py-2 space-y-2 max-h-72 overflow-y-auto">
+          {expanded && hasPlan && (
+            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/60 px-2.5 py-2 space-y-1">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                {t.activityPlanLabel}
+              </div>
+              <div className="text-[12px] text-[var(--text-muted)] whitespace-pre-line leading-relaxed">
+                {planMarkdown}
+              </div>
             </div>
           )}
-          {visibleActions.map((act) => (
-            <ActionRow key={act.id} action={act} locale={locale} />
-          ))}
+          {visibleActions.length > 0 && (
+            <div className="space-y-1.5">
+              {hiddenCount > 0 && (
+                <div className="px-1 text-[11px] text-[var(--text-muted)]">
+                  +{hiddenCount} · {t.stepsLatestPreview}
+                </div>
+              )}
+              {visibleActions.map((act) => (
+                <ActionRow key={act.id} action={act} locale={locale} />
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -780,7 +901,16 @@ export function ChatPanel({
           <div className="py-6 text-[13px] text-[var(--text-muted)]">{t.chatEmptyState}</div>
         )}
 
-        {messages.map((msg) => (
+        {messages.map((msg) => {
+          const isAssistant = msg.role === 'assistant';
+          const extracted = isAssistant ? extractPlanSection(msg.content) : { planMarkdown: null, answerMarkdown: msg.content };
+          const combinedPlan = isAssistant
+            ? [msg.plan, extracted.planMarkdown].filter((s): s is string => Boolean(s && s.trim())).join('\n\n') || null
+            : msg.plan || null;
+          const toolEvents = msg.toolEvents || [];
+          const showActivityCard = toolEvents.length > 0 || Boolean(combinedPlan);
+
+          return (
           <div key={msg.id} className="space-y-2">
             <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
               {msg.role === 'user' ? (
@@ -796,14 +926,8 @@ export function ChatPanel({
               {msg.mode === 'discuss' && msg.role === 'assistant' && <span>{t.modeDiscuss}</span>}
             </div>
 
-            {msg.plan && (
-              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--text-muted)] whitespace-pre-line max-h-48 overflow-y-auto">
-                {msg.plan}
-              </div>
-            )}
-
-            {msg.toolEvents && msg.toolEvents.length > 0 && (
-              <AgentStepsCard actions={msg.toolEvents} locale={locale} isWorking={false} />
+            {showActivityCard && (
+              <AgentStepsCard actions={toolEvents} planMarkdown={combinedPlan} locale={locale} isWorking={false} />
             )}
 
             {msg.role === 'user' ? (
@@ -811,7 +935,9 @@ export function ChatPanel({
                 {msg.content}
               </div>
             ) : (
-              <SafeMarkdownContent content={msg.content} />
+              extracted.answerMarkdown && (
+                <SafeMarkdownContent content={extracted.answerMarkdown} locale={locale} />
+              )
             )}
 
             {msg.role === 'assistant' &&
@@ -846,7 +972,8 @@ export function ChatPanel({
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
 
         {showContinue && (
           <div className="flex justify-start">
@@ -1095,7 +1222,7 @@ export function ChatPanel({
             {streamingActions.length > 0 && (
               <AgentStepsCard actions={streamingActions} locale={locale} isWorking />
             )}
-            {streamingText && <SafeMarkdownContent content={streamingText} />}
+            {streamingText && <SafeMarkdownContent content={streamingText} locale={locale} />}
           </div>
         )}
 

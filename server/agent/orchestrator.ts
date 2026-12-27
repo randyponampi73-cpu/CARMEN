@@ -21,6 +21,12 @@ import {
 } from '../runtime/sandbox';
 import { scrubSecrets } from '../security';
 import {
+  buildFinalAnswerFormatDirective,
+  buildLanguageDirective,
+  tServer,
+  type ServerLocale,
+} from '../i18n';
+import {
   classifyInfrastructureError,
   isFixWithAiPrompt,
   stripFixWithAiPrefix,
@@ -175,6 +181,7 @@ export interface RunAgentTurnParams {
   signal?: AbortSignal;
   roleContext?: RoleExecutionGuardContext;
   isAdmin?: boolean;
+  locale?: ServerLocale;
   emit: (event: string, payload: unknown) => void;
 }
 
@@ -186,6 +193,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     userId,
     prompt,
     mode,
+    locale = 'id',
     imageBase64,
     imageMimeType,
     adapterConfig,
@@ -674,11 +682,12 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     cachedEngMemoryMutationIdx = lastMutationEventIdx;
     const memoryAppendix = contextResult.appendix ? `\n\n${contextResult.appendix}` : '';
     const planAppendix = executionPlan.requiresHeavyPlanning
-      ? `\n\nRencana Eksekusi Terstruktur:\n${formatPlanMarkdown(executionPlan)}`
+      ? `\n\n${tServer(locale, 'planHeading')}\n${formatPlanMarkdown(executionPlan, locale)}`
       : '';
+    const localeAppendix = `\n\n${buildLanguageDirective(locale)}\n\n${buildFinalAnswerFormatDirective(locale, mode === 'build')}`;
     cachedSystemPromptSig = promptCacheSig;
     cachedSystemPromptResult = {
-      systemPrompt: `${basePrompt}${memoryAppendix}${planAppendix}`,
+      systemPrompt: `${basePrompt}${memoryAppendix}${planAppendix}${localeAppendix}`,
       useStructuredFallback,
       toolCallingCapability: effectiveToolCalling,
       maxContext: effectiveMaxContext,
@@ -1318,6 +1327,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           fallbackCandidates: enrichedFallbackCandidates,
           adapterOverride: resolveAdapter(activeRoute.adapterConfig.provider),
           activeSecrets: secretList,
+          locale,
           signal: abortController.signal,
           emitSubagentEvent: (ev: unknown) => emit('subagent_event', ev),
         };
@@ -2210,7 +2220,11 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         });
         emit('status', {
           stage: 'thinking',
-          warning: `Beralih otomatis dari ${previous.adapterConfig.provider}/${previous.modelId} ke ${next.adapterConfig.provider}/${next.modelId} (${streamError.code}).`,
+          warning: tServer(locale, 'statusFailoverSwitch', {
+            from: `${previous.adapterConfig.provider}/${previous.modelId}`,
+            to: `${next.adapterConfig.provider}/${next.modelId}`,
+            reason: streamError.code,
+          }),
         });
         continue;
       }
@@ -2229,9 +2243,13 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           : Number.POSITIVE_INFINITY;
         if (remainingTurnMs > computedDelay + 100) {
           rateLimitRetryCounts.set(routeKey, rlRetries + 1);
+          const delaySec = Math.max(1, Math.round(computedDelay / 1000));
           emit('status', {
             stage: 'thinking',
-            warning: `Batas rate-limit tercapai dan tidak ada fallback tersisa; mencoba ulang otomatis dalam ${Math.max(1, Math.round(computedDelay / 1000))} detik (percobaan ${rlRetries + 1}/3).`,
+            warning:
+              locale === 'en'
+                ? `Rate limit reached with no fallback left; retrying automatically in ${delaySec}s (attempt ${rlRetries + 1}/3).`
+                : `Batas rate-limit tercapai dan tidak ada fallback tersisa; mencoba ulang otomatis dalam ${delaySec} detik (percobaan ${rlRetries + 1}/3).`,
           });
           await new Promise<void>((resolve) => {
             if (abortController.signal.aborted) {
@@ -2452,7 +2470,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         );
       if (!hasSuccessfulWriteOrEdit && (!fullAssistantText.trim() || structuredPromiseOnly) && !retriedNoWrite) {
         retriedNoWrite = true;
-        emit('status', { warning: 'AI belum menulis file. Mencoba ulang otomatis...' });
+        emit('status', { warning: tServer(locale, 'statusNoWriteRetry') });
         loopMessages.push({ role: 'user', content: NO_WRITE_RETRY_PROMPT });
         lastStepRequestedRetry = true;
         continue;
@@ -2514,7 +2532,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         );
       if (mode === 'build' && !hasSuccessfulWriteOrEdit && (!fullAssistantText.trim() || nativePromiseOnly) && !retriedNoWrite) {
         retriedNoWrite = true;
-        emit('status', { warning: 'AI belum menulis file. Mencoba ulang otomatis...' });
+        emit('status', { warning: tServer(locale, 'statusNoWriteRetry') });
         loopMessages.push({ role: 'user', content: NO_WRITE_RETRY_PROMPT });
         lastStepRequestedRetry = true;
         continue;
@@ -2602,6 +2620,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     sessionId,
     prompt,
     mode,
+    locale,
     isAdmin: resolvedIsAdmin,
     builtinSkillFingerprints,
     isStillSessionOwner,
