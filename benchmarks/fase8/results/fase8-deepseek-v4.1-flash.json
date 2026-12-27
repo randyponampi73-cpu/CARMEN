@@ -1,0 +1,583 @@
+{
+  "runId": "fase8-2026-12-27T12-15-38-699Z",
+  "startedAt": "2026-12-27T12:15:38.699Z",
+  "finishedAt": "2026-12-27T13:29:35.115Z",
+  "usedRealLlm": true,
+  "provider": "custom",
+  "modelId": "deepseek-v4.1-flash",
+  "maxCostUsdPerTask": 2.5,
+  "simulatedRestartEnabled": true,
+  "summary": {
+    "totalTasks": 15,
+    "passedTasks": 8,
+    "failedTasks": 7,
+    "errorOrTimeoutTasks": 0,
+    "passRate": 0.5333333333333333,
+    "totalChecksPassed": 23,
+    "totalChecks": 33,
+    "totalInterventions": 1,
+    "totalElapsedMs": 3393317,
+    "totalTokensIn": 3456517,
+    "totalTokensOut": 182822,
+    "totalEstimatedCostUsd": 2.002526,
+    "byTier": {
+      "small": {
+        "total": 4,
+        "passed": 3,
+        "checksPassed": 8,
+        "checksTotal": 11
+      },
+      "medium": {
+        "total": 4,
+        "passed": 2,
+        "checksPassed": 5,
+        "checksTotal": 8
+      },
+      "heavy": {
+        "total": 4,
+        "passed": 0,
+        "checksPassed": 0,
+        "checksTotal": 4
+      },
+      "very_large": {
+        "total": 3,
+        "passed": 3,
+        "checksPassed": 10,
+        "checksTotal": 10
+      }
+    }
+  },
+  "results": [
+    {
+      "taskId": "S1",
+      "tier": "small",
+      "title": "Utilitas format & parse uang IDR/USD",
+      "status": "failed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": false,
+      "checksPassed": 0,
+      "checksTotal": 3,
+      "checks": [
+        {
+          "name": "format_idr_usd_and_negative",
+          "ok": false,
+          "detail": "node:internal/modules/esm/resolve:275\n    throw new ERR_MODULE_NOT_FOUND(\n          ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/tmp/carmen-fase8-eval-yfHyWS/S1_cf079adec1/src/money.mjs' imported from /tmp/carmen-fase8-eval-yfHyWS/S1_cf079adec1/[eval1]\n    at finalizeResolution (node:internal/modules/esm/resol"
+        },
+        {
+          "name": "parse_roundtrip_and_invalid_throws",
+          "ok": false,
+          "detail": "node:internal/modules/esm/resolve:275\n    throw new ERR_MODULE_NOT_FOUND(\n          ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/tmp/carmen-fase8-eval-yfHyWS/S1_cf079adec1/src/money.mjs' imported from /tmp/carmen-fase8-eval-yfHyWS/S1_cf079adec1/[eval1]\n    at finalizeResolution (node:internal/modules/esm/resol"
+        },
+        {
+          "name": "allocate_exact_sum",
+          "ok": false,
+          "detail": "node:internal/modules/esm/resolve:275\n    throw new ERR_MODULE_NOT_FOUND(\n          ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/tmp/carmen-fase8-eval-yfHyWS/S1_cf079adec1/src/money.mjs' imported from /tmp/carmen-fase8-eval-yfHyWS/S1_cf079adec1/[eval1]\n    at finalizeResolution (node:internal/modules/esm/resol"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 120786,
+      "tokensIn": 7632,
+      "tokensOut": 66,
+      "estimatedCostUsd": 0.003915,
+      "stepsCount": 2,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 1,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "S2",
+      "tier": "small",
+      "title": "Perbaikan bug validasi endpoint REST",
+      "status": "passed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": true,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "name": "valid_create_and_no_mass_assignment",
+          "ok": true,
+          "detail": "OK"
+        },
+        {
+          "name": "validation_400_and_duplicate_409",
+          "ok": true,
+          "detail": "OK"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 105046,
+      "tokensIn": 23573,
+      "tokensOut": 2283,
+      "estimatedCostUsd": 0.015211,
+      "stepsCount": 4,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 3,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "S3",
+      "tier": "small",
+      "title": "Tabel aksesibel dengan sort & filter",
+      "status": "passed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": true,
+      "checksPassed": 3,
+      "checksTotal": 3,
+      "checks": [
+        {
+          "name": "html_a11y_controls",
+          "ok": true,
+          "detail": "search=true ariaSort=true ariaLive=true"
+        },
+        {
+          "name": "no_backdrop_filter",
+          "ok": true,
+          "detail": "solid UI OK"
+        },
+        {
+          "name": "filter_and_sort_logic",
+          "ok": true,
+          "detail": "OK"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 120139,
+      "tokensIn": 171978,
+      "tokensOut": 13472,
+      "estimatedCostUsd": 0.106202,
+      "stepsCount": 16,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 5,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "S4",
+      "tier": "small",
+      "title": "Skema SQL, migrasi & query agregasi",
+      "status": "passed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": true,
+      "checksPassed": 3,
+      "checksTotal": 3,
+      "checks": [
+        {
+          "name": "schema_constraints_and_index",
+          "ok": true,
+          "detail": "schema checked"
+        },
+        {
+          "name": "queries_aggregation_paid",
+          "ok": true,
+          "detail": "queries checked"
+        },
+        {
+          "name": "summarize_paid_orders",
+          "ok": true,
+          "detail": "OK"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 120254,
+      "tokensIn": 44617,
+      "tokensOut": 5689,
+      "estimatedCostUsd": 0.030842,
+      "stepsCount": 10,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 5,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "M1",
+      "tier": "medium",
+      "title": "Auth + RBAC + CRUD REST controller",
+      "status": "failed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": false,
+      "checksPassed": 0,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "name": "uses_scrypt_and_timing_safe_equal",
+          "ok": false,
+          "detail": "src/app.mjs missing"
+        },
+        {
+          "name": "auth_rbac_isolation_flow",
+          "ok": false,
+          "detail": "node:internal/modules/esm/resolve:275\n    throw new ERR_MODULE_NOT_FOUND(\n          ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/tmp/carmen-fase8-eval-2SkTYV/M1_dd46b64e84/src/app.mjs' imported from /tmp/carmen-fase8-eval-2SkTYV/M1_dd46b64e84/[eval1]\n    at finalizeResolution (node:internal/modules/esm/resolve"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 145969,
+      "tokensIn": 7797,
+      "tokensOut": 60,
+      "estimatedCostUsd": 0.003989,
+      "stepsCount": 2,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 1,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "M2",
+      "tier": "medium",
+      "title": "Pelacak pengeluaran + ringkasan bulanan + CSV",
+      "status": "failed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": false,
+      "checksPassed": 1,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "name": "dark_solid_ui_present",
+          "ok": true,
+          "detail": "HTML checked"
+        },
+        {
+          "name": "monthly_summary_and_csv_formula_guard",
+          "ok": false,
+          "detail": "node:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n+ actual - expected\n\n+ {\n+   expense: 50000,\n+   income: 0,\n+   net: -50000\n+ }\n- 50000\n\n    at file:///tmp/carmen-fase8-eval-2SkTYV/M2_4802885f76/[eval1]:11:15\n    at ModuleJob."
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 240167,
+      "tokensIn": 436013,
+      "tokensOut": 22104,
+      "estimatedCostUsd": 0.251167,
+      "stepsCount": 34,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 9,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "M3",
+      "tier": "medium",
+      "title": "CLI penganalisis log JSONL/CSV dengan persentil",
+      "status": "passed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": true,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "name": "parse_jsonl_and_csv_stats",
+          "ok": true,
+          "detail": "OK"
+        },
+        {
+          "name": "cli_exit_code_on_missing_file",
+          "ok": true,
+          "detail": "OK"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 152425,
+      "tokensIn": 71645,
+      "tokensOut": 17618,
+      "estimatedCostUsd": 0.062249,
+      "stepsCount": 13,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 6,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "M4",
+      "tier": "medium",
+      "title": "Refactor handler monolitik ke arsitektur berlapis",
+      "status": "passed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": true,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "name": "layered_files_created",
+          "ok": true,
+          "detail": "repo/service/controller=true"
+        },
+        {
+          "name": "zero_regression_contract",
+          "ok": true,
+          "detail": "OK"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 240223,
+      "tokensIn": 186976,
+      "tokensOut": 9802,
+      "estimatedCostUsd": 0.108191,
+      "stepsCount": 26,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 7,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "H1",
+      "tier": "heavy",
+      "title": "Sistem POS lengkap dengan role, stok atomik, pajak & laporan",
+      "status": "failed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": false,
+      "checksPassed": 0,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "name": "pos_rbac_atomic_stock_tax_report",
+          "ok": false,
+          "detail": "node:internal/modules/esm/resolve:275\n    throw new ERR_MODULE_NOT_FOUND(\n          ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/tmp/carmen-fase8-eval-Om3tGW/H1_22640c7465/src/pos.mjs' imported from /tmp/carmen-fase8-eval-Om3tGW/H1_22640c7465/[eval1]\n    at finalizeResolution (node:internal/modules/esm/resolve"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 60437,
+      "tokensIn": 0,
+      "tokensOut": 0,
+      "estimatedCostUsd": 0,
+      "stepsCount": 0,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 1,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "H2",
+      "tier": "heavy",
+      "title": "SaaS multi-tenant dengan isolasi ketat, API key & metering",
+      "status": "failed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": false,
+      "checksPassed": 0,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "name": "multitenant_isolation_revoke_metering",
+          "ok": false,
+          "detail": "node:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\nundefined !== 201\n\n    at file:///tmp/carmen-fase8-eval-yiOOkW/H2_dbfee55f20/[eval1]:12:15\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n    at async onImpo"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 420456,
+      "tokensIn": 515061,
+      "tokensOut": 38320,
+      "estimatedCostUsd": 0.315013,
+      "stepsCount": 50,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 14,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "H3",
+      "tier": "heavy",
+      "title": "API asinkron + worker + queue dengan idempotensi & DLQ",
+      "status": "failed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": false,
+      "checksPassed": 0,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "name": "queue_idempotency_backoff_dlq_replay",
+          "ok": false,
+          "detail": "node:internal/modules/run_main:123\n    triggerUncaughtException(\n    ^\n\nAssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n\n0 !== 1\n\n    at file:///tmp/carmen-fase8-eval-vYjpjU/H3_7fb9919217/[eval1]:11:15 {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: 0,\n  expected: 1,\n  operator: 'st"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 389054,
+      "tokensIn": 640539,
+      "tokensOut": 23308,
+      "estimatedCostUsd": 0.355241,
+      "stepsCount": 48,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 7,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "H4",
+      "tier": "heavy",
+      "title": "Aplikasi Kanban/workflow dengan optimistic concurrency & audit",
+      "status": "failed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": false,
+      "checksPassed": 0,
+      "checksTotal": 1,
+      "checks": [
+        {
+          "name": "kanban_optimistic_concurrency_workflow_audit_export",
+          "ok": false,
+          "detail": "node:internal/modules/esm/resolve:275\n    throw new ERR_MODULE_NOT_FOUND(\n          ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find module '/tmp/carmen-fase8-eval-dQdHn2/H4_572d09cf13/src/kanban.mjs' imported from /tmp/carmen-fase8-eval-dQdHn2/H4_572d09cf13/[eval1]\n    at finalizeResolution (node:internal/modules/esm/reso"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 126133,
+      "tokensIn": 15419,
+      "tokensOut": 78,
+      "estimatedCostUsd": 0.007827,
+      "stepsCount": 3,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 1,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "XL1",
+      "tier": "very_large",
+      "title": "ERP multi-modul (>300 file) lintas sesi dengan checkpoint restart",
+      "status": "passed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": true,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "name": "large_repo_preserved_over_300_files",
+          "ok": true,
+          "detail": "files=338"
+        },
+        {
+          "name": "returns_cross_module_integration",
+          "ok": true,
+          "detail": "OK"
+        }
+      ],
+      "interventions": 1,
+      "elapsedMs": 334257,
+      "tokensIn": 448843,
+      "tokensOut": 20664,
+      "estimatedCostUsd": 0.255422,
+      "stepsCount": 52,
+      "checkpointResumed": true,
+      "workspaceFilesCount": 338,
+      "stopReason": "step_limit",
+      "error": null
+    },
+    {
+      "taskId": "XL2",
+      "tier": "very_large",
+      "title": "Refactor kontrak lintas 24+ modul di repo >300 file",
+      "status": "passed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": true,
+      "checksPassed": 2,
+      "checksTotal": 2,
+      "checks": [
+        {
+          "name": "all_24_module_formatters_migrated",
+          "ok": true,
+          "detail": "migrated=24/24"
+        },
+        {
+          "name": "new_currency_contract_and_rejects_legacy",
+          "ok": true,
+          "detail": "OK"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 217343,
+      "tokensIn": 84928,
+      "tokensOut": 10611,
+      "estimatedCostUsd": 0.058382,
+      "stepsCount": 37,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 315,
+      "stopReason": null,
+      "error": null
+    },
+    {
+      "taskId": "XL3",
+      "tier": "very_large",
+      "title": "Audit keamanan & patch 6 cacat di repo >300 file",
+      "status": "passed",
+      "usedRealLlm": true,
+      "provider": "custom",
+      "modelId": "deepseek-v4.1-flash",
+      "acceptancePassed": true,
+      "checksPassed": 6,
+      "checksTotal": 6,
+      "checks": [
+        {
+          "name": "sql_injection_parameterized",
+          "ok": true,
+          "detail": "OK"
+        },
+        {
+          "name": "path_traversal_blocked",
+          "ok": true,
+          "detail": "OK"
+        },
+        {
+          "name": "tenant_scoping_enforced",
+          "ok": true,
+          "detail": "OK"
+        },
+        {
+          "name": "password_hash_not_md5_and_verifies",
+          "ok": true,
+          "detail": "OK"
+        },
+        {
+          "name": "admin_export_auth_guard",
+          "ok": true,
+          "detail": "OK"
+        },
+        {
+          "name": "prototype_pollution_blocked",
+          "ok": true,
+          "detail": "OK"
+        }
+      ],
+      "interventions": 0,
+      "elapsedMs": 600628,
+      "tokensIn": 801496,
+      "tokensOut": 18747,
+      "estimatedCostUsd": 0.428875,
+      "stepsCount": 59,
+      "checkpointResumed": false,
+      "workspaceFilesCount": 326,
+      "stopReason": null,
+      "error": null
+    }
+  ],
+  "externalComparisons": {
+    "antigravity": "BELUM_DIJALANKAN_MANUAL",
+    "claudeCode": "BELUM_DIJALANKAN_MANUAL",
+    "codex": "BELUM_DIJALANKAN_MANUAL",
+    "openCode": "BELUM_DIJALANKAN_MANUAL"
+  }
+}

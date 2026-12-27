@@ -18,7 +18,10 @@ interface CliOptions {
   baseUrl?: string;
   tasks?: string[];
   maxCostUsd: number;
+  maxDurationMs?: number;
   outDir: string;
+  proxyOriginFetch: boolean;
+  resumeJsonPath?: string;
 }
 
 const SUPPORTED_PROVIDERS = new Set<ProviderType>([
@@ -47,12 +50,19 @@ function parseArgs(argv: string[]): CliOptions {
     exportBundle: false,
     maxCostUsd: 1.5,
     outDir: path.resolve(process.cwd(), 'benchmarks/fase8/results'),
+    proxyOriginFetch: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--export-bundle') {
       opts.exportBundle = true;
+    } else if (arg === '--proxy-origin-fetch') {
+      opts.proxyOriginFetch = true;
+    } else if (arg === '--resume-json' && argv[i + 1]) {
+      opts.resumeJsonPath = path.resolve(process.cwd(), argv[++i]);
+    } else if (arg.startsWith('--resume-json=')) {
+      opts.resumeJsonPath = path.resolve(process.cwd(), arg.slice('--resume-json='.length));
     } else if (arg === '--provider' && argv[i + 1]) {
       const p = argv[++i].trim().toLowerCase() as ProviderType;
       if (!SUPPORTED_PROVIDERS.has(p)) {
@@ -83,6 +93,12 @@ function parseArgs(argv: string[]): CliOptions {
     } else if (arg.startsWith('--max-cost=')) {
       const v = Number(arg.slice('--max-cost='.length));
       if (Number.isFinite(v) && v > 0) opts.maxCostUsd = v;
+    } else if (arg === '--max-duration-ms' && argv[i + 1]) {
+      const v = Number(argv[++i]);
+      if (Number.isFinite(v) && v > 0) opts.maxDurationMs = Math.floor(v);
+    } else if (arg.startsWith('--max-duration-ms=')) {
+      const v = Number(arg.slice('--max-duration-ms='.length));
+      if (Number.isFinite(v) && v > 0) opts.maxDurationMs = Math.floor(v);
     } else if (arg === '--out' && argv[i + 1]) {
       opts.outDir = path.resolve(process.cwd(), argv[++i]);
     } else if (arg.startsWith('--out=')) {
@@ -244,8 +260,153 @@ async function main(): Promise<void> {
 
   const startedAt = new Date().toISOString();
   const runId = `fase8-${startedAt.replace(/[:.]/g, '-')}`;
-  const results: BenchmarkTaskRunRecord[] = [];
   const safeScrub = (raw: string): string => redactSecret(scrubSecrets(raw), apiKey);
+
+  const jsonPath = opts.resumeJsonPath ?? path.join(opts.outDir, `run-${runId}.json`);
+  const mdPath = path.join(opts.outDir, `REPORT-${runId}.md`);
+  const latestPath = path.join(opts.outDir, 'LATEST_REPORT.md');
+
+  const resultsByTaskId = new Map<string, BenchmarkTaskRunRecord>();
+  let effectiveStartedAt = startedAt;
+  let effectiveRunId = runId;
+
+  if (opts.resumeJsonPath && fs.existsSync(opts.resumeJsonPath)) {
+    try {
+      const existing = JSON.parse(fs.readFileSync(opts.resumeJsonPath, 'utf8')) as Partial<BenchmarkRunReport>;
+      if (typeof existing.startedAt === 'string' && existing.startedAt) {
+        effectiveStartedAt = existing.startedAt;
+      }
+      if (typeof existing.runId === 'string' && existing.runId) {
+        effectiveRunId = existing.runId;
+      }
+      if (Array.isArray(existing.results)) {
+        for (const rec of existing.results) {
+          if (rec && typeof rec.taskId === 'string') {
+            resultsByTaskId.set(rec.taskId, rec);
+          }
+        }
+      }
+      console.log(`Loaded ${resultsByTaskId.size} existing task result(s) from ${opts.resumeJsonPath}`);
+    } catch (loadErr) {
+      console.warn(`Warning: failed to load --resume-json (${loadErr instanceof Error ? loadErr.message : String(loadErr)})`);
+    }
+  }
+
+  const writeSnapshot = (): void => {
+    const taskOrder = new Map(FASE8_BENCHMARK_TASKS.map((t, idx) => [t.id, idx]));
+    const orderedResults = Array.from(resultsByTaskId.values()).sort(
+      (a, b) => (taskOrder.get(a.taskId) ?? 999) - (taskOrder.get(b.taskId) ?? 999)
+    );
+    const byTier: BenchmarkRunReport['summary']['byTier'] = {
+      small: { total: 0, passed: 0, checksPassed: 0, checksTotal: 0 },
+      medium: { total: 0, passed: 0, checksPassed: 0, checksTotal: 0 },
+      heavy: { total: 0, passed: 0, checksPassed: 0, checksTotal: 0 },
+      very_large: { total: 0, passed: 0, checksPassed: 0, checksTotal: 0 },
+    };
+
+    for (const r of orderedResults) {
+      byTier[r.tier].total += 1;
+      if (r.acceptancePassed) byTier[r.tier].passed += 1;
+      byTier[r.tier].checksPassed += r.checksPassed;
+      byTier[r.tier].checksTotal += r.checksTotal;
+    }
+
+    const passedTasks = orderedResults.filter((r) => r.acceptancePassed).length;
+    const totalChecksPassed = orderedResults.reduce((acc, r) => acc + r.checksPassed, 0);
+    const totalChecks = orderedResults.reduce((acc, r) => acc + r.checksTotal, 0);
+
+    const report: BenchmarkRunReport = {
+      runId: effectiveRunId,
+      startedAt: effectiveStartedAt,
+      finishedAt: new Date().toISOString(),
+      usedRealLlm: true,
+      provider,
+      modelId,
+      maxCostUsdPerTask: opts.maxCostUsd,
+      simulatedRestartEnabled: orderedResults.some((r) => r.checkpointResumed) || selectedTasks.some((t) => t.requiresMidRunRestart),
+      summary: {
+        totalTasks: orderedResults.length,
+        passedTasks,
+        failedTasks: orderedResults.filter((r) => r.status === 'failed').length,
+        errorOrTimeoutTasks: orderedResults.filter((r) => r.status === 'error' || r.status === 'timeout').length,
+        passRate: orderedResults.length > 0 ? passedTasks / orderedResults.length : 0,
+        totalChecksPassed,
+        totalChecks,
+        totalInterventions: orderedResults.reduce((acc, r) => acc + r.interventions, 0),
+        totalElapsedMs: orderedResults.reduce((acc, r) => acc + r.elapsedMs, 0),
+        totalTokensIn: orderedResults.reduce((acc, r) => acc + r.tokensIn, 0),
+        totalTokensOut: orderedResults.reduce((acc, r) => acc + r.tokensOut, 0),
+        totalEstimatedCostUsd:
+          Math.round(orderedResults.reduce((acc, r) => acc + r.estimatedCostUsd, 0) * 1_000_000) / 1_000_000,
+        byTier,
+      },
+      results: orderedResults,
+      externalComparisons: {
+        antigravity: 'BELUM_DIJALANKAN_MANUAL',
+        claudeCode: 'BELUM_DIJALANKAN_MANUAL',
+        codex: 'BELUM_DIJALANKAN_MANUAL',
+        openCode: 'BELUM_DIJALANKAN_MANUAL',
+      },
+    };
+
+    fs.mkdirSync(path.dirname(jsonPath), { recursive: true });
+    fs.mkdirSync(opts.outDir, { recursive: true });
+
+    const jsonText = safeScrub(JSON.stringify(report, null, 2) + '\n');
+    const mdText = safeScrub(renderMarkdownReport(report));
+
+    const tmpJson = `${jsonPath}.tmp`;
+    fs.writeFileSync(tmpJson, jsonText, 'utf8');
+    fs.renameSync(tmpJson, jsonPath);
+
+    const tmpLatest = `${latestPath}.tmp`;
+    fs.writeFileSync(tmpLatest, mdText, 'utf8');
+    fs.renameSync(tmpLatest, latestPath);
+
+    fs.writeFileSync(mdPath, mdText, 'utf8');
+  };
+
+  let adapterOverride: import('../../server/providers/types').ProviderAdapter | undefined;
+  if (opts.proxyOriginFetch && provider === 'custom' && opts.baseUrl) {
+    const { OpenAICompatibleAdapter } = await import('../../server/providers/openaiCompatible');
+    const allowedOrigin = new URL(opts.baseUrl).origin;
+    const proxyOriginFetch: import('../../server/providers/openaiCompatible').OutboundFetchFn = async (
+      url,
+      init,
+      fetchOpts
+    ) => {
+      if (new URL(url).origin !== allowedOrigin) {
+        throw new Error(`Blocked unexpected origin: ${new URL(url).origin}`);
+      }
+      const ctrl = new AbortController();
+      const connectTimeoutMs = Math.max(fetchOpts.timeoutMs, 60_000);
+      const timer = setTimeout(() => {
+        ctrl.abort(new Error('connect timeout'));
+      }, connectTimeoutMs);
+      const onExtAbort = () => ctrl.abort(init.signal?.reason);
+      if (init.signal) {
+        if (init.signal.aborted) {
+          clearTimeout(timer);
+          throw init.signal.reason ?? new Error('Aborted');
+        }
+        init.signal.addEventListener('abort', onExtAbort, { once: true });
+      }
+      try {
+        const res = await fetch(url, { ...init, redirect: 'error', signal: ctrl.signal });
+        clearTimeout(timer);
+        return res;
+      } catch (err) {
+        clearTimeout(timer);
+        throw err;
+      } finally {
+        if (init.signal) {
+          init.signal.removeEventListener('abort', onExtAbort);
+        }
+      }
+    };
+    adapterOverride = new OpenAICompatibleAdapter('custom', proxyOriginFetch);
+    console.log(`Using origin-pinned proxy fetch for ${allowedOrigin}`);
+  }
 
   try {
     const adapterConfig = {
@@ -254,6 +415,7 @@ async function main(): Promise<void> {
       label: `Benchmark ${provider}`,
       apiKey,
       ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}),
+      supportsTools: 'yes' as const,
       tierDeclared: 'unknown' as const,
     };
 
@@ -315,52 +477,42 @@ async function main(): Promise<void> {
 
       try {
         if (task.requiresMidRunRestart) {
-          const abortCtrl = new AbortController();
-          let toolActionsSeen = 0;
+          // Pass 1: hit step_limit intentionally at 3 steps to persist a real resumable paused checkpoint
+          const firstMsg = await runAgentTurn({
+            projectId,
+            userId,
+            prompt: task.prompt,
+            mode: 'build',
+            adapterConfig,
+            modelId,
+            adapterOverride,
+            interactive: false,
+            maxSteps: 3,
+            requestTimeoutMs: 120_000,
+            maxTurnDurationMs: opts.maxDurationMs ?? task.defaultMaxDurationMs,
+            maxTurnCostUsd: opts.maxCostUsd,
+            emit: (event, payload) => {
+              if (event === 'status' && payload && typeof payload === 'object') {
+                const reason = (payload as { stopReason?: string }).stopReason;
+                if (reason) stopReason = reason;
+              }
+            },
+          });
+          tokensIn += firstMsg.tokensIn ?? 0;
+          tokensOut += firstMsg.tokensOut ?? 0;
+          stepsCount += firstMsg.toolEvents.length;
+          estimatedCostUsd +=
+            firstMsg.estimatedCostUsd ??
+            estimateModelCostUsd(provider, modelId, firstMsg.tokensIn ?? 0, firstMsg.tokensOut ?? 0);
 
-          try {
-            const firstMsg = await runAgentTurn({
-              projectId,
-              userId,
-              prompt: task.prompt,
-              mode: 'build',
-              adapterConfig,
-              modelId,
-              interactive: false,
-              maxSteps: task.defaultMaxSteps,
-              maxTurnDurationMs: task.defaultMaxDurationMs,
-              maxTurnCostUsd: opts.maxCostUsd,
-              signal: abortCtrl.signal,
-              emit: (event, payload) => {
-                if (event === 'tool_action' && payload && typeof payload === 'object') {
-                  const statusVal = (payload as { status?: string }).status;
-                  if (statusVal === 'success' || statusVal === 'error') {
-                    toolActionsSeen += 1;
-                    if (toolActionsSeen >= 2 && !abortCtrl.signal.aborted) {
-                      abortCtrl.abort(new Error('SIMULATED_MID_RUN_RESTART'));
-                    }
-                  }
-                }
-              },
-            });
-            tokensIn += firstMsg.tokensIn ?? 0;
-            tokensOut += firstMsg.tokensOut ?? 0;
-            stepsCount += firstMsg.toolEvents.length;
-            estimatedCostUsd +=
-              firstMsg.estimatedCostUsd ??
-              estimateModelCostUsd(provider, modelId, firstMsg.tokensIn ?? 0, firstMsg.tokensOut ?? 0);
-          } catch (firstErr) {
-            if (!abortCtrl.signal.aborted) {
-              throw firstErr;
-            }
-          }
-
+          // Simulate server restart & resume from persisted PostgreSQL checkpoint
           await markInterruptedCheckpointsOnStartupAsync();
           const resumable = await listResumableTurnCheckpointsAsync(projectId, userId, 5);
           if (resumable.length > 0) {
             checkpointResumed = true;
             interventions += 1;
             const cp = resumable[0];
+            console.log(`[${task.id}] Simulated restart: resuming checkpoint ${cp.id} (status=${cp.status}, step=${cp.stepCount})`);
             const resumedMsg = await runAgentTurn({
               projectId,
               userId,
@@ -368,12 +520,22 @@ async function main(): Promise<void> {
               mode: 'build',
               adapterConfig,
               modelId,
+              adapterOverride,
               interactive: false,
               resumeCheckpointId: cp.id,
               maxSteps: task.defaultMaxSteps,
-              maxTurnDurationMs: task.defaultMaxDurationMs,
+              requestTimeoutMs: 120_000,
+              maxTurnDurationMs: opts.maxDurationMs ?? task.defaultMaxDurationMs,
               maxTurnCostUsd: opts.maxCostUsd,
-              emit: () => {},
+              emit: (event, payload) => {
+                if (event === 'approval_required' || event === 'question_required') {
+                  interventions += 1;
+                }
+                if (event === 'status' && payload && typeof payload === 'object') {
+                  const reason = (payload as { stopReason?: string }).stopReason;
+                  if (reason) stopReason = reason;
+                }
+              },
             });
             tokensIn += resumedMsg.tokensIn ?? 0;
             tokensOut += resumedMsg.tokensOut ?? 0;
@@ -381,9 +543,10 @@ async function main(): Promise<void> {
             estimatedCostUsd +=
               resumedMsg.estimatedCostUsd ??
               estimateModelCostUsd(provider, modelId, resumedMsg.tokensIn ?? 0, resumedMsg.tokensOut ?? 0);
-            stopReason = cp.stopReason;
+            stopReason = cp.stopReason ?? stopReason;
           } else {
             stopReason = 'no_resumable_checkpoint';
+            console.warn(`[${task.id}] Warning: no resumable checkpoint found after maxSteps:3 pass.`);
           }
         } else {
           const msg = await runAgentTurn({
@@ -393,9 +556,11 @@ async function main(): Promise<void> {
             mode: 'build',
             adapterConfig,
             modelId,
+            adapterOverride,
             interactive: false,
             maxSteps: task.defaultMaxSteps,
-            maxTurnDurationMs: task.defaultMaxDurationMs,
+            requestTimeoutMs: 120_000,
+            maxTurnDurationMs: opts.maxDurationMs ?? task.defaultMaxDurationMs,
             maxTurnCostUsd: opts.maxCostUsd,
             emit: (event, payload) => {
               if (event === 'approval_required' || event === 'question_required') {
@@ -437,7 +602,7 @@ async function main(): Promise<void> {
         status = 'passed';
       }
 
-      results.push({
+      resultsByTaskId.set(task.id, {
         taskId: task.id,
         tier: task.tier,
         title: task.title,
@@ -461,78 +626,17 @@ async function main(): Promise<void> {
         error: errorMsg,
       });
 
+      writeSnapshot();
+
       console.log(
         `[${task.id}] ${status.toUpperCase()} (${evaluation.checksPassed}/${evaluation.checksTotal}) ` +
-          `${(elapsedMs / 1000).toFixed(1)}s $${estimatedCostUsd.toFixed(4)} restart=${checkpointResumed}`
+          `${(elapsedMs / 1000).toFixed(1)}s tokens=${tokensIn}/${tokensOut} $${estimatedCostUsd.toFixed(4)} steps=${stepsCount} restart=${checkpointResumed}` +
+          (errorMsg ? ` err=${errorMsg.slice(0, 120)}` : '')
       );
     }
 
-    const finishedAt = new Date().toISOString();
-    const byTier: BenchmarkRunReport['summary']['byTier'] = {
-      small: { total: 0, passed: 0, checksPassed: 0, checksTotal: 0 },
-      medium: { total: 0, passed: 0, checksPassed: 0, checksTotal: 0 },
-      heavy: { total: 0, passed: 0, checksPassed: 0, checksTotal: 0 },
-      very_large: { total: 0, passed: 0, checksPassed: 0, checksTotal: 0 },
-    };
-
-    for (const r of results) {
-      byTier[r.tier].total += 1;
-      if (r.acceptancePassed) byTier[r.tier].passed += 1;
-      byTier[r.tier].checksPassed += r.checksPassed;
-      byTier[r.tier].checksTotal += r.checksTotal;
-    }
-
-    const passedTasks = results.filter((r) => r.acceptancePassed).length;
-    const totalChecksPassed = results.reduce((acc, r) => acc + r.checksPassed, 0);
-    const totalChecks = results.reduce((acc, r) => acc + r.checksTotal, 0);
-
-    const report: BenchmarkRunReport = {
-      runId,
-      startedAt,
-      finishedAt,
-      usedRealLlm: true,
-      provider,
-      modelId,
-      maxCostUsdPerTask: opts.maxCostUsd,
-      simulatedRestartEnabled: selectedTasks.some((t) => t.requiresMidRunRestart),
-      summary: {
-        totalTasks: results.length,
-        passedTasks,
-        failedTasks: results.filter((r) => r.status === 'failed').length,
-        errorOrTimeoutTasks: results.filter((r) => r.status === 'error' || r.status === 'timeout').length,
-        passRate: results.length > 0 ? passedTasks / results.length : 0,
-        totalChecksPassed,
-        totalChecks,
-        totalInterventions: results.reduce((acc, r) => acc + r.interventions, 0),
-        totalElapsedMs: results.reduce((acc, r) => acc + r.elapsedMs, 0),
-        totalTokensIn: results.reduce((acc, r) => acc + r.tokensIn, 0),
-        totalTokensOut: results.reduce((acc, r) => acc + r.tokensOut, 0),
-        totalEstimatedCostUsd:
-          Math.round(results.reduce((acc, r) => acc + r.estimatedCostUsd, 0) * 1_000_000) / 1_000_000,
-        byTier,
-      },
-      results,
-      externalComparisons: {
-        antigravity: 'BELUM_DIJALANKAN_MANUAL',
-        claudeCode: 'BELUM_DIJALANKAN_MANUAL',
-        codex: 'BELUM_DIJALANKAN_MANUAL',
-        openCode: 'BELUM_DIJALANKAN_MANUAL',
-      },
-    };
-
-    fs.mkdirSync(opts.outDir, { recursive: true });
-    const jsonPath = path.join(opts.outDir, `run-${runId}.json`);
-    const mdPath = path.join(opts.outDir, `REPORT-${runId}.md`);
-    const latestPath = path.join(opts.outDir, 'LATEST_REPORT.md');
-
-    const jsonText = safeScrub(JSON.stringify(report, null, 2) + '\n');
-    const mdText = safeScrub(renderMarkdownReport(report));
-
-    fs.writeFileSync(jsonPath, jsonText, 'utf8');
-    fs.writeFileSync(mdPath, mdText, 'utf8');
-    fs.writeFileSync(latestPath, mdText, 'utf8');
-
-    console.log(`\nSaved raw JSON: ${jsonPath}\nSaved report: ${mdPath}`);
+    writeSnapshot();
+    console.log(`\nSaved raw JSON: ${jsonPath}\nSaved report: ${mdPath}\nLatest report: ${latestPath}`);
   } finally {
     await closeDatabaseAsync().catch(() => {});
     await pgEnv.drop().catch(() => {});
