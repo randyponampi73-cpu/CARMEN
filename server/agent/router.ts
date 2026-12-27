@@ -194,7 +194,8 @@ export class ProviderHealthMonitor {
     modelId: string,
     errorCode: ProviderErrorCode,
     nowMs = Date.now(),
-    credentialFingerprint = 'global'
+    credentialFingerprint = 'global',
+    retryAfterMs?: number
   ): void {
     const fp = credentialFingerprint || 'global';
     const key = this.makeKey(provider, modelId, fp);
@@ -203,7 +204,11 @@ export class ProviderHealthMonitor {
     const decision = classifyFallbackEligibility(errorCode);
     const consecutive = (prev?.consecutiveFailures ?? 0) + 1;
     // Cap backoff multiplier at 3x to keep cooldowns bounded
-    const cooldownMs = decision.cooldownMs * Math.min(3, consecutive);
+    const baseCooldownMs = decision.cooldownMs * Math.min(3, consecutive);
+    const cooldownMs =
+      typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0
+        ? Math.max(baseCooldownMs, Math.min(300_000, Math.round(retryAfterMs)))
+        : baseCooldownMs;
 
     this.entries.set(key, {
       key,

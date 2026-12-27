@@ -136,14 +136,6 @@ export async function createEngineeringWorkflowAsync(params: {
       ? params.targetFiles
       : inferTargetFilesFromPrompt(prompt, projectFiles);
 
-  const prd = generateProjectPrd(prompt, projectFiles);
-  const architecture = generateArchitecturePlan(prd, projectFiles);
-  const taskSpecs = decomposeIntoTaskGraph(prd, architecture);
-  const dagValidation = validateTaskDag(taskSpecs);
-  if (!dagValidation.valid) {
-    throw new Error(dagValidation.reason || 'Task DAG validation failed');
-  }
-
   const workflowId = `wf_${crypto.randomUUID().slice(0, 10)}`;
   const metrics = createInitialWorkflowMetrics();
   const stateMachine = createWorkflowStateMachineSnapshot({
@@ -155,6 +147,15 @@ export async function createEngineeringWorkflowAsync(params: {
     checkpointVersionId,
     retryPolicy,
   });
+  const prd = generateProjectPrd(prompt, projectFiles);
+  const architecture = generateArchitecturePlan(prd, projectFiles);
+  const taskSpecs = decomposeIntoTaskGraph(prd, architecture, {
+    classificationKind: stateMachine.classification.kind,
+  });
+  const dagValidation = validateTaskDag(taskSpecs);
+  if (!dagValidation.valid) {
+    throw new Error(dagValidation.reason || 'Task DAG validation failed');
+  }
   const cleanObjective = scrubSecrets(prd.summary || prompt.slice(0, 200), activeSecrets);
 
   await asyncDb.transaction(async (tx) => {
@@ -241,6 +242,65 @@ export async function getEngineeringWorkflowAsync(
     projectId
   );
   return mapWorkflowRow(row, taskRows.map(mapTaskRow));
+}
+
+export async function approveEngineeringWorkflowAsync(
+  projectId: string,
+  workflowId: string,
+  editedTasks?: Array<{ id: string; title?: string; description?: string; acceptanceCriteria?: string[] }>
+): Promise<PersistedWorkflow | null> {
+  const wf = await getEngineeringWorkflowAsync(projectId, workflowId);
+  if (!wf) return null;
+  if (wf.status !== 'planned') {
+    throw new WorkflowStateConflictError(
+      `Workflow "${workflowId}" hanya dapat disetujui saat berstatus "planned" (saat ini: "${wf.status}").`
+    );
+  }
+  await asyncDb.transaction(async (tx) => {
+    if (Array.isArray(editedTasks)) {
+      for (const patch of editedTasks) {
+        if (!patch.id) continue;
+        const existingTask = wf.tasks.find((t) => t.id === patch.id);
+        if (!existingTask) continue;
+        const nextTitle = typeof patch.title === 'string' && patch.title.trim()
+          ? patch.title.trim().slice(0, 200)
+          : existingTask.title;
+        const nextDesc = typeof patch.description === 'string'
+          ? patch.description.trim().slice(0, 2000)
+          : existingTask.description;
+        const nextAc = Array.isArray(patch.acceptanceCriteria)
+          ? patch.acceptanceCriteria.map((a) => String(a).trim()).filter(Boolean).slice(0, 12)
+          : existingTask.acceptanceCriteria;
+        await tx.run(
+          `UPDATE project_workflow_tasks
+              SET title = ?, description = ?, acceptance_criteria_json = ?, updated_at = datetime('now')
+            WHERE id = ? AND workflow_id = ? AND project_id = ?`,
+          nextTitle,
+          nextDesc,
+          JSON.stringify(nextAc),
+          patch.id,
+          workflowId,
+          projectId
+        );
+      }
+    }
+    const nextStateMachine = wf.stateMachine
+      ? {
+          ...wf.stateMachine,
+          currentState: 'PLAN_VALIDATION' as const,
+          updatedAt: new Date().toISOString(),
+        }
+      : undefined;
+    await tx.run(
+      `UPDATE project_workflows
+          SET stage = 'EXECUTION', metrics_json = ?, updated_at = datetime('now')
+        WHERE id = ? AND project_id = ?`,
+      serializeWorkflowMetricsJson(wf.metrics, wf.revision + 1, nextStateMachine),
+      workflowId,
+      projectId
+    );
+  });
+  return await getEngineeringWorkflowAsync(projectId, workflowId);
 }
 
 export async function listEngineeringWorkflowsAsync(projectId: string): Promise<PersistedWorkflow[]> {
@@ -1345,10 +1405,22 @@ export async function executeEngineeringWorkflowAsync(params: {
       metrics.maxConcurrentTasks = Math.max(metrics.maxConcurrentTasks, lockedBatch.length);
 
       const activeStage = lockedBatch[0].stage;
+      const mappedSmState =
+        activeStage === 'TEST'
+          ? 'TEST_VERIFICATION'
+          : activeStage === 'REVIEW'
+            ? 'REGRESSION_REVIEW'
+            : activeStage === 'RELEASE'
+              ? 'RESULT_REPORTING'
+              : 'IMPLEMENTATION';
+      const syncedSm = wf.stateMachine
+        ? { ...wf.stateMachine, currentState: mappedSmState as typeof wf.stateMachine.currentState, updatedAt: new Date().toISOString() }
+        : undefined;
       const stageUpdate = await safeUpdateWorkflowAsync({
         stage: activeStage,
         status: 'running',
         metrics,
+        ...(syncedSm ? { stateMachine: syncedSm } : {}),
       });
       if (stageUpdate.cancelled) {
         for (const task of lockedBatch) lockCoordinator.release(task.id);

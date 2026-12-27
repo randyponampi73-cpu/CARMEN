@@ -88,10 +88,10 @@ function generateLargeProjectFixture(totalCount: number): Array<{ path: string; 
 }
 
 test('Consistent file limit resolvers align CARMEN_MAX_PROJECT_FILES with code memory ceiling', () => {
-  assert.equal(resolveMaxProjectFilesLimit({}), 500);
+  assert.equal(resolveMaxProjectFilesLimit({}), 2000);
   assert.equal(resolveMaxProjectFilesLimit({ CARMEN_MAX_PROJECT_FILES: '1500' }), 1500);
   assert.equal(resolveMaxProjectFilesLimit({ CARMEN_MAX_PROJECT_FILES: '5000' }), 5000);
-  assert.equal(resolveMaxProjectFilesLimit({ CARMEN_MAX_PROJECT_FILES: '999999' }), 500);
+  assert.equal(resolveMaxProjectFilesLimit({ CARMEN_MAX_PROJECT_FILES: '999999' }), 2000);
 
   assert.equal(resolveMaxIndexedFilesLimit({}), 5000);
   assert.equal(resolveMaxIndexedFilesLimit({ CARMEN_MAX_PROJECT_FILES: '5000' }), 5000);

@@ -886,42 +886,6 @@ function ProviderKeyModalContent({
                 className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="prov-tools" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                  {t.supportsToolsLabel}
-                </label>
-                <CustomSelect
-                  id="prov-tools"
-                  locale={locale}
-                  ariaLabel={t.supportsToolsLabel}
-                  value={formTools}
-                  onChange={(val) => setFormTools(val as TriState)}
-                  options={[
-                    { value: 'unknown', label: t.unknown },
-                    { value: 'yes', label: t.yes },
-                    { value: 'no', label: t.no },
-                  ]}
-                />
-              </div>
-              <div>
-                <label htmlFor="prov-vision" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                  {t.supportsVisionLabel}
-                </label>
-                <CustomSelect
-                  id="prov-vision"
-                  locale={locale}
-                  ariaLabel={t.supportsVisionLabel}
-                  value={formVision}
-                  onChange={(val) => setFormVision(val as TriState)}
-                  options={[
-                    { value: 'unknown', label: t.unknown },
-                    { value: 'yes', label: t.yes },
-                    { value: 'no', label: t.no },
-                  ]}
-                />
-              </div>
-            </div>
             <div className="grid grid-cols-2 gap-2">
               <input
                 value={formExtraHeaderKey}
@@ -941,6 +905,45 @@ function ProviderKeyModalContent({
               />
             </div>
           </>
+        )}
+
+        {(formProvider === 'custom' || isLocalProvider) && (
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="prov-tools" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                {t.supportsToolsLabel}
+              </label>
+              <CustomSelect
+                id="prov-tools"
+                locale={locale}
+                ariaLabel={t.supportsToolsLabel}
+                value={formTools}
+                onChange={(val) => setFormTools(val as TriState)}
+                options={[
+                  { value: 'unknown', label: t.unknown },
+                  { value: 'yes', label: t.yes },
+                  { value: 'no', label: t.no },
+                ]}
+              />
+            </div>
+            <div>
+              <label htmlFor="prov-vision" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                {t.supportsVisionLabel}
+              </label>
+              <CustomSelect
+                id="prov-vision"
+                locale={locale}
+                ariaLabel={t.supportsVisionLabel}
+                value={formVision}
+                onChange={(val) => setFormVision(val as TriState)}
+                options={[
+                  { value: 'unknown', label: t.unknown },
+                  { value: 'yes', label: t.yes },
+                  { value: 'no', label: t.no },
+                ]}
+              />
+            </div>
+          </div>
         )}
 
         <div>

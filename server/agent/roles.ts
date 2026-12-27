@@ -53,6 +53,7 @@ const WEB_NETWORK_TOOLS = new Set(['web_search', 'web_fetch']);
 const FILE_MUTATING_TOOLS = new Set([
   'write_file',
   'edit_file',
+  'apply_patch',
   'delete_file',
   'create_directory',
   'rollback_checkpoint',
@@ -61,6 +62,7 @@ const FILE_MUTATING_TOOLS = new Set([
 const PATH_REQUIRED_MUTATING_TOOLS = new Set([
   'write_file',
   'edit_file',
+  'apply_patch',
   'delete_file',
   'create_directory',
 ]);
@@ -581,6 +583,30 @@ export const ENGINEERING_ROLES: Record<EngineeringRole, EngineeringRoleSpec> = {
   },
 };
 
+const ROLE_FASE2_EXTRA_TOOLS: Record<EngineeringRole, string[]> = {
+  product_architect: ['glob_files', 'lsp_diagnostics', 'lsp_navigate', 'todo_manage', 'query_database'],
+  research_engineer: ['glob_files', 'lsp_diagnostics', 'lsp_navigate', 'todo_manage'],
+  code_reviewer: ['glob_files', 'lsp_diagnostics', 'lsp_navigate', 'todo_manage', 'run_lint'],
+  database_engineer: ['glob_files', 'apply_patch', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'query_database', 'todo_manage', 'update_requirement_checklist', 'git_action'],
+  backend_engineer: ['glob_files', 'apply_patch', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'query_database', 'background_process', 'todo_manage', 'update_requirement_checklist', 'git_action'],
+  frontend_engineer: ['glob_files', 'apply_patch', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'browser_action', 'todo_manage', 'update_requirement_checklist', 'git_action'],
+  security_engineer: ['glob_files', 'apply_patch', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'query_database', 'todo_manage', 'update_requirement_checklist'],
+  qa_engineer: ['glob_files', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'browser_action', 'query_database', 'background_process', 'todo_manage', 'update_requirement_checklist'],
+  debugger: ['glob_files', 'apply_patch', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'query_database', 'browser_action', 'todo_manage', 'update_requirement_checklist', 'git_action'],
+  devops_engineer: ['glob_files', 'apply_patch', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'background_process', 'todo_manage', 'update_requirement_checklist', 'git_action'],
+  performance_engineer: ['glob_files', 'apply_patch', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'query_database', 'todo_manage', 'update_requirement_checklist'],
+  integration_engineer: ['glob_files', 'apply_patch', 'run_lint', 'lsp_diagnostics', 'lsp_navigate', 'browser_action', 'query_database', 'todo_manage', 'update_requirement_checklist', 'git_action'],
+};
+
+for (const [roleKey, extras] of Object.entries(ROLE_FASE2_EXTRA_TOOLS) as Array<[EngineeringRole, string[]]>) {
+  const target = ENGINEERING_ROLES[roleKey];
+  for (const toolName of extras) {
+    if (!target.allowedTools.includes(toolName)) {
+      target.allowedTools.push(toolName);
+    }
+  }
+}
+
 export function getEngineeringRoleSpec(role: EngineeringRole): EngineeringRoleSpec {
   return ENGINEERING_ROLES[role];
 }
@@ -663,10 +689,12 @@ export function resolveRoleForWorkflowState(
   targetFiles: string[] = []
 ): EngineeringRole {
   switch (state) {
-    case 'REQUEST_RECEIVED':
-    case 'REQUEST_UNDERSTANDING':
     case 'PROJECT_INSPECTION':
     case 'CONTEXT_RETRIEVAL':
+      return 'research_engineer';
+
+    case 'REQUEST_RECEIVED':
+    case 'REQUEST_UNDERSTANDING':
     case 'REQUIREMENTS_ANALYSIS':
     case 'ENGINEERING_PLANNING':
     case 'PLAN_VALIDATION':
@@ -677,8 +705,10 @@ export function resolveRoleForWorkflowState(
       return 'devops_engineer';
 
     case 'TEST_VERIFICATION':
-    case 'REGRESSION_REVIEW':
       return 'qa_engineer';
+
+    case 'REGRESSION_REVIEW':
+      return 'code_reviewer';
 
     case 'SECURITY_REVIEW':
       return 'security_engineer';
@@ -836,7 +866,13 @@ export function authorizeRoleToolCall(params: {
     };
   }
 
-  const isFileMutating = FILE_MUTATING_TOOLS.has(toolSpec.name) || (isDynamicMcpTool && toolSpec.mutating);
+  const isMutatingGitAction =
+    toolSpec.name === 'git_action' &&
+    ['commit', 'branch_create', 'branch_switch', 'rollback'].includes(String(args?.action || '').trim());
+  const isFileMutating =
+    FILE_MUTATING_TOOLS.has(toolSpec.name) ||
+    isMutatingGitAction ||
+    (isDynamicMcpTool && toolSpec.mutating);
   if (isFileMutating && !spec.canMutateFiles) {
     return {
       allowed: false,
@@ -850,9 +886,14 @@ export function authorizeRoleToolCall(params: {
 
   // Enforce strict workflow-state mutation separation (R-01):
   // Planning, inspection, verification, review, and reporting states are strictly non-mutating:
-  // block ALL file mutations, install_dependencies, AND arbitrary shell `run_command`.
+  // block ALL file mutations, install_dependencies, background_process, mutating git_action, AND arbitrary shell `run_command`.
   if (state && !MUTATION_ALLOWED_STATES.has(state)) {
-    if (isFileMutating || toolSpec.name === 'install_dependencies' || toolSpec.name === 'run_command') {
+    if (
+      isFileMutating ||
+      toolSpec.name === 'install_dependencies' ||
+      toolSpec.name === 'run_command' ||
+      toolSpec.name === 'background_process'
+    ) {
       return {
         allowed: false,
         code: 'MUTATION_FORBIDDEN_IN_STATE',

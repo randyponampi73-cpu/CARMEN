@@ -2,6 +2,7 @@ import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai';
 import type { ProviderModel } from '../../src/types';
 import { readResponseTextWithLimit, safeOutboundFetch, scrubSecrets } from '../security';
 import { findCatalogEntry, isNonChatModel, loadModelCatalog, resolveModelTier } from './catalog';
+import { resolveMaxOutputTokens } from './maxTokens';
 import {
   getSecretsToScrub,
   normalizeProviderError,
@@ -138,6 +139,7 @@ export class GeminiAdapter implements ProviderAdapter {
   readonly id = 'gemini' as const;
   private readonly fetchFn: GeminiFetchFn;
   private readonly clientFactory: GeminiClientFactory;
+  private readonly discoveredCapabilities = new Map<string, ModelCapabilities>();
 
   constructor(deps?: { fetchFn?: GeminiFetchFn; clientFactory?: GeminiClientFactory }) {
     this.fetchFn = deps?.fetchFn ?? ((url, init, options) => safeOutboundFetch(url, init, options));
@@ -145,9 +147,24 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   capabilities(modelId: string): ModelCapabilities {
+    const cached = this.discoveredCapabilities.get(modelId);
     const entry = findCatalogEntry('gemini', modelId);
+    if (cached) {
+      return {
+        toolCalling: cached.toolCalling,
+        vision: cached.vision,
+        maxContext: cached.maxContext !== 'unknown' ? cached.maxContext : entry?.maxContext ?? 'unknown',
+        maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : entry?.maxOutput ?? 'unknown',
+      };
+    }
     if (!entry) {
-      return { toolCalling: 'yes', vision: 'yes', maxContext: 'unknown', maxOutput: 'unknown' };
+      const isKnownGeminiChat = /^gemini-/i.test(modelId.trim()) && !isNonChatModel(modelId, modelId);
+      return {
+        toolCalling: isKnownGeminiChat ? 'yes' : 'unknown',
+        vision: isKnownGeminiChat ? 'yes' : 'unknown',
+        maxContext: 'unknown',
+        maxOutput: 'unknown',
+      };
     }
     return {
       toolCalling: entry.toolCalling,
@@ -198,6 +215,17 @@ export class GeminiAdapter implements ProviderAdapter {
             catalogEntry: entry,
           });
           const apiName = item.displayName || modelId;
+          const nonChat = isNonChatModel(modelId, apiName);
+          const isKnownGeminiChat = /^gemini-/i.test(modelId.trim()) && !nonChat;
+          const toolCalling = entry?.toolCalling ?? (isKnownGeminiChat ? 'yes' : 'unknown');
+          const vision = entry?.vision ?? (isKnownGeminiChat ? 'yes' : 'unknown');
+          const maxContext = item.inputTokenLimit ?? entry?.maxContext ?? 'unknown';
+          const maxOutput = item.outputTokenLimit ?? entry?.maxOutput ?? 'unknown';
+          if (this.discoveredCapabilities.size >= 500 && !this.discoveredCapabilities.has(modelId)) {
+            const oldest = this.discoveredCapabilities.keys().next().value;
+            if (oldest !== undefined) this.discoveredCapabilities.delete(oldest);
+          }
+          this.discoveredCapabilities.set(modelId, { toolCalling, vision, maxContext, maxOutput });
           results.push({
             id: modelId,
             name: apiName,
@@ -206,13 +234,13 @@ export class GeminiAdapter implements ProviderAdapter {
             providerLabel: config.label,
             tier,
             tierNote,
-            toolCalling: entry?.toolCalling ?? 'yes',
-            vision: entry?.vision ?? 'yes',
-            maxContext: item.inputTokenLimit ?? entry?.maxContext ?? 'unknown',
-            maxOutput: item.outputTokenLimit ?? entry?.maxOutput ?? 'unknown',
+            toolCalling,
+            vision,
+            maxContext,
+            maxOutput,
             source: 'generativelanguage.googleapis.com/v1beta/models',
             lastVerified: new Date().toISOString().slice(0, 10),
-            isNonChat: isNonChatModel(modelId, apiName),
+            isNonChat: nonChat,
           });
         }
 
@@ -340,11 +368,15 @@ export class GeminiAdapter implements ProviderAdapter {
 
     try {
       armIdleTimer();
+      const caps = this.capabilities(modelId);
       const stream = await ai.models.generateContentStream({
         model: modelId,
         contents,
         config: {
           systemInstruction: systemPrompt,
+          ...(typeof caps.maxOutput === 'number' && caps.maxOutput > 0
+            ? { maxOutputTokens: resolveMaxOutputTokens(caps.maxOutput) }
+            : {}),
           ...(functionDeclarations ? { tools: [{ functionDeclarations }] } : {}),
           abortSignal: streamController.signal,
         },
@@ -511,8 +543,15 @@ export class GeminiAdapter implements ProviderAdapter {
         raw.match(/(?:http|status|code|error)[^\d]{0,12}\b(400|401|402|403|404|413|429|500|502|503)\b/i) ||
         raw.match(/^\s*\[?(400|401|402|403|404|413|429|500|502|503)\b/);
       const status = structuredStatus ?? (statusMatch ? Number(statusMatch[1]) : 500);
-      const norm = normalizeProviderError(status, raw);
-      yield { type: 'error', code: norm.code, message: norm.message };
+      const retryDelayMatch = raw.match(/retry(?:Delay|\s+in|\s+after)["':\s]+(\d+(?:\.\d+)?)\s*s\b/i);
+      const retryAfterMs = retryDelayMatch ? Math.round(Number(retryDelayMatch[1]) * 1000) : null;
+      const norm = normalizeProviderError(status, raw, retryAfterMs);
+      yield {
+        type: 'error',
+        code: norm.code,
+        message: norm.message,
+        ...(retryAfterMs !== null && retryAfterMs > 0 ? { retryAfterMs } : {}),
+      };
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
       if (signal) signal.removeEventListener('abort', onCallerAbort);

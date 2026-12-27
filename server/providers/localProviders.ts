@@ -15,9 +15,11 @@ import {
   type DnsLookupFn,
   type PinnedTransportFn,
 } from '../security';
+import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
 import {
   getSecretsToScrub,
   normalizeProviderError,
+  parseRetryAfterMs,
   resolveStreamIdleTimeoutMs,
   sanitizeOllamaModelOptions,
   type ChatStreamRequest,
@@ -115,7 +117,7 @@ function inferLocalTools(config?: ProviderAdapterConfig, metadata?: OllamaModelM
     return config.supportsTools;
   }
   if (metadata?.capabilities && metadata.capabilities.length > 0) {
-    return metadata.capabilities.includes('tools') ? 'yes' : 'unknown';
+    return metadata.capabilities.includes('tools') ? 'yes' : 'no';
   }
   return 'unknown';
 }
@@ -603,14 +605,8 @@ export class LocalProviderAdapter implements ProviderAdapter {
         if (tc.function?.arguments && typeof tc.function.arguments === 'object' && !Array.isArray(tc.function.arguments)) {
           args = tc.function.arguments;
         } else if (typeof tc.function?.arguments === 'string' && tc.function.arguments.trim()) {
-          try {
-            const parsedArgs = JSON.parse(tc.function.arguments);
-            if (parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)) {
-              args = parsedArgs as Record<string, unknown>;
-            }
-          } catch {
-            args = {};
-          }
+          const repaired = tryRepairToolArgumentsJson(tc.function.arguments);
+          args = repaired.ok ? repaired.value : {};
         }
         toolCalls.push({
           id: tc.id || `ollama_tc_${idx}_${Date.now()}`,
@@ -753,65 +749,97 @@ export class LocalProviderAdapter implements ProviderAdapter {
     let res: Response;
     let activeProtocol: 'ollama-native' | 'openai-sse' = useNativeOllama ? 'ollama-native' : 'openai-sse';
 
-    try {
-      if (useNativeOllama) {
-        const rootUrl = stripTrailingV1(normalizedBaseUrl);
-        const nativePayload: Record<string, unknown> = {
-          model: req.modelId,
-          messages: buildNativeOllamaMessages(req),
-          stream: true,
+    const sleepLocalAbortable = (ms: number): Promise<void> =>
+      new Promise((resolve, reject) => {
+        if (req.signal?.aborted) {
+          reject(new Error('Aborted'));
+          return;
+        }
+        const t = setTimeout(() => {
+          req.signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, ms);
+        const onAbort = () => {
+          clearTimeout(t);
+          reject(new Error('Aborted'));
         };
-        const nativeOptions = buildNativeOllamaOptions(effectiveOpts);
-        if (nativeOptions) nativePayload.options = nativeOptions;
-        if (typeof effectiveOpts?.think === 'boolean') nativePayload.think = effectiveOpts.think;
-        if (effectiveOpts?.format !== undefined) nativePayload.format = effectiveOpts.format;
-        if (effectiveOpts?.keep_alive !== undefined) nativePayload.keep_alive = effectiveOpts.keep_alive;
-        if (req.tools && req.tools.length > 0 && req.config.supportsTools !== 'no') {
-          nativePayload.tools = req.tools.map((t) => ({
-            type: 'function',
-            function: {
-              name: t.name,
-              description: t.description,
-              parameters: t.parameters,
+        req.signal?.addEventListener('abort', onAbort, { once: true });
+      });
+
+    try {
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        if (useNativeOllama) {
+          const rootUrl = stripTrailingV1(normalizedBaseUrl);
+          const nativePayload: Record<string, unknown> = {
+            model: req.modelId,
+            messages: buildNativeOllamaMessages(req),
+            stream: true,
+          };
+          const nativeOptions = buildNativeOllamaOptions(effectiveOpts);
+          if (nativeOptions) nativePayload.options = nativeOptions;
+          if (typeof effectiveOpts?.think === 'boolean') nativePayload.think = effectiveOpts.think;
+          if (effectiveOpts?.format !== undefined) nativePayload.format = effectiveOpts.format;
+          if (effectiveOpts?.keep_alive !== undefined) nativePayload.keep_alive = effectiveOpts.keep_alive;
+          if (req.tools && req.tools.length > 0 && req.config.supportsTools !== 'no') {
+            nativePayload.tools = req.tools.map((t) => ({
+              type: 'function',
+              function: {
+                name: t.name,
+                description: t.description,
+                parameters: t.parameters,
+              },
+            }));
+          }
+
+          res = await this.localFetch(
+            `${rootUrl}/api/chat`,
+            {
+              method: 'POST',
+              headers,
+              body: JSON.stringify(nativePayload),
+              signal: req.signal,
             },
-          }));
+            connectTimeoutMs,
+            idleTimeoutMs
+          );
+
+          // Graceful compatibility fallback: if an OpenAI-only proxy returns 404 for /api/chat without saying model not found
+          if (res.status === 404) {
+            const bodyPreview = await readResponseTextWithLimit(res, 32 * 1024).catch(() => '');
+            const looksLikeMissingModel = /model\b[^.]{0,80}\b(?:not found|does not exist)/i.test(bodyPreview);
+            if (!looksLikeMissingModel) {
+              activeProtocol = 'openai-sse';
+              res = await openOpenAiCompatStream();
+            } else {
+              const norm = normalizeProviderError(404, bodyPreview);
+              yield {
+                type: 'error',
+                code: 'MODEL_NOT_FOUND',
+                message: scrubSecrets(
+                  `${norm.message} Jalankan "ollama pull ${req.modelId}" di mesin Ollama Anda.`,
+                  secrets
+                ),
+              };
+              return;
+            }
+          }
+        } else {
+          res = await openOpenAiCompatStream();
         }
 
-        res = await this.localFetch(
-          `${rootUrl}/api/chat`,
-          {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(nativePayload),
-            signal: req.signal,
-          },
-          connectTimeoutMs,
-          idleTimeoutMs
-        );
-
-        // Graceful compatibility fallback: if an OpenAI-only proxy returns 404 for /api/chat without saying model not found
-        if (res.status === 404) {
-          const bodyPreview = await readResponseTextWithLimit(res, 32 * 1024).catch(() => '');
-          const looksLikeMissingModel = /model\b[^.]{0,80}\b(?:not found|does not exist)/i.test(bodyPreview);
-          if (!looksLikeMissingModel) {
-            activeProtocol = 'openai-sse';
-            res = await openOpenAiCompatStream();
-          } else {
-            const norm = normalizeProviderError(404, bodyPreview);
-            yield {
-              type: 'error',
-              code: 'MODEL_NOT_FOUND',
-              message: scrubSecrets(
-                `${norm.message} Jalankan "ollama pull ${req.modelId}" di mesin Ollama Anda.`,
-                secrets
-              ),
-            };
-            return;
+        if (attempt < 3 && (res.status === 429 || res.status === 503)) {
+          const retryMs = parseRetryAfterMs(res.headers);
+          const baseWait = Math.min(3_000, 400 * Math.pow(2, attempt - 1));
+          const waitMs = retryMs !== null ? retryMs : Math.min(3_000, Math.round(baseWait * (0.75 + Math.random() * 0.5)));
+          if (waitMs <= 3_000) {
+            await res.body?.cancel().catch(() => {});
+            await sleepLocalAbortable(waitMs);
+            continue;
           }
         }
-      } else {
-        res = await openOpenAiCompatStream();
+        break;
       }
+      res = res!;
     } catch (err) {
       if (req.signal?.aborted) {
         yield { type: 'done' };
@@ -827,8 +855,9 @@ export class LocalProviderAdapter implements ProviderAdapter {
     }
 
     if (!res.ok) {
+      const retryMs = parseRetryAfterMs(res.headers);
       const errBody = await readResponseTextWithLimit(res, 256 * 1024).catch(() => '');
-      const norm = normalizeProviderError(res.status, errBody);
+      const norm = normalizeProviderError(res.status, errBody, retryMs);
       const hint =
         this.id === 'ollama' && norm.code === 'MODEL_NOT_FOUND'
           ? ` Jalankan "ollama pull ${req.modelId}" di mesin Ollama Anda.`
@@ -837,6 +866,7 @@ export class LocalProviderAdapter implements ProviderAdapter {
         type: 'error',
         code: norm.code,
         message: scrubSecrets(`${norm.message}${hint}`, secrets),
+        ...(retryMs !== null && retryMs > 0 ? { retryAfterMs: retryMs } : {}),
       };
       return;
     }
@@ -1017,26 +1047,16 @@ export class LocalProviderAdapter implements ProviderAdapter {
           if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
             parsedArgs = rawArgs;
           } else if (typeof rawArgs === 'string' && rawArgs.trim()) {
-            try {
-              const obj = JSON.parse(rawArgs);
-              if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-                parsedArgs = obj as Record<string, unknown>;
-              } else {
-                events.push({
-                  type: 'error',
-                  code: 'TOOL_ARGS_TRUNCATED',
-                  message: `Argumen tool "${name}" bukan objek JSON valid.`,
-                });
-                return events;
-              }
-            } catch {
+            const repaired = tryRepairToolArgumentsJson(rawArgs);
+            if (!repaired.ok) {
               events.push({
                 type: 'error',
                 code: 'TOOL_ARGS_TRUNCATED',
-                message: `Argumen JSON tool "${name}" terpotong atau tidak valid pada Ollama.`,
+                message: `Argumen JSON tool "${name}" terpotong atau tidak valid pada Ollama (${repaired.error}).`,
               });
               return events;
             }
+            parsedArgs = repaired.value;
           }
           nativeToolCalls.push({
             id: tc.id || `ollama_tc_${nativeToolCalls.length}_${Date.now()}`,
@@ -1130,26 +1150,16 @@ export class LocalProviderAdapter implements ProviderAdapter {
           const rawArgs = tc.args.trim();
           let parsedArgs: Record<string, unknown> = {};
           if (rawArgs) {
-            try {
-              const obj = JSON.parse(rawArgs);
-              if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-                parsedArgs = obj as Record<string, unknown>;
-              } else {
-                yield {
-                  type: 'error',
-                  code: 'TOOL_ARGS_TRUNCATED',
-                  message: `Argumen tool "${tc.name}" bukan objek JSON valid.`,
-                };
-                return;
-              }
-            } catch {
+            const repaired = tryRepairToolArgumentsJson(rawArgs);
+            if (!repaired.ok) {
               yield {
                 type: 'error',
                 code: 'TOOL_ARGS_TRUNCATED',
-                message: `Argumen JSON tool "${tc.name}" terpotong atau tidak valid pada provider lokal.`,
+                message: `Argumen JSON tool "${tc.name}" terpotong atau tidak valid pada provider lokal (${repaired.error}).`,
               };
               return;
             }
+            parsedArgs = repaired.value;
           }
           parsedBatch.push({ id: tc.id, name: tc.name, arguments: parsedArgs });
         }

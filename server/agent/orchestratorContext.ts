@@ -9,15 +9,17 @@ import {
   type SkillPermission,
   type SkillPreflightOutcome,
 } from '../skills';
+import { buildCompactRepoMap } from './architectureMap';
 import {
   getEngineeringMemoryAsync,
   refreshProjectCodeIndexAsync,
   retrieveIntelligentContext,
 } from './codeMemory';
+import { asyncDb } from '../db';
 
 /**
  * Builds the budgeted Project Intelligence context appendix for the orchestrator prompt.
- * Automatically attempts a bounded incremental AST index refresh when cold, and falls back
+ * Automatically attempts a bounded incremental AST index refresh when cold or stale, and falls back
  * gracefully to existing memory or empty context if indexing fails, cancels, or times out.
  */
 export async function buildOrchestratorContextAppendixAsync(params: {
@@ -54,7 +56,26 @@ export async function buildOrchestratorContextAppendixAsync(params: {
   let engMemory = cachedMemory ?? (await getEngineeringMemoryAsync(projectId));
   let usedFallback = false;
 
-  if (engMemory.codeIndex.fileCount === 0 && fileCountHint > 0) {
+  let isStale = engMemory.codeIndex.fileCount === 0 && fileCountHint > 0;
+  if (!isStale && fileCountHint > 0 && engMemory.codeIndex.indexedAt) {
+    try {
+      const projRow = await asyncDb.get<{ updated_at?: string | Date }>(
+        'SELECT updated_at FROM projects WHERE id = ?',
+        projectId
+      );
+      if (projRow?.updated_at) {
+        const projMs = new Date(projRow.updated_at).getTime();
+        const idxMs = new Date(engMemory.codeIndex.indexedAt).getTime();
+        if (Number.isFinite(projMs) && Number.isFinite(idxMs) && projMs > idxMs + 1000) {
+          isStale = true;
+        }
+      }
+    } catch {
+      // Keep existing memory
+    }
+  }
+
+  if (isStale) {
     try {
       const refreshed = await refreshProjectCodeIndexAsync(projectId, activeSecrets, {
         signal,
@@ -98,13 +119,26 @@ export async function buildOrchestratorContextAppendixAsync(params: {
     },
   });
 
+  let appendix = retrieved.text;
+  if (engMemory.codeIndex.fileCount > 15 && appendix.length < maxChars - 300) {
+    const remainingBudget = Math.max(400, Math.min(2000, maxChars - appendix.length - 16));
+    const repoMap = buildCompactRepoMap(
+      engMemory.codeIndex.files || {},
+      engMemory.codeIndex.astGraph,
+      remainingBudget
+    );
+    if (repoMap) {
+      appendix = appendix ? `${appendix}\n\n${repoMap}` : repoMap;
+    }
+  }
+
   return {
-    appendix: retrieved.text,
+    appendix,
     usedFallback,
     selectedFiles: retrieved.selectedFiles.map((f) => f.file),
     impactedPackages: retrieved.impactedPackages,
     relatedTestFiles: retrieved.relatedTestFiles,
-    estimatedTokens: retrieved.estimatedTokens,
+    estimatedTokens: Math.ceil(appendix.length / 4),
     memory: engMemory,
   };
 }

@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS projects (
   locked_paths_json TEXT NOT NULL DEFAULT '[]',
   sandbox_network_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   permission_mode TEXT NULL,
+  max_turn_cost_usd DOUBLE PRECISION NULL,
+  max_turn_steps INTEGER NULL,
+  hooks_json TEXT NOT NULL DEFAULT '[]',
   archived BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -438,6 +441,47 @@ CREATE TABLE IF NOT EXISTS user_deploy_tokens (
   PRIMARY KEY (user_id, target)
 );
 
+CREATE TABLE IF NOT EXISTS agent_turn_checkpoints (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  prompt TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'build',
+  step_count INTEGER NOT NULL DEFAULT 0,
+  max_steps INTEGER NOT NULL DEFAULT 100,
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+  loop_messages_json TEXT NOT NULL DEFAULT '[]',
+  loop_state_json TEXT NOT NULL DEFAULT '{}',
+  checklist_json TEXT NOT NULL DEFAULT '[]',
+  todo_json TEXT NOT NULL DEFAULT '[]',
+  tool_events_json TEXT NOT NULL DEFAULT '[]',
+  stop_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_agent_turn_checkpoints_project
+  ON agent_turn_checkpoints(project_id, status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS project_todos (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  items_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS project_requirement_checklists (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  session_id TEXT,
+  items_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_project_req_checklists_project
+  ON project_requirement_checklists(project_id, updated_at DESC);
+
 
 INSERT INTO schema_migrations (version, name)
 VALUES
@@ -461,7 +505,8 @@ VALUES
   ('018_user_deploy_tokens', 'Add user_deploy_tokens table storing AES-256-GCM encrypted per-user deployment provider tokens'),
   ('019_sandbox_free_network', 'Add projects.sandbox_network_enabled toggle for free container mode network access'),
   ('020_permission_mode', 'Add projects.permission_mode for per-project agent permission mode (ask/auto/default)'),
-  ('021_admin_only_coarena_and_builtin_skills', 'Disable pre-existing non-admin Coarena provider keys and remove non-admin built-in skill preferences')
+  ('021_admin_only_coarena_and_builtin_skills', 'Disable pre-existing non-admin Coarena provider keys and remove non-admin built-in skill preferences'),
+  ('022_fase2_agent_core', 'Add project budgets/hooks columns, agent_turn_checkpoints, project_todos, and project_requirement_checklists tables')
 ON CONFLICT (version) DO NOTHING;
 
 -- Core platform tables remain strictly in the platform schema (`users`, `sessions`, `projects`, `provider_keys`).

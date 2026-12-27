@@ -217,6 +217,32 @@ export function formatActionVerb(tool: ToolActionEvent['tool'], locale: Locale):
       return id ? 'Mencari di web' : 'Search web';
     case 'web_fetch':
       return id ? 'Membaca halaman web' : 'Fetch web page';
+    case 'glob_files':
+      return id ? 'Mencocokkan pola file' : 'Glob files';
+    case 'apply_patch':
+      return id ? 'Menerapkan patch' : 'Apply patch';
+    case 'run_lint':
+      return id ? 'Menjalankan linter' : 'Run linter';
+    case 'background_process':
+      return id ? 'Mengelola proses latar' : 'Manage background process';
+    case 'browser_action':
+      return id ? 'Berinteraksi di browser' : 'Browser action';
+    case 'query_database':
+      return id ? 'Menjalankan kueri baca DB' : 'Query database';
+    case 'git_action':
+      return id ? 'Menjalankan aksi Git' : 'Git action';
+    case 'lsp_diagnostics':
+      return id ? 'Memeriksa diagnostik kode' : 'Code diagnostics';
+    case 'lsp_navigate':
+      return id ? 'Menavigasi simbol kode' : 'Navigate code symbol';
+    case 'todo_manage':
+      return id ? 'Memperbarui daftar tugas' : 'Update todo list';
+    case 'ask_user':
+      return id ? 'Bertanya ke pengguna' : 'Ask user';
+    case 'update_requirement_checklist':
+      return id ? 'Memperbarui daftar kebutuhan' : 'Update checklist';
+    case 'spawn_subagent':
+      return id ? 'Menjalankan subagen' : 'Spawn subagent';
     default:
       return String(tool);
   }
@@ -794,6 +820,50 @@ export const COPY = {
     skillsStatusSuccess: 'Selesai',
     skillsStatusFallback: 'Fallback ke Agen Bawaan',
     skillsStatusDenied: 'Ditolak (Kurang Izin)',
+    // Fase 2 Agent Core
+    planGateToggleLabel: 'Minta persetujuan rencana',
+    planApprovalTitle: 'Persetujuan Rencana Eksekusi',
+    planApprove: 'Setujui & Jalankan',
+    planRevise: 'Minta Revisi',
+    planReject: 'Batalkan',
+    planFeedbackPlaceholder: 'Catatan atau revisi untuk rencana (opsional)...',
+    planEditStepsHint: 'Anda dapat mengedit judul langkah sebelum menyetujui.',
+    userQuestionTitle: 'Pertanyaan dari Agen',
+    userQuestionSubmit: 'Kirim Jawaban',
+    userQuestionPlaceholder: 'Tulis jawaban Anda...',
+    checkpointExtTitle: 'Checkpoint Batas Langkah',
+    checkpointExtend: 'Perpanjang',
+    checkpointStop: 'Berhenti',
+    checkpointExtraStepsLabel: 'Tambah langkah',
+    resumeFromCheckpoint: 'Lanjutkan dari Checkpoint',
+    checklistTitle: 'Daftar Kebutuhan',
+    todosTitle: 'Daftar Tugas',
+    subagentsTitle: 'Subagen',
+    capToolsYes: 'Mendukung tool-calling asli',
+    capToolsNo: 'Model teks saja (mode format terstruktur)',
+    capToolsUnknown: 'Kemampuan tool-calling belum terverifikasi',
+    capVisionYes: 'Mendukung gambar (vision)',
+    capReasoningYes: 'Mendukung penalaran (reasoning)',
+    visionUnsupportedAttachmentWarn: 'Model ini tidak mendukung gambar — lampiran tidak akan dikirim.',
+    slashCommandsAria: 'Perintah slash dan skill',
+    slashBuiltInTag: 'Perintah',
+    slashProjectTag: 'Proyek',
+    slashSkillTag: 'Skill',
+    turnBudgetTitle: 'Anggaran per Giliran',
+    turnBudgetDesc: 'Batasi langkah dan estimasi biaya maksimal per giliran agen (kosongkan untuk bawaan).',
+    maxTurnStepsLabel: 'Maksimal langkah (5–500)',
+    maxTurnCostUsdLabel: 'Maksimal biaya USD (0.01–500)',
+    projectHooksTitle: 'Hooks Siklus Hidup Proyek',
+    projectHooksDesc: 'Aturan otomatis sebelum/sesudah tool atau saat giliran selesai.',
+    hookAddAction: 'Tambah Hook',
+    hookRemoveAction: 'Hapus',
+    hookSaveAction: 'Simpan Hooks',
+    hookEventLabel: 'Event',
+    hookActionLabel: 'Aksi',
+    hookToolPatternLabel: 'Pola tool (opsional)',
+    hookCommandOrMsgLabel: 'Perintah atau pesan',
+    hookFileCountNote: 'aturan hook tambahan dimuat dari .carmen/hooks.json',
+    hookSaveFail: 'Gagal menyimpan hooks proyek.',
   },
   en: {
     // General & Navigation
@@ -1366,6 +1436,50 @@ export const COPY = {
     skillsStatusSuccess: 'Completed',
     skillsStatusFallback: 'Fallback to Built-in Core',
     skillsStatusDenied: 'Denied (Missing Permission)',
+    // Fase 2 Agent Core
+    planGateToggleLabel: 'Require plan approval',
+    planApprovalTitle: 'Execution Plan Approval',
+    planApprove: 'Approve & Run',
+    planRevise: 'Request Revision',
+    planReject: 'Cancel',
+    planFeedbackPlaceholder: 'Notes or revision feedback (optional)...',
+    planEditStepsHint: 'You can edit step titles before approving.',
+    userQuestionTitle: 'Question from Agent',
+    userQuestionSubmit: 'Send Answer',
+    userQuestionPlaceholder: 'Type your answer...',
+    checkpointExtTitle: 'Step Limit Checkpoint',
+    checkpointExtend: 'Extend',
+    checkpointStop: 'Stop',
+    checkpointExtraStepsLabel: 'Extra steps',
+    resumeFromCheckpoint: 'Continue from Checkpoint',
+    checklistTitle: 'Requirement Checklist',
+    todosTitle: 'Todo List',
+    subagentsTitle: 'Subagents',
+    capToolsYes: 'Supports native tool calling',
+    capToolsNo: 'Text-only model (structured action mode)',
+    capToolsUnknown: 'Tool-calling capability unverified',
+    capVisionYes: 'Supports images (vision)',
+    capReasoningYes: 'Supports reasoning',
+    visionUnsupportedAttachmentWarn: 'This model does not support images — the attachment will not be sent.',
+    slashCommandsAria: 'Slash commands and skills',
+    slashBuiltInTag: 'Command',
+    slashProjectTag: 'Project',
+    slashSkillTag: 'Skill',
+    turnBudgetTitle: 'Turn Budget',
+    turnBudgetDesc: 'Cap maximum steps and estimated cost per agent turn (leave blank for default).',
+    maxTurnStepsLabel: 'Max steps (5–500)',
+    maxTurnCostUsdLabel: 'Max cost USD (0.01–500)',
+    projectHooksTitle: 'Project Lifecycle Hooks',
+    projectHooksDesc: 'Automatic rules run before/after tools or when a turn finishes.',
+    hookAddAction: 'Add Hook',
+    hookRemoveAction: 'Remove',
+    hookSaveAction: 'Save Hooks',
+    hookEventLabel: 'Event',
+    hookActionLabel: 'Action',
+    hookToolPatternLabel: 'Tool pattern (optional)',
+    hookCommandOrMsgLabel: 'Command or message',
+    hookFileCountNote: 'additional hook rule(s) loaded from .carmen/hooks.json',
+    hookSaveFail: 'Failed to save project hooks.',
   },
 } as const;
 

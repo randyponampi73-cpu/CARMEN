@@ -106,6 +106,19 @@ export function evaluateWriteFileOverwriteGuard(params: {
   };
 }
 
+import {
+  compileSafeGlob,
+  executeFase2ToolAsync,
+  type Fase2ToolRuntimeDeps,
+  type TodoItemRecord,
+} from './fase2ToolHandlers';
+import { findConflictingSubagentFileLock } from './fileLockManager';
+import type { UserQuestionRequestEvent } from './interactionGate';
+import { invalidateProjectLspCache } from './lspService';
+import type { RecordedToolOutcome, RequirementChecklistItem } from './requirementChecklist';
+
+export type { TodoItemRecord };
+
 export interface WebToolExecutionOptions {
   budget?: WebCallBudget;
   provider?: SearchProvider;
@@ -114,6 +127,16 @@ export interface WebToolExecutionOptions {
   allowFullRewrite?: boolean;
   writeGuardMode?: 'warn' | 'enforce';
   autoInstallDependencies?: boolean;
+  lockOwnerId?: string;
+  userId?: string;
+  sessionId?: string;
+  interactiveMode?: boolean;
+  onUserQuestion?: (event: UserQuestionRequestEvent) => void;
+  onTodoUpdate?: (items: TodoItemRecord[]) => void;
+  checklistRef?: { items: RequirementChecklistItem[] };
+  recordedTools?: RecordedToolOutcome[];
+  onChecklistUpdate?: (items: RequirementChecklistItem[]) => void;
+  spawnSubagentFn?: Fase2ToolRuntimeDeps['spawnSubagentFn'];
 }
 
 const VERIFICATION_SEGMENT_PATTERNS: RegExp[] = [
@@ -260,33 +283,111 @@ export async function executeTool(
     if (!query || query.length > 200) {
       return { ok: false, target: query || '(kosong)', result: 'Query pencarian harus 1–200 karakter.', mutated: false };
     }
-    const rows = await asyncDb.all<{ path: string; content: string }>(
-      'SELECT path, content FROM project_files WHERE project_id = ? ORDER BY path',
-      projectId
-    );
-    const needle = query.toLowerCase();
+    const useRegex = safeArgs.regex === true;
+    const caseSensitive = safeArgs.case_sensitive === true;
+    const filesOnly = safeArgs.files_only === true;
+    const contextLines =
+      typeof safeArgs.context_lines === 'number' && Number.isFinite(safeArgs.context_lines)
+        ? Math.max(0, Math.min(5, Math.floor(safeArgs.context_lines)))
+        : 0;
+    const maxResults =
+      typeof safeArgs.max_results === 'number' && Number.isFinite(safeArgs.max_results)
+        ? Math.max(1, Math.min(200, Math.floor(safeArgs.max_results)))
+        : 50;
+    const includeGlob = typeof safeArgs.include_glob === 'string' && safeArgs.include_glob.trim()
+      ? compileSafeGlob(safeArgs.include_glob.trim())
+      : null;
+    if (typeof safeArgs.include_glob === 'string' && safeArgs.include_glob.trim() && !includeGlob) {
+      return { ok: false, target: query, result: 'Pola include_glob tidak valid.', mutated: false, errorClass: 'validation' };
+    }
+
+    let matcher: RegExp | null = null;
+    if (useRegex) {
+      try {
+        matcher = new RegExp(query, caseSensitive ? '' : 'i');
+      } catch (err) {
+        return {
+          ok: false,
+          target: query,
+          result: `Regex pencarian tidak valid: ${err instanceof Error ? err.message : String(err)}`,
+          mutated: false,
+          errorClass: 'validation',
+        };
+      }
+    }
+
+    // Use SQL LIKE prefilter for literal queries on large repos so we avoid loading unrelated files into memory
+    const rows = !useRegex
+      ? await asyncDb.all<{ path: string; content: string }>(
+          caseSensitive
+            ? 'SELECT path, content FROM project_files WHERE project_id = ? AND content LIKE ? ORDER BY path'
+            : 'SELECT path, content FROM project_files WHERE project_id = ? AND LOWER(content) LIKE ? ORDER BY path',
+          projectId,
+          `%${(caseSensitive ? query : query.toLowerCase()).replace(/[\\%_]/g, '\\$&')}%`
+        ).catch(async () =>
+          await asyncDb.all<{ path: string; content: string }>(
+            'SELECT path, content FROM project_files WHERE project_id = ? ORDER BY path',
+            projectId
+          )
+        )
+      : await asyncDb.all<{ path: string; content: string }>(
+          'SELECT path, content FROM project_files WHERE project_id = ? ORDER BY path',
+          projectId
+        );
+
+    const needle = caseSensitive ? query : query.toLowerCase();
     const matches: string[] = [];
+    const matchedFiles = new Set<string>();
     for (const row of rows) {
       if (normDir && row.path !== normDir && !row.path.startsWith(`${normDir}/`)) continue;
+      if (includeGlob && !includeGlob.test(row.path)) continue;
       const lines = row.content.split('\n');
+      let fileMatched = false;
       for (let idx = 0; idx < lines.length; idx += 1) {
-        if (lines[idx].toLowerCase().includes(needle)) {
-          matches.push(`${row.path}:${idx + 1}: ${lines[idx].trim().slice(0, 160)}`);
-          if (matches.length >= 50) break;
+        const lineText = lines[idx];
+        const hit = matcher
+          ? matcher.test(lineText)
+          : (caseSensitive ? lineText : lineText.toLowerCase()).includes(needle);
+        if (!hit) continue;
+        fileMatched = true;
+        if (filesOnly) {
+          matchedFiles.add(row.path);
+          break;
         }
+        if (contextLines > 0) {
+          const from = Math.max(0, idx - contextLines);
+          const to = Math.min(lines.length - 1, idx + contextLines);
+          for (let c = from; c <= to; c += 1) {
+            const sep = c === idx ? ':' : '-';
+            matches.push(`${row.path}${sep}${c + 1}${sep} ${lines[c].trim().slice(0, 160)}`);
+          }
+          matches.push('--');
+        } else {
+          matches.push(`${row.path}:${idx + 1}: ${lineText.trim().slice(0, 160)}`);
+        }
+        if (matches.length >= maxResults) break;
       }
-      if (matches.length >= 50) break;
+      if (filesOnly && fileMatched && matchedFiles.size >= maxResults) break;
+      if (!filesOnly && matches.length >= maxResults) break;
     }
+    const output = filesOnly
+      ? Array.from(matchedFiles).join('\n')
+      : matches.join('\n');
     return {
       ok: true,
       target: query,
-      result: matches.length > 0 ? matches.join('\n') : `Tidak ditemukan kecocokan untuk "${query}".`,
+      result: output || `Tidak ditemukan kecocokan untuk "${query}".`,
       mutated: false,
     };
   }
 
-  const checkProjectPathLockedAsync = async (targetPath: string): Promise<string | null> =>
-    findProjectLockedPathAsync(projectId, targetPath);
+  const checkProjectPathLockedAsync = async (targetPath: string): Promise<string | null> => {
+    const userLock = await findProjectLockedPathAsync(projectId, targetPath);
+    if (userLock) return userLock;
+    const subLock = findConflictingSubagentFileLock(projectId, targetPath, webOptions?.lockOwnerId);
+    if (subLock) return `subagent:${subLock.ownerId} (${subLock.lockedPath})`;
+    return null;
+  };
 
   if (name === 'create_directory') {
     const norm = normalizeProjectPath(String(safeArgs.path || '').replace(/\/+$/, ''));
@@ -430,6 +531,7 @@ export async function executeTool(
       );
     }
     await asyncDb.run(`UPDATE projects SET updated_at = datetime('now') WHERE id = ?`, projectId);
+    invalidateProjectLspCache(projectId);
     if (norm === 'schema.sql') {
       const sync = await projectRuntime.syncSchemaAsync(projectId);
       if (!sync.ok) {
@@ -485,18 +587,23 @@ export async function executeTool(
     if (firstIdx === -1) {
       return { ok: false, target: norm, result: `Teks target tidak ditemukan di ${norm}.`, mutated: false };
     }
-    const secondIdx = row.content.indexOf(search, firstIdx + search.length);
-    if (secondIdx !== -1) {
-      return {
-        ok: false,
-        target: norm,
-        result: `Teks target ditemukan lebih dari satu kali di ${norm} sehingga ambigu. Sertakan baris konteks di sekitarnya agar unik.`,
-        mutated: false,
-      };
+    const replaceAll = safeArgs.replace_all === true;
+    let nextContent: string;
+    if (replaceAll) {
+      nextContent = row.content.split(search).join(effectiveReplace);
+    } else {
+      const secondIdx = row.content.indexOf(search, firstIdx + search.length);
+      if (secondIdx !== -1) {
+        return {
+          ok: false,
+          target: norm,
+          result: `Teks target ditemukan lebih dari satu kali di ${norm} sehingga ambigu. Sertakan baris konteks di sekitarnya agar unik atau set replace_all=true.`,
+          mutated: false,
+        };
+      }
+      nextContent =
+        row.content.slice(0, firstIdx) + effectiveReplace + row.content.slice(firstIdx + search.length);
     }
-
-    const nextContent =
-      row.content.slice(0, firstIdx) + effectiveReplace + row.content.slice(firstIdx + search.length);
     if (Buffer.byteLength(nextContent, 'utf8') > MAX_PROJECT_FILE_BYTES) {
       return {
         ok: false,
@@ -512,6 +619,7 @@ export async function executeTool(
       row.id
     );
     await asyncDb.run(`UPDATE projects SET updated_at = datetime('now') WHERE id = ?`, projectId);
+    invalidateProjectLspCache(projectId);
     if (norm === 'schema.sql') {
       const sync = await projectRuntime.syncSchemaAsync(projectId);
       if (!sync.ok) {
@@ -541,6 +649,7 @@ export async function executeTool(
       return { ok: false, target: norm, result: `File ${norm} tidak ditemukan.`, mutated: false };
     }
     await asyncDb.run(`UPDATE projects SET updated_at = datetime('now') WHERE id = ?`, projectId);
+    invalidateProjectLspCache(projectId);
     if (norm === 'schema.sql') {
       await projectRuntime.syncSchemaAsync(projectId);
     }
@@ -625,9 +734,26 @@ export async function executeTool(
       ? rawPkgs.split(/\s+/).filter((p) => /^(@[a-z0-9._-]+\/)?[a-z0-9._-]+(@[a-z0-9._^~-]+)?$/i.test(p))
       : [];
     if (rawPkgs && pkgTokens.length === 0) {
-      return { ok: false, target: rawPkgs, result: 'Format nama paket npm tidak valid.', mutated: false };
+      return { ok: false, target: rawPkgs, result: 'Format nama paket tidak valid.', mutated: false };
     }
-    const cmd = pkgTokens.length > 0 ? `npm install ${pkgTokens.join(' ')}` : 'npm install';
+    const pm =
+      safeArgs.package_manager === 'pnpm' || safeArgs.package_manager === 'yarn'
+        ? safeArgs.package_manager
+        : 'npm';
+    const action = safeArgs.action === 'uninstall' ? 'uninstall' : 'install';
+    const isDev = safeArgs.dev === true;
+    let cmd: string;
+    if (action === 'uninstall') {
+      if (pkgTokens.length === 0) {
+        return { ok: false, target: action, result: 'Sebutkan nama paket yang ingin dihapus.', mutated: false, errorClass: 'validation' };
+      }
+      cmd = pm === 'yarn' ? `yarn remove ${pkgTokens.join(' ')}` : `${pm} remove ${pkgTokens.join(' ')}`;
+    } else if (pkgTokens.length > 0) {
+      const devFlag = isDev ? (pm === 'yarn' ? ' -D' : ' --save-dev') : '';
+      cmd = pm === 'yarn' ? `yarn add${devFlag} ${pkgTokens.join(' ')}` : `${pm} ${pm === 'pnpm' ? 'add' : 'install'}${devFlag} ${pkgTokens.join(' ')}`;
+    } else {
+      cmd = `${pm} install`;
+    }
     const res = await runtimeManager.runCommandAsync(projectId, cmd, { signal, caller: 'install' });
     const syncedNote =
       res.syncedFiles && res.syncedFiles.length > 0
@@ -644,7 +770,27 @@ export async function executeTool(
   }
 
   if (name === 'run_tests' || name === 'build_project') {
-    const targetCmd = name === 'run_tests' ? 'npm test' : 'npm run build';
+    let targetCmd = name === 'run_tests' ? 'npm test' : 'npm run build';
+    if (name === 'run_tests') {
+      const rawScript = typeof safeArgs.script === 'string' ? safeArgs.script.trim() : '';
+      const rawTarget = typeof safeArgs.target === 'string' ? safeArgs.target.trim() : '';
+      if (rawScript && /^[a-zA-Z0-9:_-]{1,64}$/.test(rawScript)) {
+        targetCmd = `npm run ${rawScript}`;
+      }
+      if (rawTarget) {
+        const normTarget = normalizeProjectPath(rawTarget);
+        if (!normTarget || /[;&|`$<>'"]/.test(rawTarget)) {
+          return {
+            ok: false,
+            target: rawTarget,
+            result: 'Target file tes tidak valid.',
+            mutated: false,
+            errorClass: 'validation',
+          };
+        }
+        targetCmd = rawScript ? `npm run ${rawScript} -- ${normTarget}` : `npx tsx --test ${normTarget}`;
+      }
+    }
     const workspaceDir = await projectRuntime.syncWorkspaceToDiskAsync(projectId);
     const depCheck = inspectMissingBuildDependencies(workspaceDir);
     let installedDeps = false;
@@ -1029,12 +1175,55 @@ export async function executeTool(
     const liveTables = await projectRuntime.inspectDatabaseAsync(projectId).catch(() => []);
     const liveNames = new Set(liveTables.map((t) => t.name.toLowerCase()));
     const pendingTables = declaredTables.filter((t) => !liveNames.has(t.name.toLowerCase())).map((t) => t.name);
+
+    const migrationFiles = await asyncDb
+      .all<{ path: string }>(
+        `SELECT path FROM project_files WHERE project_id = ? AND path LIKE 'migrations/%.sql' ORDER BY path`,
+        projectId
+      )
+      .catch(() => []);
+
+    const colDiffLines: string[] = [];
+    if (liveTables.length > 0 && declaredTables.length > 0) {
+      const colRows = await asyncDb
+        .queryTenant<{ table_name: string; column_name: string }>(
+          projectId,
+          `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()`
+        )
+        .then((r) => r.rows)
+        .catch(() => []);
+      if (colRows.length > 0) {
+        const liveColsByTable = new Map<string, Set<string>>();
+        for (const cr of colRows) {
+          const tbl = cr.table_name.toLowerCase();
+          const set = liveColsByTable.get(tbl) ?? new Set<string>();
+          set.add(cr.column_name.toLowerCase());
+          liveColsByTable.set(tbl, set);
+        }
+        for (const t of declaredTables) {
+          const liveSet = liveColsByTable.get(t.name.toLowerCase());
+          if (!liveSet) continue;
+          const missingCols = t.columns.filter((c) => {
+            const colName = c.trim().split(/\s+/)[0]?.replace(/["`]/g, '').toLowerCase();
+            return colName && !liveSet.has(colName);
+          });
+          if (missingCols.length > 0) {
+            colDiffLines.push(`Kolom belum ada di ${t.name}: ${missingCols.join(', ')}`);
+          }
+        }
+      }
+    }
+
     const lines = [
       `Keamanan schema.sql: AMAN`,
       `DDL destruktif: ${destructiveMatch ? `TERDETEKSI (${destructiveMatch[1]}) — gunakan migrasi aditif tanpa DROP destruktif` : 'tidak ada (aditif aman)'}`,
       `Tabel dideklarasikan (${declaredTables.length}): ${declaredTables.map((t) => `${t.name}[${t.columns.length} kolom]`).join(', ') || '(tidak ada)'}`,
       `Tabel aktif di PostgreSQL (${liveTables.length}): ${liveTables.map((t) => `${t.name}(${t.rows.length} baris)`).join(', ') || '(belum tersinkron)'}`,
       ...(pendingTables.length > 0 ? [`Tabel belum tersinkron: ${pendingTables.join(', ')} (jalankan db:sync)`] : ['Sinkronisasi tabel: sesuai']),
+      ...colDiffLines,
+      ...(migrationFiles.length > 0
+        ? [`File migrasi terdeteksi (${migrationFiles.length}): ${migrationFiles.map((m) => m.path).join(', ')}`]
+        : []),
     ];
     return {
       ok: !destructiveMatch,
@@ -1138,6 +1327,21 @@ export async function executeTool(
       };
     }
   }
+
+  const fase2Result = await executeFase2ToolAsync(projectId, name, safeArgs, activeSecrets, signal, {
+    lockOwnerId: webOptions?.lockOwnerId,
+    userId: webOptions?.userId,
+    sessionId: webOptions?.sessionId,
+    interactiveMode: webOptions?.interactiveMode,
+    onUserQuestion: webOptions?.onUserQuestion,
+    onTodoUpdate: webOptions?.onTodoUpdate,
+    checklistRef: webOptions?.checklistRef,
+    recordedTools: webOptions?.recordedTools,
+    onChecklistUpdate: webOptions?.onChecklistUpdate,
+    spawnSubagentFn: webOptions?.spawnSubagentFn,
+    checkProjectPathLockedAsync,
+  });
+  if (fase2Result) return fase2Result;
 
   if (name.startsWith('mcp__')) {
     const mcpRes = await callApprovedMcpToolAsync({

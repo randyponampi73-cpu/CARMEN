@@ -6,6 +6,7 @@ import cookieParser from 'cookie-parser';
 import express, { type Request } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { stopAllAgentSessions } from './server/agent/orchestrator';
+import { markInterruptedCheckpointsOnStartupAsync } from './server/agent/turnCheckpoint';
 import { formatEnvironmentStartupReport, validateEnvironmentConfig } from './server/config/envConfig';
 import {
   closeDatabaseAsync,
@@ -268,6 +269,7 @@ async function startServer() {
     process.exit(1);
   }
   await initDatabaseAsync();
+  await markInterruptedCheckpointsOnStartupAsync();
   hostSandboxManager.registerShutdownListener(() => {
     stopAllAgentSessions();
     projectRuntime.stopAllProcesses();

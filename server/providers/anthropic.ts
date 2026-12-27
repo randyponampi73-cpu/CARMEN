@@ -1,5 +1,6 @@
 import type { ProviderModel } from '../../src/types';
 import { readResponseTextWithLimit, safeOutboundFetch, scrubSecrets } from '../security';
+import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
 import { findCatalogEntry, isNonChatModel, resolveModelTier } from './catalog';
 import {
   getSecretsToScrub,
@@ -130,15 +131,31 @@ const learnedMaxTokens = new Map<string, number>();
 export class AnthropicAdapter implements ProviderAdapter {
   readonly id = 'anthropic' as const;
   private readonly fetchFn: AnthropicFetchFn;
+  private readonly discoveredCapabilities = new Map<string, ModelCapabilities>();
 
   constructor(fetchFn?: AnthropicFetchFn) {
     this.fetchFn = fetchFn ?? ((url, init, options) => safeOutboundFetch(url, init, options));
   }
 
   capabilities(modelId: string): ModelCapabilities {
+    const cached = this.discoveredCapabilities.get(modelId);
     const entry = findCatalogEntry('anthropic', modelId);
+    if (cached) {
+      return {
+        toolCalling: cached.toolCalling,
+        vision: cached.vision,
+        maxContext: cached.maxContext !== 'unknown' ? cached.maxContext : entry?.maxContext ?? 'unknown',
+        maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : entry?.maxOutput ?? 'unknown',
+      };
+    }
     if (!entry) {
-      return { toolCalling: 'yes', vision: 'yes', maxContext: 'unknown', maxOutput: 'unknown' };
+      const isKnownClaude = /^claude-(?:3|4|sonnet|opus|haiku)/i.test(modelId.trim());
+      return {
+        toolCalling: isKnownClaude ? 'yes' : 'unknown',
+        vision: isKnownClaude ? 'yes' : 'unknown',
+        maxContext: 'unknown',
+        maxOutput: 'unknown',
+      };
     }
     return {
       toolCalling: entry.toolCalling,
@@ -181,6 +198,16 @@ export class AnthropicAdapter implements ProviderAdapter {
         tierDeclared: config.tierDeclared,
         catalogEntry: entry,
       });
+      const isKnownClaude = /^claude-(?:3|4|sonnet|opus|haiku)/i.test(item.id.trim());
+      const toolCalling = entry?.toolCalling ?? (isKnownClaude ? 'yes' : 'unknown');
+      const vision = entry?.vision ?? (isKnownClaude ? 'yes' : 'unknown');
+      const maxContext = entry?.maxContext ?? 'unknown';
+      const maxOutput = entry?.maxOutput ?? 'unknown';
+      if (this.discoveredCapabilities.size >= 500 && !this.discoveredCapabilities.has(item.id)) {
+        const oldest = this.discoveredCapabilities.keys().next().value;
+        if (oldest !== undefined) this.discoveredCapabilities.delete(oldest);
+      }
+      this.discoveredCapabilities.set(item.id, { toolCalling, vision, maxContext, maxOutput });
       const apiName = item.display_name || item.id;
       out.push({
         id: item.id,
@@ -190,10 +217,10 @@ export class AnthropicAdapter implements ProviderAdapter {
         providerLabel: config.label,
         tier,
         tierNote,
-        toolCalling: entry?.toolCalling ?? 'yes',
-        vision: entry?.vision ?? 'yes',
-        maxContext: entry?.maxContext ?? 'unknown',
-        maxOutput: entry?.maxOutput ?? 'unknown',
+        toolCalling,
+        vision,
+        maxContext,
+        maxOutput,
         source: 'api.anthropic.com/v1/models',
         lastVerified: new Date().toISOString().slice(0, 10),
         isNonChat: isNonChatModel(item.id, apiName),
@@ -291,7 +318,8 @@ export class AnthropicAdapter implements ProviderAdapter {
 
       if (attempt < 3 && (res.status === 429 || res.status === 503 || res.status === 529)) {
         const retryMs = parseRetryAfterMs(res.headers);
-        const waitMs = retryMs !== null ? retryMs : Math.min(3_000, 400 * Math.pow(2, attempt - 1));
+        const baseWait = Math.min(3_000, 400 * Math.pow(2, attempt - 1));
+        const waitMs = retryMs !== null ? retryMs : Math.min(3_000, Math.round(baseWait * (0.75 + Math.random() * 0.5)));
         if (waitMs <= 3_000) {
           await res.body?.cancel().catch(() => {});
           try {
@@ -324,7 +352,12 @@ export class AnthropicAdapter implements ProviderAdapter {
         }
         const retryMs = parseRetryAfterMs(res.headers);
         const norm = normalizeProviderError(400, scrubSecrets(errBodyText, getSecretsToScrub(config)), retryMs);
-        yield { type: 'error', code: norm.code, message: norm.message };
+        yield {
+          type: 'error',
+          code: norm.code,
+          message: norm.message,
+          ...(retryMs !== null && retryMs > 0 ? { retryAfterMs: retryMs } : {}),
+        };
         return;
       }
       break;
@@ -335,7 +368,12 @@ export class AnthropicAdapter implements ProviderAdapter {
       const retryMs = parseRetryAfterMs(res?.headers);
       const body = res ? scrubSecrets(await readResponseTextWithLimit(res, 512 * 1024).catch(() => ''), getSecretsToScrub(config)) : '';
       const norm = normalizeProviderError(status, body, retryMs);
-      yield { type: 'error', code: norm.code, message: norm.message };
+      yield {
+        type: 'error',
+        code: norm.code,
+        message: norm.message,
+        ...(retryMs !== null && retryMs > 0 ? { retryAfterMs: retryMs } : {}),
+      };
       return;
     }
 
@@ -477,27 +515,16 @@ export class AnthropicAdapter implements ProviderAdapter {
               let parsedArgs: Record<string, unknown> = {};
               const trimmedJson = activeToolJson.trim();
               if (trimmedJson) {
-                let parsed: unknown;
-                try {
-                  parsed = JSON.parse(trimmedJson);
-                } catch (parseErr) {
-                  const errMsg = parseErr instanceof Error ? parseErr.message : 'JSON tidak valid';
+                const repaired = tryRepairToolArgumentsJson(trimmedJson);
+                if (!repaired.ok) {
                   yield {
                     type: 'error',
                     code: 'TOOL_ARGS_TRUNCATED',
-                    message: `Argumen JSON untuk tool "${activeToolName}" rusak atau terpotong (${errMsg}).`,
+                    message: `Argumen JSON untuk tool "${activeToolName}" rusak atau terpotong (${repaired.error}).`,
                   };
                   return;
                 }
-                if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-                  yield {
-                    type: 'error',
-                    code: 'UNKNOWN',
-                    message: `Argumen JSON untuk tool "${activeToolName}" harus berupa objek JSON yang valid.`,
-                  };
-                  return;
-                }
-                parsedArgs = parsed as Record<string, unknown>;
+                parsedArgs = repaired.value;
               }
               completedToolCalls.push({ id: activeToolId, name: activeToolName, arguments: parsedArgs });
               activeToolId = '';

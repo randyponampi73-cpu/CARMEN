@@ -533,6 +533,30 @@ export function ModelSelect({
                 <span className="font-mono tabular-nums shrink-0">{contextShort}</span>
               </>
             )}
+            {m.toolCalling === 'yes' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[var(--success-text)] shrink-0">Tools</span>
+              </>
+            )}
+            {m.toolCalling === 'no' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[var(--warning-text)] shrink-0">Text-only</span>
+              </>
+            )}
+            {m.vision === 'yes' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="shrink-0">Vision</span>
+              </>
+            )}
+            {m.thinking === 'yes' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="shrink-0">Reasoning</span>
+              </>
+            )}
           </div>
         ),
         badge: <TierBadge tier={m.tier as ModelTier} locale={locale} note={m.tierNote} nonInteractive />,

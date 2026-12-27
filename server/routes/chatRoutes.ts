@@ -6,8 +6,16 @@ import {
   runAgentTurn,
   stopAgentSession,
 } from '../agent/orchestrator';
+import {
+  listPendingInteractionsForProject,
+  resolveCheckpointExtension,
+  resolvePlanApproval,
+  resolveUserQuestion,
+  type EditablePlanStep,
+} from '../agent/interactionGate';
 import { listPendingApprovalsForProject, resolveToolApproval } from '../agent/permissionGate';
 import { type RouteCandidate } from '../agent/router';
+import { listResumableTurnCheckpointsAsync } from '../agent/turnCheckpoint';
 import { asyncDb } from '../db';
 import type { AuthMiddleware, AuthedRequest } from '../middleware/auth';
 import { asyncHandler, chatJsonParser, normalizeJsonBody } from '../middleware/httpHelpers';
@@ -46,7 +54,9 @@ import {
   validateProviderExtraHeaders,
   validateProviderHeaderName,
 } from '../security';
+import { dispatchSlashCommandAsync } from '../agent/slashCommands';
 import {
+  getAllUserSecrets,
   getUserByokAdapterConfigs,
   resolveAdapterConfigFromRow,
 } from '../services/providerKeyService';
@@ -86,6 +96,10 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       skillMode: rawSkillMode,
       selectedSkillNames: rawSelectedSkillNames,
       disableAllSkills: rawDisableAllSkills,
+      requirePlanApproval: rawRequirePlanApproval,
+      maxSteps: rawMaxSteps,
+      maxTurnCostUsd: rawMaxTurnCostUsd,
+      resumeCheckpointId: rawResumeCheckpointId,
     } = req.body as {
       prompt?: unknown;
       mode?: 'build' | 'discuss';
@@ -97,6 +111,10 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       skillMode?: SkillInvocationMode;
       selectedSkillNames?: string[];
       disableAllSkills?: boolean;
+      requirePlanApproval?: unknown;
+      maxSteps?: unknown;
+      maxTurnCostUsd?: unknown;
+      resumeCheckpointId?: unknown;
       localProviderConfig?: {
         provider: ProviderType;
         label: string;
@@ -151,6 +169,56 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
     }
 
     const isAdmin = isAdminUser(req.user);
+    const reqLocale =
+      (req.body as { locale?: unknown }).locale === 'en' ||
+      String(req.headers['accept-language'] || '').toLowerCase().startsWith('en')
+        ? 'en'
+        : 'id';
+
+    let effectivePrompt = prompt.trim();
+    let effectiveMode: 'build' | 'discuss' = mode === 'discuss' ? 'discuss' : 'build';
+
+    if (effectivePrompt.startsWith('/')) {
+      const userSecretsForSlash = await getAllUserSecrets(req.user!.id).catch(() => []);
+      const slash = await dispatchSlashCommandAsync({
+        projectId: req.params.id,
+        rawPrompt: effectivePrompt,
+        locale: reqLocale,
+        activeSecrets: userSecretsForSlash,
+        isAdmin,
+      });
+      if (slash.kind === 'instant') {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+        const instantId = `msg_${crypto.randomUUID().slice(0, 12)}`;
+        res.write(`event: text_delta\ndata: ${JSON.stringify({ text: slash.text })}\n\n`);
+        res.write(
+          `event: done\ndata: ${JSON.stringify({
+            messageId: instantId,
+            text: slash.text,
+            tokensIn: 0,
+            tokensOut: 0,
+            estimatedCostUsd: 0,
+            stopReason: 'instant_command',
+            canContinue: false,
+            clearLocal: Boolean(slash.clearLocal),
+            instantCommand: true,
+          })}\n\n`
+        );
+        res.end();
+        return;
+      }
+      if (slash.kind === 'rewrite') {
+        effectivePrompt = slash.prompt;
+        if (slash.mode) effectiveMode = slash.mode;
+        if (slash.requirePlanApproval) {
+          (req.body as { requirePlanApproval?: boolean }).requirePlanApproval = true;
+        }
+      }
+    }
+
     if (!isAdmin && typeof modelId === 'string' && isCoarenaModelId(modelId)) {
       return res.status(403).json({ error: PROVIDER_ADMIN_ONLY_ERROR, code: PROVIDER_ADMIN_ONLY_CODE });
     }
@@ -486,11 +554,26 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
 
     try {
       await ensureBuiltinSkillsSyncedAsync();
+      const effectiveRequirePlanApproval =
+        Boolean(rawRequirePlanApproval) ||
+        Boolean((req.body as { requirePlanApproval?: boolean }).requirePlanApproval);
+      const parsedMaxSteps =
+        typeof rawMaxSteps === 'number' && Number.isFinite(rawMaxSteps)
+          ? Math.max(5, Math.min(500, Math.floor(rawMaxSteps)))
+          : undefined;
+      const parsedMaxTurnCostUsd =
+        typeof rawMaxTurnCostUsd === 'number' && Number.isFinite(rawMaxTurnCostUsd) && rawMaxTurnCostUsd > 0
+          ? Math.min(500, rawMaxTurnCostUsd)
+          : undefined;
+      const resumeCheckpointId =
+        typeof rawResumeCheckpointId === 'string' && rawResumeCheckpointId.trim()
+          ? rawResumeCheckpointId.trim()
+          : undefined;
       const savedMsg = await runAgentTurn({
         projectId: req.params.id,
         userId: req.user!.id,
-        prompt: prompt.trim(),
-        mode: mode === 'discuss' ? 'discuss' : 'build',
+        prompt: effectivePrompt,
+        mode: effectiveMode,
         imageBase64: validatedImageBase64,
         imageMimeType: validatedImageMimeType,
         adapterConfig,
@@ -501,6 +584,11 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         requestedSkillNames: selectedSkillNames,
         disableAllSkills,
         isAdmin,
+        requirePlanApproval: effectiveRequirePlanApproval,
+        ...(parsedMaxSteps !== undefined ? { maxSteps: parsedMaxSteps } : {}),
+        ...(parsedMaxTurnCostUsd !== undefined ? { maxTurnCostUsd: parsedMaxTurnCostUsd } : {}),
+        ...(resumeCheckpointId ? { resumeCheckpointId } : {}),
+        interactive: true,
         emit,
       });
       const routedToPlatformKey = actualRoutedProviderKeyId.startsWith('key_platform_');
@@ -563,6 +651,122 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       return res.status(status).json({ error: result.error, code: result.code });
     }
     return res.json({ ok: true, approvalId: approvalId.trim(), decision });
+  });
+
+  app.get('/api/projects/:id/chat/interactions', requireAuth, requireProjectOwner, (req: AuthedRequest, res) => {
+    const pending = listPendingInteractionsForProject(req.params.id, req.user!.id);
+    const approvals = listPendingApprovalsForProject(req.params.id, req.user!.id);
+    return res.json({ approvals, ...pending });
+  });
+
+  app.get('/api/projects/:id/chat/checkpoints', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
+    const rawLimit = Number(req.query.limit || 10);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 10;
+    const checkpoints = await listResumableTurnCheckpointsAsync(req.params.id, req.user!.id, limit);
+    return res.json({ checkpoints });
+  }));
+
+  app.post('/api/projects/:id/chat/plan-decision', requireAuth, requireProjectOwner, (req: AuthedRequest, res) => {
+    const { requestId, decision, feedback, editedSteps } = (req.body || {}) as {
+      requestId?: unknown;
+      decision?: unknown;
+      feedback?: unknown;
+      editedSteps?: unknown;
+    };
+    if (typeof requestId !== 'string' || !requestId.trim()) {
+      return res.status(400).json({ error: 'requestId wajib berupa teks dan tidak boleh kosong.' });
+    }
+    if (decision !== 'approve' && decision !== 'revise' && decision !== 'reject') {
+      return res.status(400).json({ error: 'decision wajib berupa "approve", "revise", atau "reject".' });
+    }
+    const cleanSteps = Array.isArray(editedSteps)
+      ? editedSteps
+          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+          .map((s): EditablePlanStep => ({
+            id: typeof s.id === 'string' ? s.id.trim().slice(0, 40) : '',
+            title: typeof s.title === 'string' ? s.title.trim().slice(0, 200) : '',
+            phase:
+              s.phase === 'inspect' ||
+              s.phase === 'design' ||
+              s.phase === 'implement' ||
+              s.phase === 'verify' ||
+              s.phase === 'repair'
+                ? s.phase
+                : undefined,
+          }))
+          .filter((s) => s.id && s.title)
+      : undefined;
+    const result = resolvePlanApproval({
+      requestId: requestId.trim(),
+      projectId: req.params.id,
+      userId: req.user!.id,
+      decision,
+      feedback: typeof feedback === 'string' ? feedback : undefined,
+      editedSteps: cleanSteps,
+    });
+    if (!result.ok) {
+      const status = result.code === 'PLAN_REQUEST_FORBIDDEN' ? 403 : 404;
+      return res.status(status).json({ error: result.error, code: result.code });
+    }
+    return res.json({ ok: true, requestId: requestId.trim(), decision });
+  });
+
+  app.post('/api/projects/:id/chat/answer', requireAuth, requireProjectOwner, (req: AuthedRequest, res) => {
+    const { questionId, answer, selectedOption } = (req.body || {}) as {
+      questionId?: unknown;
+      answer?: unknown;
+      selectedOption?: unknown;
+    };
+    if (typeof questionId !== 'string' || !questionId.trim()) {
+      return res.status(400).json({ error: 'questionId wajib berupa teks dan tidak boleh kosong.' });
+    }
+    const cleanAnswer = typeof answer === 'string' ? answer.trim() : '';
+    const cleanOpt = typeof selectedOption === 'string' ? selectedOption.trim() : '';
+    if (!cleanAnswer && !cleanOpt) {
+      return res.status(400).json({ error: 'answer atau selectedOption wajib diisi.' });
+    }
+    const result = resolveUserQuestion({
+      questionId: questionId.trim(),
+      projectId: req.params.id,
+      userId: req.user!.id,
+      answer: cleanAnswer || cleanOpt,
+      selectedOption: cleanOpt || undefined,
+    });
+    if (!result.ok) {
+      const status = result.code === 'QUESTION_FORBIDDEN' ? 403 : 404;
+      return res.status(status).json({ error: result.error, code: result.code });
+    }
+    return res.json({ ok: true, questionId: questionId.trim() });
+  });
+
+  app.post('/api/projects/:id/chat/checkpoint-decision', requireAuth, requireProjectOwner, (req: AuthedRequest, res) => {
+    const { checkpointId, decision, extraSteps } = (req.body || {}) as {
+      checkpointId?: unknown;
+      decision?: unknown;
+      extraSteps?: unknown;
+    };
+    if (typeof checkpointId !== 'string' || !checkpointId.trim()) {
+      return res.status(400).json({ error: 'checkpointId wajib berupa teks dan tidak boleh kosong.' });
+    }
+    if (decision !== 'extend' && decision !== 'stop') {
+      return res.status(400).json({ error: 'decision wajib berupa "extend" atau "stop".' });
+    }
+    const parsedExtra =
+      typeof extraSteps === 'number' && Number.isFinite(extraSteps)
+        ? Math.max(5, Math.min(100, Math.floor(extraSteps)))
+        : undefined;
+    const result = resolveCheckpointExtension({
+      checkpointId: checkpointId.trim(),
+      projectId: req.params.id,
+      userId: req.user!.id,
+      decision,
+      extraSteps: parsedExtra,
+    });
+    if (!result.ok) {
+      const status = result.code === 'CHECKPOINT_REQUEST_FORBIDDEN' ? 403 : 404;
+      return res.status(status).json({ error: result.error, code: result.code });
+    }
+    return res.json({ ok: true, checkpointId: checkpointId.trim(), decision, extraSteps: result.extraSteps ?? 0 });
   });
 
 }

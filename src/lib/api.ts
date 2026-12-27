@@ -451,6 +451,9 @@ export const api = {
       sandboxNetworkEnabled: boolean;
       confirmedNetworkEnable: boolean;
       permissionMode: import('../types').StoredPermissionMode | 'default';
+      maxTurnCostUsd: number | null;
+      maxTurnSteps: number | null;
+      hooks: import('../types').ProjectHookRule[];
     }>
   ) =>
     request<{
@@ -458,6 +461,8 @@ export const api = {
       sandboxNetworkEnabled?: boolean;
       permissionMode?: import('../types').StoredPermissionMode;
       effectivePermissionMode?: import('../types').AgentPermissionMode;
+      maxTurnCostUsd?: number | null;
+      maxTurnSteps?: number | null;
       containerReconfigured?: boolean;
     }>(`/api/projects/${id}`, {
       method: 'PATCH',
@@ -466,6 +471,23 @@ export const api = {
   duplicateProject: (id: string) =>
     request<{ id: string; name: string }>(`/api/projects/${id}/duplicate`, { method: 'POST' }),
   deleteProject: (id: string) => request<{ ok: boolean }>(`/api/projects/${id}`, { method: 'DELETE' }),
+  getProjectHooks: (projectId: string) =>
+    request<{
+      hooks: import('../types').ProjectHookRule[];
+      effectiveHooks: import('../types').ProjectHookRule[];
+      fileHooksCount: number;
+    }>(`/api/projects/${projectId}/hooks`),
+  saveProjectHooks: (projectId: string, hooks: import('../types').ProjectHookRule[]) =>
+    request<{
+      ok: boolean;
+      hooks: import('../types').ProjectHookRule[];
+      effectiveHooks: import('../types').ProjectHookRule[];
+    }>(`/api/projects/${projectId}/hooks`, {
+      method: 'PUT',
+      body: JSON.stringify({ hooks }),
+    }),
+  getProjectCommands: (projectId: string) =>
+    request<{ commands: import('../types').SlashCommandMeta[] }>(`/api/projects/${projectId}/commands`),
 
   // Workspace & Activity
   getActivity: () =>
@@ -491,6 +513,52 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify({ approvalId, decision }),
+      }
+    ),
+  getPendingChatInteractions: (projectId: string) =>
+    request<{
+      approvals: import('../types').PermissionRequestEvent[];
+      planApprovals: import('../types').PlanApprovalRequestEvent[];
+      questions: import('../types').UserQuestionRequestEvent[];
+      checkpointExtensions: import('../types').CheckpointExtensionRequestEvent[];
+    }>(`/api/projects/${projectId}/chat/interactions`),
+  getChatCheckpoints: (projectId: string, limit = 10) =>
+    request<{ checkpoints: import('../types').TurnCheckpointSummary[] }>(
+      `/api/projects/${projectId}/chat/checkpoints?limit=${limit}`
+    ),
+  respondPlanDecision: (
+    projectId: string,
+    body: {
+      requestId: string;
+      decision: 'approve' | 'revise' | 'reject';
+      feedback?: string;
+      editedSteps?: import('../types').EditablePlanStep[];
+    }
+  ) =>
+    request<{ ok: boolean; requestId: string; decision: 'approve' | 'revise' | 'reject' }>(
+      `/api/projects/${projectId}/chat/plan-decision`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+  respondUserQuestion: (
+    projectId: string,
+    body: { questionId: string; answer?: string; selectedOption?: string }
+  ) =>
+    request<{ ok: boolean; questionId: string }>(`/api/projects/${projectId}/chat/answer`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  respondCheckpointDecision: (
+    projectId: string,
+    body: { checkpointId: string; decision: 'extend' | 'stop'; extraSteps?: number }
+  ) =>
+    request<{ ok: boolean; checkpointId: string; decision: 'extend' | 'stop'; extraSteps: number }>(
+      `/api/projects/${projectId}/chat/checkpoint-decision`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
       }
     ),
   restoreVersion: (projectId: string, versionId: string) =>

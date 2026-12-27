@@ -41,6 +41,7 @@ export const CANONICAL_AGENT_TOOLS: AdapterToolDefinition[] = [
         path: { type: 'string', description: 'Path file relatif.' },
         search: { type: 'string', description: 'Teks persis yang akan diganti.' },
         replace: { type: 'string', description: 'Teks pengganti.' },
+        replace_all: { type: 'boolean', description: 'Ganti seluruh kemunculan teks (opsional, default false).' },
       },
       required: ['path', 'search', 'replace'],
     },
@@ -95,12 +96,18 @@ export const CANONICAL_AGENT_TOOLS: AdapterToolDefinition[] = [
   },
   {
     name: 'search_files',
-    description: 'Mencari teks atau simbol di seluruh file proyek.',
+    description: 'Mencari teks, simbol, atau regex di seluruh file proyek dengan filter glob dan baris konteks opsional.',
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Kata kunci teks yang ingin dicari (case-insensitive).' },
+        query: { type: 'string', description: 'Kata kunci teks atau pola regex yang ingin dicari.' },
         dir: { type: 'string', description: 'Prefix direktori opsional untuk mempersempit pencarian.' },
+        regex: { type: 'boolean', description: 'Aktifkan pencocokan regular expression (opsional, default false).' },
+        case_sensitive: { type: 'boolean', description: 'Bedakan huruf besar/kecil (opsional, default false).' },
+        include_glob: { type: 'string', description: 'Filter pola file glob opsional, mis. **/*.ts.' },
+        context_lines: { type: 'number', description: 'Jumlah baris konteks sebelum/sesudah (opsional, 0-5).' },
+        files_only: { type: 'boolean', description: 'Hanya kembalikan daftar path file yang cocok (opsional).' },
+        max_results: { type: 'number', description: 'Batas maksimum hasil (opsional, 1-200, default 50).' },
       },
       required: ['query'],
     },
@@ -129,21 +136,27 @@ export const CANONICAL_AGENT_TOOLS: AdapterToolDefinition[] = [
   },
   {
     name: 'install_dependencies',
-    description: 'Menjalankan npm install (atau menambahkan paket tertentu) di workspace proyek.',
+    description: 'Menjalankan instalasi atau penghapusan paket (npm/pnpm/yarn) di workspace proyek.',
     parameters: {
       type: 'object',
       properties: {
-        packages: { type: 'string', description: 'Daftar nama paket opsional dipisahkan spasi, kosongkan untuk npm install.' },
+        packages: { type: 'string', description: 'Daftar nama paket opsional dipisahkan spasi, kosongkan untuk install penuh.' },
+        dev: { type: 'boolean', description: 'Simpan sebagai devDependency (opsional, default false).' },
+        action: { type: 'string', description: 'install (default) atau uninstall.' },
+        package_manager: { type: 'string', description: 'npm (default), pnpm, atau yarn.' },
       },
       required: [],
     },
   },
   {
     name: 'run_tests',
-    description: 'Menjalankan pengujian proyek (npm test) di sandbox.',
+    description: 'Menjalankan pengujian proyek (npm test, skrip kustom, atau target file tes tertentu) di sandbox.',
     parameters: {
       type: 'object',
-      properties: {},
+      properties: {
+        target: { type: 'string', description: 'Path file tes atau filter pola opsional.' },
+        script: { type: 'string', description: 'Nama skrip package.json opsional, mis. test:unit.' },
+      },
       required: [],
     },
   },
@@ -276,6 +289,183 @@ export const CANONICAL_AGENT_TOOLS: AdapterToolDefinition[] = [
       required: [],
     },
   },
+  {
+    name: 'glob_files',
+    description: 'Mencari daftar path file di proyek yang cocok dengan pola glob (mis. **/*.test.ts, src/**/routes/*.ts).',
+    parameters: {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', description: 'Pola glob relatif terhadap root atau dir.' },
+        dir: { type: 'string', description: 'Direktori opsional untuk mempersempit pencarian.' },
+        max_results: { type: 'number', description: 'Batas jumlah file (opsional, 1-500, default 200).' },
+      },
+      required: ['pattern'],
+    },
+  },
+  {
+    name: 'apply_patch',
+    description: 'Menerapkan beberapa perubahan sekaligus secara atomik pada satu file menggunakan array `edits` atau string `unified_diff`.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path file relatif.' },
+        edits: { type: 'array', description: 'Array objek { search, replace, replace_all? }.' },
+        unified_diff: { type: 'string', description: 'Patch format unified diff (@@ ... @@).' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'run_lint',
+    description: 'Menjalankan lint/typecheck proyek serta diagnostik LSP TypeScript/JSON/SQL/syntax.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path file opsional untuk mempersempit diagnostik.' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'background_process',
+    description: 'Mengelola proses latar sandboxed per proyek (start, list, logs, stop). Maks 3 proses bersamaan.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'start, list, logs, atau stop.' },
+        cmd: { type: 'string', description: 'Perintah tunggal yang diizinkan sandbox (untuk action=start).' },
+        process_id: { type: 'string', description: 'ID proses (untuk action=logs/stop).' },
+        tail_lines: { type: 'number', description: 'Jumlah baris log terakhir (opsional, 1-300).' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'browser_action',
+    description: 'Kontrol browser interaktif Headless Chromium terisolasi (navigate, click, type, select, wait, screenshot, console, network, close).',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'navigate, click, type, select, wait, screenshot, console, network, atau close.' },
+        route_path: { type: 'string', description: 'Sub-path lokal (untuk navigate).' },
+        selector: { type: 'string', description: 'Selector CSS elemen target.' },
+        text: { type: 'string', description: 'Teks untuk diisi (action=type).' },
+        value: { type: 'string', description: 'Nilai opsi (action=select).' },
+        wait_ms: { type: 'number', description: 'Durasi tunggu milidetik (action=wait).' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'query_database',
+    description: 'Menjalankan query SQL baca-saja (SELECT/WITH/EXPLAIN/SHOW) atau inspeksi skema kolom pada database tenant proyek terisolasi.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'query atau schema (default: query bila sql diisi).' },
+        sql: { type: 'string', description: 'Satu pernyataan SQL baca-saja.' },
+        table: { type: 'string', description: 'Filter nama tabel opsional untuk action=schema.' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'git_action',
+    description: 'Operasi Git terisolasi pada workspace proyek (status, diff, log, branch_list, branch_create, branch_switch, commit, rollback). Tanpa push otomatis.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'status, diff, log, branch_list, branch_create, branch_switch, commit, atau rollback.' },
+        path: { type: 'string', description: 'Path file opsional untuk diff.' },
+        branch: { type: 'string', description: 'Nama branch (untuk branch_create/branch_switch).' },
+        message: { type: 'string', description: 'Pesan commit (untuk action=commit).' },
+        commit_hash: { type: 'string', description: 'Hash commit tujuan (untuk action=rollback).' },
+        limit: { type: 'number', description: 'Jumlah entri log (opsional, 1-50).' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'lsp_diagnostics',
+    description: 'Memeriksa diagnostik sintaks dan semantik (TypeScript/JS, JSON, SQL, CSS, Go) via Virtual Language Service tanpa mengeksekusi kode.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path file opsional (kosongkan untuk seluruh proyek).' },
+      },
+      required: [],
+    },
+  },
+  {
+    name: 'lsp_navigate',
+    description: 'Navigasi simbol semantik (definition, references, hover, symbols) untuk file TypeScript/JavaScript.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'definition, references, hover, atau symbols.' },
+        path: { type: 'string', description: 'Path file TS/JS relatif.' },
+        line: { type: 'number', description: 'Nomor baris (1-based).' },
+        column: { type: 'number', description: 'Nomor kolom (1-based).' },
+      },
+      required: ['action', 'path'],
+    },
+  },
+  {
+    name: 'todo_manage',
+    description: 'Membaca atau memperbarui daftar todo terstruktur milik proyek yang dipersistenkan di database.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'read atau write.' },
+        items: { type: 'array', description: 'Array objek { id, content, status } untuk action=write.' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'ask_user',
+    description: 'Menanyakan klarifikasi terstruktur kepada pengguna bila terdapat ambiguitas yang menghambat pekerjaan.',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'Pertanyaan spesifik dan ringkas.' },
+        options: { type: 'array', description: 'Opsi pilihan opsional (maks 8).' },
+        context: { type: 'string', description: 'Konteks singkat opsional.' },
+      },
+      required: ['question'],
+    },
+  },
+  {
+    name: 'update_requirement_checklist',
+    description: 'Memperbarui status butir daftar periksa kebutuhan pengguna. Status verified wajib menyertakan evidence_tool yang benar-benar sukses dijalankan.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'ID butir checklist, mis. req_1.' },
+        status: { type: 'string', description: 'pending, in_progress, verified, blocked, atau unmet.' },
+        evidence_tool: { type: 'string', description: 'Nama tool yang berhasil memverifikasi butir ini.' },
+        evidence_target: { type: 'string', description: 'Target tool bukti (opsional).' },
+        evidence_summary: { type: 'string', description: 'Ringkasan bukti verifikasi.' },
+        linked_files: { type: 'array', description: 'File yang diubah untuk memenuhi butir ini.' },
+      },
+      required: ['id', 'status'],
+    },
+  },
+  {
+    name: 'spawn_subagent',
+    description: 'Mendelegasikan satu atau beberapa tugas paralel ke subagent spesialis dengan konteks terisolasi (explorer, planner, frontend, backend, database, tester, reviewer).',
+    parameters: {
+      type: 'object',
+      properties: {
+        role: { type: 'string', description: 'Peran subagent: explorer, planner, frontend, backend, database, tester, atau reviewer.' },
+        prompt: { type: 'string', description: 'Instruksi tugas terfokus untuk subagent.' },
+        owned_files: { type: 'array', description: 'Daftar file milik subagent untuk kunci tulis paralel.' },
+        use_worktree: { type: 'boolean', description: 'Gunakan git worktree terisolasi untuk tugas mutasi paralel (opsional).' },
+        tasks: { type: 'array', description: 'Array tugas paralel [{ role, prompt, owned_files?, use_worktree? }].' },
+      },
+      required: [],
+    },
+  },
 ];
 
 const TOOL_METADATA: Record<
@@ -290,14 +480,17 @@ const TOOL_METADATA: Record<
   read_file: { category: 'filesystem', requiredPermission: 'READ', mutating: false, parallelSafe: true },
   list_files: { category: 'filesystem', requiredPermission: 'READ', mutating: false, parallelSafe: true },
   search_files: { category: 'analysis', requiredPermission: 'READ', mutating: false, parallelSafe: true },
+  glob_files: { category: 'filesystem', requiredPermission: 'READ', mutating: false, parallelSafe: true },
   write_file: { category: 'filesystem', requiredPermission: 'WRITE', mutating: true, parallelSafe: false },
   edit_file: { category: 'filesystem', requiredPermission: 'WRITE', mutating: true, parallelSafe: false },
+  apply_patch: { category: 'filesystem', requiredPermission: 'WRITE', mutating: true, parallelSafe: false },
   delete_file: { category: 'filesystem', requiredPermission: 'WRITE', mutating: true, parallelSafe: false },
   create_directory: { category: 'filesystem', requiredPermission: 'WRITE', mutating: true, parallelSafe: false },
   update_project_memory: { category: 'memory', requiredPermission: 'WRITE', mutating: false, parallelSafe: false },
   run_command: { category: 'execution', requiredPermission: 'EXECUTE', mutating: true, parallelSafe: false },
   install_dependencies: { category: 'execution', requiredPermission: 'EXECUTE', mutating: true, parallelSafe: false },
   run_tests: { category: 'verification', requiredPermission: 'EXECUTE', mutating: false, parallelSafe: false },
+  run_lint: { category: 'verification', requiredPermission: 'EXECUTE', mutating: false, parallelSafe: false },
   build_project: { category: 'verification', requiredPermission: 'EXECUTE', mutating: false, parallelSafe: false },
   validate_project: { category: 'verification', requiredPermission: 'READ', mutating: false, parallelSafe: false },
   inspect_dependencies: { category: 'analysis', requiredPermission: 'READ', mutating: false, parallelSafe: true },
@@ -307,9 +500,19 @@ const TOOL_METADATA: Record<
   query_code_index: { category: 'analysis', requiredPermission: 'READ', mutating: false, parallelSafe: true },
   inspect_runtime: { category: 'verification', requiredPermission: 'READ', mutating: false, parallelSafe: true },
   check_migrations: { category: 'verification', requiredPermission: 'DATABASE', mutating: false, parallelSafe: true },
+  query_database: { category: 'analysis', requiredPermission: 'DATABASE', mutating: false, parallelSafe: true },
   web_search: { category: 'analysis', requiredPermission: 'NETWORK', mutating: false, parallelSafe: true },
   web_fetch: { category: 'analysis', requiredPermission: 'NETWORK', mutating: false, parallelSafe: true },
   verify_browser: { category: 'verification', requiredPermission: 'EXECUTE', mutating: false, parallelSafe: false },
+  browser_action: { category: 'verification', requiredPermission: 'EXECUTE', mutating: false, parallelSafe: false },
+  background_process: { category: 'execution', requiredPermission: 'EXECUTE', mutating: false, parallelSafe: false },
+  git_action: { category: 'execution', requiredPermission: 'WRITE', mutating: true, parallelSafe: false },
+  lsp_diagnostics: { category: 'analysis', requiredPermission: 'READ', mutating: false, parallelSafe: true },
+  lsp_navigate: { category: 'analysis', requiredPermission: 'READ', mutating: false, parallelSafe: true },
+  todo_manage: { category: 'memory', requiredPermission: 'READ', mutating: false, parallelSafe: false },
+  ask_user: { category: 'memory', requiredPermission: 'READ', mutating: false, parallelSafe: false },
+  update_requirement_checklist: { category: 'memory', requiredPermission: 'READ', mutating: false, parallelSafe: false },
+  spawn_subagent: { category: 'execution', requiredPermission: 'EXECUTE', mutating: true, parallelSafe: false },
 };
 
 const REGISTERED_MAP = new Map<string, RegisteredToolSpec>(
@@ -432,13 +635,43 @@ export function getRequiredPermissionsForTools(toolNames: string[]): SkillToolPe
   return Array.from(perms);
 }
 
+function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i += 1) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+function suggestClosestTools(name: string): string[] {
+  const lower = name.toLowerCase();
+  const candidates = Array.from(REGISTERED_MAP.keys())
+    .map((k) => ({ k, dist: levenshteinDistance(lower, k.toLowerCase()) }))
+    .filter((x) => x.dist <= Math.max(3, Math.floor(x.k.length * 0.45)))
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 3)
+    .map((x) => x.k);
+  return candidates;
+}
+
 export function validateToolArguments(
   name: string,
   args: unknown
 ): { valid: boolean; error?: string; normalizedArgs: Record<string, unknown> } {
   const spec = getRegisteredTool(name);
   if (!spec) {
-    return { valid: false, error: `Tool tidak dikenal: ${name}`, normalizedArgs: {} };
+    const suggestions = suggestClosestTools(name);
+    const hint = suggestions.length > 0 ? ` Mungkin maksud Anda: ${suggestions.join(', ')}?` : '';
+    return { valid: false, error: `Tool tidak dikenal: ${name}.${hint}`, normalizedArgs: {} };
   }
   if (args !== undefined && args !== null && (typeof args !== 'object' || Array.isArray(args))) {
     return { valid: false, error: `Argumen tool "${name}" harus berupa objek JSON.`, normalizedArgs: {} };
@@ -449,9 +682,22 @@ export function validateToolArguments(
     unknown
   >;
 
-  // Backward-compatible argument aliases used by some providers/prompts
-  if (name === 'edit_file' && safeArgs.search === undefined && safeArgs.find !== undefined) {
-    safeArgs.search = safeArgs.find;
+  // Backward-compatible & cross-provider argument aliases
+  if (safeArgs.path === undefined) {
+    if (safeArgs.file_path !== undefined) safeArgs.path = safeArgs.file_path;
+    else if (safeArgs.filepath !== undefined) safeArgs.path = safeArgs.filepath;
+    else if (safeArgs.file !== undefined) safeArgs.path = safeArgs.file;
+  }
+  if (name === 'edit_file') {
+    if (safeArgs.search === undefined) {
+      if (safeArgs.find !== undefined) safeArgs.search = safeArgs.find;
+      else if (safeArgs.old_string !== undefined) safeArgs.search = safeArgs.old_string;
+      else if (safeArgs.old_text !== undefined) safeArgs.search = safeArgs.old_text;
+    }
+    if (safeArgs.replace === undefined) {
+      if (safeArgs.new_string !== undefined) safeArgs.replace = safeArgs.new_string;
+      else if (safeArgs.new_text !== undefined) safeArgs.replace = safeArgs.new_text;
+    }
   }
   if (name === 'run_command' && safeArgs.cmd === undefined && safeArgs.command !== undefined) {
     safeArgs.cmd = safeArgs.command;

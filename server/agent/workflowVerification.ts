@@ -230,6 +230,17 @@ export function evaluateTaskVerification(
         failureReasons.push('Mutasi kode wajib diikuti verifikasi build, pengujian, atau validasi proyek.');
       }
     }
+
+    if (Array.isArray(normalizedReport.acceptanceCriteria) && normalizedReport.acceptanceCriteria.length > 0) {
+      const unmet = normalizedReport.acceptanceCriteria.filter(
+        (ac) => ac.met !== true || !String(ac.evidence || '').trim()
+      );
+      if (unmet.length > 0) {
+        failureReasons.push(
+          `Kriteria penerimaan belum terpenuhi dengan bukti verifikasi: ${unmet.map((u) => u.criterion).slice(0, 3).join('; ')}`
+        );
+      }
+    }
   }
 
   const finalReport: WorkflowTaskVerificationReport = {

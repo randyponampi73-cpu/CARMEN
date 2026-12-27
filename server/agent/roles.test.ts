@@ -257,7 +257,7 @@ test('3.2 State-to-role resolution maps planning, domain implementation, recover
   assert.equal(resolveRoleForWorkflowState('BUILD_VERIFICATION'), 'devops_engineer');
   assert.equal(resolveRoleForWorkflowState('TEST_VERIFICATION'), 'qa_engineer');
   assert.equal(resolveRoleForWorkflowState('SECURITY_REVIEW'), 'security_engineer');
-  assert.equal(resolveRoleForWorkflowState('REGRESSION_REVIEW'), 'qa_engineer');
+  assert.equal(resolveRoleForWorkflowState('REGRESSION_REVIEW'), 'code_reviewer');
   assert.equal(resolveRoleForWorkflowState('RESULT_REPORTING'), 'product_architect');
 
   assert.equal(

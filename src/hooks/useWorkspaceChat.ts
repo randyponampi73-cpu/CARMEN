@@ -5,13 +5,23 @@ import { streamBrowserLocalChat } from '../lib/browserLocalOllama';
 import type {
   AgentPlanSummary,
   AgentTaskState,
+  ChecklistComplianceReport,
+  CheckpointExtensionRequestEvent,
+  EditablePlanStep,
   FallbackEvent,
+  HookEventPayload,
   Locale,
   PermissionRequestEvent,
+  PlanApprovalRequestEvent,
   ProviderModel,
+  RequirementChecklistItem,
   SkillPermission,
   SkillTurnTraceItem,
+  SlashCommandMeta,
+  SubagentEventPayload,
+  TodoItemRecord,
   ToolActionEvent,
+  UserQuestionRequestEvent,
   VerificationGateSummary,
 } from '../types';
 
@@ -89,6 +99,20 @@ export function useWorkspaceChat({
   } | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<PermissionRequestEvent[]>([]);
   const [resolvingApprovalIds, setResolvingApprovalIds] = useState<Record<string, boolean>>({});
+  const [requirePlanApproval, setRequirePlanApproval] = useState(false);
+  const [pendingPlanApprovals, setPendingPlanApprovals] = useState<PlanApprovalRequestEvent[]>([]);
+  const [pendingQuestions, setPendingQuestions] = useState<UserQuestionRequestEvent[]>([]);
+  const [pendingCheckpointExtensions, setPendingCheckpointExtensions] = useState<CheckpointExtensionRequestEvent[]>([]);
+  const [resolvingInteractionIds, setResolvingInteractionIds] = useState<Record<string, boolean>>({});
+  const [requirementChecklist, setRequirementChecklist] = useState<RequirementChecklistItem[]>([]);
+  const [checklistCompliance, setChecklistCompliance] = useState<ChecklistComplianceReport | null>(null);
+  const [activeTodos, setActiveTodos] = useState<TodoItemRecord[]>([]);
+  const [subagentEvents, setSubagentEvents] = useState<SubagentEventPayload[]>([]);
+  const [hookEvents, setHookEvents] = useState<HookEventPayload[]>([]);
+  const [loadedInstructions, setLoadedInstructions] = useState<string[]>([]);
+  const [canContinueTurn, setCanContinueTurn] = useState(false);
+  const [resumableCheckpointId, setResumableCheckpointId] = useState<string | null>(null);
+  const [slashCommands, setSlashCommands] = useState<SlashCommandMeta[]>([]);
 
   const autoRanRef = useRef(false);
   const chatAbortRef = useRef<AbortController | null>(null);
@@ -97,6 +121,45 @@ export function useWorkspaceChat({
   const fileSyncTimerRef = useRef<number | null>(null);
   const previewReloadTimerRef = useRef<number | null>(null);
   const pendingApprovalCountRef = useRef(0);
+  const pendingCountsRef = useRef({
+    approvals: 0,
+    planApprovals: 0,
+    questions: 0,
+    checkpoints: 0,
+  });
+
+  const getTotalPendingInteractions = () => {
+    const c = pendingCountsRef.current;
+    return c.approvals + c.planApprovals + c.questions + c.checkpoints;
+  };
+
+  const refreshCommands = useCallback(() => {
+    if (!projectId) return;
+    void api
+      .getProjectCommands(projectId)
+      .then((res) => {
+        if (!isMountedRef.current) return;
+        setSlashCommands(Array.isArray(res.commands) ? res.commands : []);
+      })
+      .catch(() => {});
+  }, [projectId, isMountedRef]);
+
+  useEffect(() => {
+    refreshCommands();
+    if (!projectId) return;
+    void api
+      .getChatCheckpoints(projectId, 1)
+      .then((res) => {
+        if (!isMountedRef.current) return;
+        const latest = Array.isArray(res.checkpoints) ? res.checkpoints[0] : undefined;
+        if (latest && (latest.status === 'paused' || latest.status === 'interrupted')) {
+          setResumableCheckpointId(latest.id);
+        } else {
+          setResumableCheckpointId(null);
+        }
+      })
+      .catch(() => {});
+  }, [projectId, isMountedRef, refreshCommands]);
 
   const clearDebounceTimers = useCallback(() => {
     if (fileSyncTimerRef.current !== null) {
@@ -117,7 +180,11 @@ export function useWorkspaceChat({
   }, [clearDebounceTimers]);
 
   const handleSendPrompt = useCallback(
-    async (promptText: string, img?: { base64?: string; mimeType?: string }) => {
+    async (
+      promptText: string,
+      img?: { base64?: string; mimeType?: string },
+      opts?: { resumeCheckpointId?: string }
+    ) => {
       const activeModel =
         models.find((m) => `${m.providerKeyId}::${m.id}` === selectedModelKey) ?? models[0] ?? null;
 
@@ -133,6 +200,7 @@ export function useWorkspaceChat({
       const myStreamId = activeStreamIdRef.current + 1;
       activeStreamIdRef.current = myStreamId;
       let usedBrowserDirectFallback = false;
+      const instantReplyBox: { value: { id: string; text: string; clearLocal: boolean } | null } = { value: null };
 
       setLastPrompt({ prompt: promptText, imageBase64: img?.base64, imageMimeType: img?.mimeType });
       setStreaming(true);
@@ -150,8 +218,23 @@ export function useWorkspaceChat({
       setStreamingStageTarget(null);
       setLastVerificationGate(null);
       pendingApprovalCountRef.current = 0;
+      pendingCountsRef.current = { approvals: 0, planApprovals: 0, questions: 0, checkpoints: 0 };
       setPendingApprovals([]);
+      setPendingPlanApprovals([]);
+      setPendingQuestions([]);
+      setPendingCheckpointExtensions([]);
       setResolvingApprovalIds({});
+      setResolvingInteractionIds({});
+      setRequirementChecklist([]);
+      setChecklistCompliance(null);
+      setActiveTodos([]);
+      setSubagentEvents([]);
+      setHookEvents([]);
+      setLoadedInstructions([]);
+      setCanContinueTurn(false);
+      if (!opts?.resumeCheckpointId) {
+        setResumableCheckpointId(null);
+      }
 
       // Optimistically append user message
       setData((prev) =>
@@ -187,9 +270,9 @@ export function useWorkspaceChat({
 
       const resetIdleTimeout = () => {
         if (idleTimeoutId !== null) window.clearTimeout(idleTimeoutId);
-        if (isUnrestrictedLocalOllama || pendingApprovalCountRef.current > 0) return;
+        if (isUnrestrictedLocalOllama || getTotalPendingInteractions() > 0) return;
         idleTimeoutId = window.setTimeout(() => {
-          if (pendingApprovalCountRef.current > 0) return;
+          if (getTotalPendingInteractions() > 0) return;
           timedOut = true;
           abortController.abort();
         }, 120_000);
@@ -244,6 +327,9 @@ export function useWorkspaceChat({
           body: JSON.stringify({
             prompt: promptText,
             mode,
+            locale,
+            requirePlanApproval: mode === 'build' ? requirePlanApproval : false,
+            ...(opts?.resumeCheckpointId ? { resumeCheckpointId: opts.resumeCheckpointId } : {}),
             providerKeyId: activeModel.providerKeyId,
             modelId: activeModel.id,
             imageBase64: img?.base64,
@@ -544,9 +630,11 @@ export function useWorkspaceChat({
                 if (prev.some((p) => p.approvalId === reqEv.approvalId)) return prev;
                 const next = [...prev, reqEv];
                 pendingApprovalCountRef.current = next.length;
+                pendingCountsRef.current.approvals = next.length;
                 return next;
               });
               pendingApprovalCountRef.current = Math.max(1, pendingApprovalCountRef.current);
+              pendingCountsRef.current.approvals = Math.max(1, pendingCountsRef.current.approvals);
               if (idleTimeoutId !== null) {
                 window.clearTimeout(idleTimeoutId);
                 idleTimeoutId = null;
@@ -556,6 +644,7 @@ export function useWorkspaceChat({
               setPendingApprovals((prev) => {
                 const next = prev.filter((p) => p.approvalId !== resolvedId);
                 pendingApprovalCountRef.current = next.length;
+                pendingCountsRef.current.approvals = next.length;
                 return next;
               });
               setResolvingApprovalIds((prev) => {
@@ -565,11 +654,139 @@ export function useWorkspaceChat({
                 return next;
               });
               resetIdleTimeout();
+            } else if (eventName === 'plan_approval_required' && payload.requestId) {
+              const reqEv = payload as PlanApprovalRequestEvent;
+              setPendingPlanApprovals((prev) => {
+                if (prev.some((p) => p.requestId === reqEv.requestId)) return prev;
+                const next = [...prev, reqEv];
+                pendingCountsRef.current.planApprovals = next.length;
+                return next;
+              });
+              pendingCountsRef.current.planApprovals = Math.max(1, pendingCountsRef.current.planApprovals);
+              if (idleTimeoutId !== null) {
+                window.clearTimeout(idleTimeoutId);
+                idleTimeoutId = null;
+              }
+            } else if (eventName === 'plan_approval_resolved' && payload.requestId) {
+              const resolvedId = String(payload.requestId);
+              setPendingPlanApprovals((prev) => {
+                const next = prev.filter((p) => p.requestId !== resolvedId);
+                pendingCountsRef.current.planApprovals = next.length;
+                return next;
+              });
+              setResolvingInteractionIds((prev) => {
+                if (!(resolvedId in prev)) return prev;
+                const next = { ...prev };
+                delete next[resolvedId];
+                return next;
+              });
+              resetIdleTimeout();
+            } else if (eventName === 'user_question_required' && payload.questionId) {
+              const qEv = payload as UserQuestionRequestEvent;
+              setPendingQuestions((prev) => {
+                if (prev.some((p) => p.questionId === qEv.questionId)) return prev;
+                const next = [...prev, qEv];
+                pendingCountsRef.current.questions = next.length;
+                return next;
+              });
+              pendingCountsRef.current.questions = Math.max(1, pendingCountsRef.current.questions);
+              if (idleTimeoutId !== null) {
+                window.clearTimeout(idleTimeoutId);
+                idleTimeoutId = null;
+              }
+            } else if (eventName === 'user_question_resolved' && payload.questionId) {
+              const resolvedId = String(payload.questionId);
+              setPendingQuestions((prev) => {
+                const next = prev.filter((p) => p.questionId !== resolvedId);
+                pendingCountsRef.current.questions = next.length;
+                return next;
+              });
+              setResolvingInteractionIds((prev) => {
+                if (!(resolvedId in prev)) return prev;
+                const next = { ...prev };
+                delete next[resolvedId];
+                return next;
+              });
+              resetIdleTimeout();
+            } else if (eventName === 'checkpoint_extension_required' && payload.checkpointId) {
+              const cpEv = payload as CheckpointExtensionRequestEvent;
+              setPendingCheckpointExtensions((prev) => {
+                if (prev.some((p) => p.checkpointId === cpEv.checkpointId)) return prev;
+                const next = [...prev, cpEv];
+                pendingCountsRef.current.checkpoints = next.length;
+                return next;
+              });
+              pendingCountsRef.current.checkpoints = Math.max(1, pendingCountsRef.current.checkpoints);
+              if (idleTimeoutId !== null) {
+                window.clearTimeout(idleTimeoutId);
+                idleTimeoutId = null;
+              }
+            } else if (eventName === 'checkpoint_extension_resolved' && payload.checkpointId) {
+              const resolvedId = String(payload.checkpointId);
+              setPendingCheckpointExtensions((prev) => {
+                const next = prev.filter((p) => p.checkpointId !== resolvedId);
+                pendingCountsRef.current.checkpoints = next.length;
+                return next;
+              });
+              setResolvingInteractionIds((prev) => {
+                if (!(resolvedId in prev)) return prev;
+                const next = { ...prev };
+                delete next[resolvedId];
+                return next;
+              });
+              resetIdleTimeout();
+            } else if (eventName === 'requirement_checklist') {
+              if (Array.isArray(payload.items)) {
+                setRequirementChecklist(payload.items as RequirementChecklistItem[]);
+              }
+              if (payload.compliance && typeof payload.compliance === 'object') {
+                setChecklistCompliance(payload.compliance as ChecklistComplianceReport);
+              }
+            } else if (eventName === 'todo_update') {
+              const rawItems = Array.isArray(payload.items)
+                ? payload.items
+                : Array.isArray(payload.todos)
+                  ? payload.todos
+                  : [];
+              setActiveTodos(rawItems as TodoItemRecord[]);
+            } else if (eventName === 'subagent_event' && payload.subagentId) {
+              const subEv = payload as SubagentEventPayload;
+              setSubagentEvents((prev) => {
+                const idx = prev.findIndex((x) => x.subagentId === subEv.subagentId);
+                if (idx >= 0) {
+                  const next = [...prev];
+                  next[idx] = { ...next[idx], ...subEv };
+                  return next;
+                }
+                return [...prev, subEv].slice(-12);
+              });
+            } else if (eventName === 'hook_event' && payload.hookId) {
+              const hkEv = payload as HookEventPayload;
+              setHookEvents((prev) => [...prev, hkEv].slice(-20));
+            } else if (eventName === 'instructions_loaded') {
+              const rawList = Array.isArray(payload.sources)
+                ? payload.sources
+                : Array.isArray(payload.files)
+                  ? payload.files
+                  : [];
+              setLoadedInstructions(rawList.map(String).filter(Boolean));
             } else if (eventName === 'error' && payload.message) {
               setStreamError(payload.message);
             } else if (eventName === 'done') {
               if (payload.filesMutated) {
                 pendingFilesMutated = true;
+              }
+              const nextCanContinue = Boolean(payload.canContinue);
+              setCanContinueTurn(nextCanContinue);
+              setResumableCheckpointId(
+                payload.checkpointId && nextCanContinue ? String(payload.checkpointId) : null
+              );
+              if (payload.instantCommand) {
+                instantReplyBox.value = {
+                  id: String(payload.messageId || `inst_${Date.now()}`),
+                  text: String(payload.text || ''),
+                  clearLocal: Boolean(payload.clearLocal),
+                };
               }
             }
           } catch {
@@ -648,8 +865,37 @@ export function useWorkspaceChat({
         }
         if (isMountedRef.current && activeStreamIdRef.current === myStreamId) {
           clearDebounceTimers();
-          if (!usedBrowserDirectFallback) {
+          if (instantReplyBox.value) {
+            const reply = instantReplyBox.value;
+            const syntheticMsg = {
+              id: reply.id,
+              projectId,
+              role: 'assistant' as const,
+              content: reply.text,
+              mode,
+              toolEvents: [],
+              tokensIn: 0,
+              tokensOut: 0,
+              estimatedCostUsd: 0,
+              createdAt: new Date().toISOString(),
+            };
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    messages: reply.clearLocal
+                      ? reply.text.trim()
+                        ? [syntheticMsg]
+                        : []
+                      : [...prev.messages, syntheticMsg],
+                  }
+                : prev
+            );
+          } else if (!usedBrowserDirectFallback) {
             await loadWorkspace();
+            if (pendingFilesMutated) {
+              refreshCommands();
+            }
           }
           if (isMountedRef.current && activeStreamIdRef.current === myStreamId) {
             if (pendingFilesMutated) {
@@ -663,8 +909,13 @@ export function useWorkspaceChat({
             setStreamingTaskState('idle');
             setStreamingStageTarget(null);
             pendingApprovalCountRef.current = 0;
+            pendingCountsRef.current = { approvals: 0, planApprovals: 0, questions: 0, checkpoints: 0 };
             setPendingApprovals([]);
+            setPendingPlanApprovals([]);
+            setPendingQuestions([]);
+            setPendingCheckpointExtensions([]);
             setResolvingApprovalIds({});
+            setResolvingInteractionIds({});
           }
         }
       }
@@ -674,6 +925,7 @@ export function useWorkspaceChat({
       selectedModelKey,
       projectId,
       mode,
+      requirePlanApproval,
       skillModeOption,
       locale,
       t.sessionMissing,
@@ -684,6 +936,7 @@ export function useWorkspaceChat({
       clearDebounceTimers,
       handleRefreshPreview,
       loadWorkspace,
+      refreshCommands,
     ]
   );
 
@@ -697,6 +950,7 @@ export function useWorkspaceChat({
           setPendingApprovals((prev) => {
             const next = prev.filter((p) => p.approvalId !== approvalId);
             pendingApprovalCountRef.current = next.length;
+            pendingCountsRef.current.approvals = next.length;
             return next;
           });
         })
@@ -723,12 +977,138 @@ export function useWorkspaceChat({
     [projectId, isMountedRef, locale]
   );
 
+  const handlePlanDecision = useCallback(
+    (
+      requestId: string,
+      decision: 'approve' | 'revise' | 'reject',
+      feedback?: string,
+      editedSteps?: EditablePlanStep[]
+    ) => {
+      setResolvingInteractionIds((prev) => ({ ...prev, [requestId]: true }));
+      void api
+        .respondPlanDecision(projectId, { requestId, decision, feedback, editedSteps })
+        .then(() => {
+          if (!isMountedRef.current) return;
+          setPendingPlanApprovals((prev) => {
+            const next = prev.filter((p) => p.requestId !== requestId);
+            pendingCountsRef.current.planApprovals = next.length;
+            return next;
+          });
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) return;
+          setStreamError(
+            err instanceof Error
+              ? err.message
+              : locale === 'id'
+                ? 'Gagal mengirim keputusan rencana.'
+                : 'Failed to submit plan decision.'
+          );
+        })
+        .finally(() => {
+          if (!isMountedRef.current) return;
+          setResolvingInteractionIds((prev) => {
+            if (!(requestId in prev)) return prev;
+            const next = { ...prev };
+            delete next[requestId];
+            return next;
+          });
+        });
+    },
+    [projectId, isMountedRef, locale]
+  );
+
+  const handleAnswerQuestion = useCallback(
+    (questionId: string, answer: string, selectedOption?: string) => {
+      setResolvingInteractionIds((prev) => ({ ...prev, [questionId]: true }));
+      void api
+        .respondUserQuestion(projectId, { questionId, answer, selectedOption })
+        .then(() => {
+          if (!isMountedRef.current) return;
+          setPendingQuestions((prev) => {
+            const next = prev.filter((p) => p.questionId !== questionId);
+            pendingCountsRef.current.questions = next.length;
+            return next;
+          });
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) return;
+          setStreamError(
+            err instanceof Error
+              ? err.message
+              : locale === 'id'
+                ? 'Gagal mengirim jawaban.'
+                : 'Failed to submit answer.'
+          );
+        })
+        .finally(() => {
+          if (!isMountedRef.current) return;
+          setResolvingInteractionIds((prev) => {
+            if (!(questionId in prev)) return prev;
+            const next = { ...prev };
+            delete next[questionId];
+            return next;
+          });
+        });
+    },
+    [projectId, isMountedRef, locale]
+  );
+
+  const handleCheckpointDecision = useCallback(
+    (checkpointId: string, decision: 'extend' | 'stop', extraSteps?: number) => {
+      setResolvingInteractionIds((prev) => ({ ...prev, [checkpointId]: true }));
+      void api
+        .respondCheckpointDecision(projectId, { checkpointId, decision, extraSteps })
+        .then(() => {
+          if (!isMountedRef.current) return;
+          setPendingCheckpointExtensions((prev) => {
+            const next = prev.filter((p) => p.checkpointId !== checkpointId);
+            pendingCountsRef.current.checkpoints = next.length;
+            return next;
+          });
+        })
+        .catch((err) => {
+          if (!isMountedRef.current) return;
+          setStreamError(
+            err instanceof Error
+              ? err.message
+              : locale === 'id'
+                ? 'Gagal mengirim keputusan checkpoint.'
+                : 'Failed to submit checkpoint decision.'
+          );
+        })
+        .finally(() => {
+          if (!isMountedRef.current) return;
+          setResolvingInteractionIds((prev) => {
+            if (!(checkpointId in prev)) return prev;
+            const next = { ...prev };
+            delete next[checkpointId];
+            return next;
+          });
+        });
+    },
+    [projectId, isMountedRef, locale]
+  );
+
+  const handleContinueFromCheckpoint = useCallback(() => {
+    void handleSendPrompt(
+      locale === 'id' ? 'lanjutkan' : 'continue',
+      undefined,
+      resumableCheckpointId ? { resumeCheckpointId: resumableCheckpointId } : undefined
+    );
+  }, [handleSendPrompt, locale, resumableCheckpointId]);
+
   const handleStopStream = useCallback(() => {
     userStoppedRef.current = true;
     const hadActiveClientStream = Boolean(chatAbortRef.current);
     pendingApprovalCountRef.current = 0;
+    pendingCountsRef.current = { approvals: 0, planApprovals: 0, questions: 0, checkpoints: 0 };
     setPendingApprovals([]);
+    setPendingPlanApprovals([]);
+    setPendingQuestions([]);
+    setPendingCheckpointExtensions([]);
     setResolvingApprovalIds({});
+    setResolvingInteractionIds({});
     chatAbortRef.current?.abort();
     chatAbortRef.current = null;
     void api
@@ -743,23 +1123,35 @@ export function useWorkspaceChat({
       });
   }, [projectId, isMountedRef, loadWorkspace]);
 
-  // Recover pending permission approvals after reload/reconnect while an agent turn is still running
+  // Recover pending interactive gates after reload/reconnect while an agent turn is still running
   useEffect(() => {
     if (streaming || !data?.agentActive) return;
     let cancelled = false;
-    const syncApprovals = () => {
+    const syncInteractions = () => {
       void api
-        .getPendingChatApprovals(projectId)
+        .getPendingChatInteractions(projectId)
         .then((res) => {
           if (cancelled || !isMountedRef.current) return;
-          const items = Array.isArray(res.approvals) ? res.approvals : [];
-          pendingApprovalCountRef.current = items.length;
-          setPendingApprovals(items);
+          const approvals = Array.isArray(res.approvals) ? res.approvals : [];
+          const planApprovals = Array.isArray(res.planApprovals) ? res.planApprovals : [];
+          const questions = Array.isArray(res.questions) ? res.questions : [];
+          const checkpoints = Array.isArray(res.checkpointExtensions) ? res.checkpointExtensions : [];
+          pendingApprovalCountRef.current = approvals.length;
+          pendingCountsRef.current = {
+            approvals: approvals.length,
+            planApprovals: planApprovals.length,
+            questions: questions.length,
+            checkpoints: checkpoints.length,
+          };
+          setPendingApprovals(approvals);
+          setPendingPlanApprovals(planApprovals);
+          setPendingQuestions(questions);
+          setPendingCheckpointExtensions(checkpoints);
         })
         .catch(() => {});
     };
-    syncApprovals();
-    const timer = window.setInterval(syncApprovals, 2500);
+    syncInteractions();
+    const timer = window.setInterval(syncInteractions, 2500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -778,11 +1170,15 @@ export function useWorkspaceChat({
     }
   }, [loading, data, initialPromptToRun, onConsumedInitialPrompt, handleSendPrompt]);
 
+  const showLiveGates = streaming || Boolean(data?.agentActive);
+
   return {
     chatInput,
     setChatInput,
     mode,
     setMode,
+    requirePlanApproval,
+    setRequirePlanApproval,
     streaming,
     streamingText,
     streamingActions,
@@ -803,9 +1199,26 @@ export function useWorkspaceChat({
     streamingStageTarget,
     lastVerificationGate,
     streamingUsage,
-    pendingApprovals: streaming || data?.agentActive ? pendingApprovals : [],
+    pendingApprovals: showLiveGates ? pendingApprovals : [],
+    pendingPlanApprovals: showLiveGates ? pendingPlanApprovals : [],
+    pendingQuestions: showLiveGates ? pendingQuestions : [],
+    pendingCheckpointExtensions: showLiveGates ? pendingCheckpointExtensions : [],
     resolvingApprovalIds,
+    resolvingInteractionIds,
+    requirementChecklist,
+    checklistCompliance,
+    activeTodos,
+    subagentEvents,
+    hookEvents,
+    loadedInstructions,
+    canContinueTurn,
+    resumableCheckpointId,
+    slashCommands,
     handleRespondApproval,
+    handlePlanDecision,
+    handleAnswerQuestion,
+    handleCheckpointDecision,
+    handleContinueFromCheckpoint,
     handleSendPrompt,
     handleStopStream,
   };

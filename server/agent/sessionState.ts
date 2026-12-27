@@ -1,7 +1,16 @@
 import { asyncDb } from '../db';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
+import {
+  stopAllBackgroundProcesses,
+  stopAllBackgroundProcessesForProject,
+} from '../runtime/backgroundProcessManager';
+import {
+  closeAllBrowserSessionsAsync,
+  closeBrowserSessionAsync,
+} from '../runtime/browserSessionManager';
 import { projectRuntime } from '../runtime/sandbox';
 import { normalizeProjectPath, sha256 } from '../security';
+import { cancelPendingInteractionsForProject } from './interactionGate';
 import { MAX_PRETURN_CHECKPOINTS, PRETURN_CHECKPOINT_TTL_MS } from './orchestratorPolicy';
 import { cancelPendingApprovalsForProject } from './permissionGate';
 
@@ -79,6 +88,9 @@ export function stopAgentSession(projectId: string, expectedSessionId?: string):
   if (!existing) {
     if (!expectedSessionId) {
       cancelPendingApprovalsForProject(projectId);
+      cancelPendingInteractionsForProject(projectId);
+      stopAllBackgroundProcessesForProject(projectId);
+      void closeBrowserSessionAsync(projectId);
       projectRuntime.stopRunningProcess(projectId);
     }
     return false;
@@ -87,6 +99,9 @@ export function stopAgentSession(projectId: string, expectedSessionId?: string):
     return false;
   }
   cancelPendingApprovalsForProject(projectId);
+  cancelPendingInteractionsForProject(projectId);
+  stopAllBackgroundProcessesForProject(projectId);
+  void closeBrowserSessionAsync(projectId);
   projectRuntime.stopRunningProcess(projectId);
   existing.controller.abort();
   activeSessions.delete(projectId);
@@ -97,6 +112,9 @@ export function stopAllAgentSessions(): number {
   let count = 0;
   for (const [projectId, rec] of Array.from(activeSessions.entries())) {
     cancelPendingApprovalsForProject(projectId);
+    cancelPendingInteractionsForProject(projectId);
+    stopAllBackgroundProcessesForProject(projectId);
+    void closeBrowserSessionAsync(projectId);
     try {
       rec.controller.abort();
     } catch {
@@ -106,6 +124,8 @@ export function stopAllAgentSessions(): number {
     projectRuntime.stopRunningProcess(projectId);
     count += 1;
   }
+  stopAllBackgroundProcesses();
+  void closeAllBrowserSessionsAsync();
   return count;
 }
 

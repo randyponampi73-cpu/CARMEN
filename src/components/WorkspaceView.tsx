@@ -573,9 +573,26 @@ export function WorkspaceView({
     streamingStageTarget,
     lastVerificationGate,
     streamingUsage,
+    requirePlanApproval,
+    setRequirePlanApproval,
     pendingApprovals,
+    pendingPlanApprovals,
+    pendingQuestions,
+    pendingCheckpointExtensions,
     resolvingApprovalIds,
+    resolvingInteractionIds,
+    requirementChecklist,
+    checklistCompliance,
+    activeTodos,
+    subagentEvents,
+    canContinueTurn,
+    resumableCheckpointId,
+    slashCommands,
     handleRespondApproval,
+    handlePlanDecision,
+    handleAnswerQuestion,
+    handleCheckpointDecision,
+    handleContinueFromCheckpoint,
     handleSendPrompt,
     handleStopStream,
   } = useWorkspaceChat({
@@ -775,12 +792,14 @@ export function WorkspaceView({
       streamError={streamError}
       mode={mode}
       onModeChange={setMode}
+      requirePlanApproval={requirePlanApproval}
+      onRequirePlanApprovalChange={setRequirePlanApproval}
       models={models}
       selectedModelKey={selectedModelKey}
       onSelectModelKey={onSelectModelKey}
       inputValue={chatInput}
       onInputChange={setChatInput}
-      attachedImage={effectiveAttachedImage}
+      attachedImage={attachedImage}
       onClearAttachedImage={() => setAttachedImage(null)}
       canRetry={Boolean(lastPrompt)}
       onRetry={() =>
@@ -797,6 +816,7 @@ export function WorkspaceView({
         setAttachedImage(null);
         void handleSendPrompt(p, imgPayload);
       }}
+      onContinue={handleContinueFromCheckpoint}
       onStop={handleStopStream}
       onRestoreVersion={(vid) => {
         setRestoreVersionError(null);
@@ -805,6 +825,7 @@ export function WorkspaceView({
       onOpenDiff={(vid) => setDiffVersionId(vid)}
       onOpenSettings={onOpenSettings}
       availableSkills={availableSkills}
+      slashCommands={slashCommands}
       skillModeOption={skillModeOption}
       onSkillModeOptionChange={setSkillModeOption}
       streamingSkillTrace={streamingSkillTrace}
@@ -818,6 +839,19 @@ export function WorkspaceView({
       pendingApprovals={pendingApprovals}
       resolvingApprovalIds={resolvingApprovalIds}
       onRespondApproval={handleRespondApproval}
+      pendingPlanApprovals={pendingPlanApprovals}
+      pendingQuestions={pendingQuestions}
+      pendingCheckpointExtensions={pendingCheckpointExtensions}
+      resolvingInteractionIds={resolvingInteractionIds}
+      onPlanDecision={handlePlanDecision}
+      onAnswerQuestion={handleAnswerQuestion}
+      onCheckpointDecision={handleCheckpointDecision}
+      requirementChecklist={requirementChecklist}
+      checklistCompliance={checklistCompliance}
+      activeTodos={activeTodos}
+      subagentEvents={subagentEvents}
+      canContinueTurn={canContinueTurn}
+      resumableCheckpointId={resumableCheckpointId}
     />
   );
 
@@ -1437,6 +1471,8 @@ export function WorkspaceView({
           initialNetworkEnabled={Boolean(data.project.sandboxNetworkEnabled)}
           initialPermissionMode={data.project.permissionMode ?? null}
           effectivePermissionMode={data.project.effectivePermissionMode}
+          initialMaxTurnSteps={data.project.maxTurnSteps ?? null}
+          initialMaxTurnCostUsd={data.project.maxTurnCostUsd ?? null}
           freeSandboxStatus={freeSandboxStatus}
           locale={locale}
           onSaved={loadWorkspace}

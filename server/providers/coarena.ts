@@ -5,6 +5,7 @@ import {
   scrubSecrets,
   validateCustomBaseUrl,
 } from '../security';
+import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
 import { isNonChatModel, resolveModelTier } from './catalog';
 import { getFallbackMaxOutputTokens, resolveMaxOutputTokens } from './maxTokens';
 import {
@@ -530,7 +531,7 @@ export class CoarenaAdapter implements ProviderAdapter {
       const retryableStatus = res.status === 429 || res.status === 503 || res.status === 502;
       if (transientAttempt < maxTransientAttempts && retryableStatus && shouldRetryHeader !== 'false') {
         const retryAfterMs = parseRetryAfterMs(res.headers);
-        const waitMs = retryAfterMs !== null ? retryAfterMs : 600;
+        const waitMs = retryAfterMs !== null ? retryAfterMs : Math.round(600 * (0.75 + Math.random() * 0.5));
         if (waitMs <= MAX_TRANSIENT_RETRY_WAIT_MS) {
           // Cancel unread body stream before retrying without unbounded memory buffering
           await res.body?.cancel().catch(() => {});
@@ -575,7 +576,12 @@ export class CoarenaAdapter implements ProviderAdapter {
             : '';
       const detail = extractErrorDetail(rawBody, getSecretsToScrub(config));
       const norm = normalizeProviderError(status, scrubSecrets(detail || rawBody, getSecretsToScrub(config)), retryAfterMs);
-      yield { type: 'error', code: norm.code, message: norm.message };
+      yield {
+        type: 'error',
+        code: norm.code,
+        message: norm.message,
+        ...(retryAfterMs !== null && retryAfterMs > 0 ? { retryAfterMs } : {}),
+      };
       return;
     }
 
@@ -638,27 +644,16 @@ export class CoarenaAdapter implements ProviderAdapter {
         if (typeof rawArgs === 'string') {
           const trimmedArgs = rawArgs.trim();
           if (trimmedArgs) {
-            let argObj: unknown;
-            try {
-              argObj = JSON.parse(trimmedArgs);
-            } catch (parseErr) {
-              const errMsg = parseErr instanceof Error ? parseErr.message : 'JSON tidak valid';
+            const repaired = tryRepairToolArgumentsJson(trimmedArgs);
+            if (!repaired.ok) {
               yield {
                 type: 'error',
                 code: 'TOOL_ARGS_TRUNCATED',
-                message: `Argumen JSON untuk tool "${toolName}" rusak atau terpotong (${errMsg}).`,
+                message: `Argumen JSON untuk tool "${toolName}" rusak atau terpotong (${repaired.error}).`,
               };
               return;
             }
-            if (typeof argObj !== 'object' || argObj === null || Array.isArray(argObj)) {
-              yield {
-                type: 'error',
-                code: 'UNKNOWN',
-                message: `Argumen JSON untuk tool "${toolName}" harus berupa objek JSON yang valid.`,
-              };
-              return;
-            }
-            parsedArgs = argObj as Record<string, unknown>;
+            parsedArgs = repaired.value;
           }
         } else if (typeof rawArgs === 'object' && rawArgs !== null && !Array.isArray(rawArgs)) {
           parsedArgs = rawArgs as Record<string, unknown>;
@@ -823,27 +818,16 @@ export class CoarenaAdapter implements ProviderAdapter {
       let parsedArgs: Record<string, unknown> = {};
       const trimmedArgs = tool.args.trim();
       if (trimmedArgs) {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(trimmedArgs);
-        } catch (parseErr) {
-          const errMsg = parseErr instanceof Error ? parseErr.message : 'JSON tidak valid';
+        const repaired = tryRepairToolArgumentsJson(trimmedArgs);
+        if (!repaired.ok) {
           yield {
             type: 'error',
             code: 'TOOL_ARGS_TRUNCATED',
-            message: `Argumen JSON untuk tool "${tool.name}" rusak atau terpotong (${errMsg}).`,
+            message: `Argumen JSON untuk tool "${tool.name}" rusak atau terpotong (${repaired.error}).`,
           };
           return;
         }
-        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-          yield {
-            type: 'error',
-            code: 'UNKNOWN',
-            message: `Argumen JSON untuk tool "${tool.name}" harus berupa objek JSON yang valid.`,
-          };
-          return;
-        }
-        parsedArgs = parsed as Record<string, unknown>;
+        parsedArgs = repaired.value;
       }
       validatedCalls.push({ id: tool.id, name: tool.name, arguments: parsedArgs });
     }

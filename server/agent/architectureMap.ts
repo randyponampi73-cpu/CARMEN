@@ -397,3 +397,62 @@ export function analyzeChangeImpact(
     impactedApiRoutes,
   };
 }
+
+/**
+ * Produces a concise, token-budgeted repo map ranking critical files by entry-point status,
+ * fan-in import count, and exported symbol count (like Aider's symbol-skeleton repo map).
+ */
+export function buildCompactRepoMap(
+  entries: Record<string, IndexedFileEntry>,
+  graph: ProjectAstGraph | undefined,
+  maxChars = 3200
+): string {
+  const all = Object.values(entries);
+  if (all.length === 0) return '';
+
+  const entryPointSet = new Set<string>();
+  for (const e of all) {
+    const base = path.posix.basename(e.path).toLowerCase();
+    if (
+      base === 'index.html' ||
+      base === 'schema.sql' ||
+      /^server\.(ts|js|mjs)$/.test(base) ||
+      /^main\.(ts|tsx|js|jsx)$/.test(base) ||
+      /^app\.(ts|tsx|js|jsx)$/.test(base)
+    ) {
+      entryPointSet.add(e.path);
+    }
+  }
+
+  const fanInMap = new Map<string, number>();
+  for (const edge of graph?.importEdges || []) {
+    if (edge.targetFile) {
+      fanInMap.set(edge.targetFile, (fanInMap.get(edge.targetFile) ?? 0) + 1);
+    }
+  }
+
+  const ranked = all
+    .map((entry) => {
+      const fanIn = Math.max(entry.importedBy.length, fanInMap.get(entry.path) ?? 0);
+      const isEntry = entryPointSet.has(entry.path) ? 1 : 0;
+      const exportCount = entry.exports.length || (entry.symbols ?? []).filter((s) => s.exported).length;
+      const score = isEntry * 20 + fanIn * 5 + Math.min(exportCount, 12);
+      return { entry, score, fanIn, isEntry };
+    })
+    .sort((a, b) => b.score - a.score || a.entry.path.localeCompare(b.entry.path));
+
+  const lines: string[] = ['[Peta Repo Berperingkat Simbol]'];
+  let usedChars = lines[0].length;
+  for (const { entry, fanIn } of ranked) {
+    const syms = (entry.exports.length > 0 ? entry.exports : (entry.symbols ?? []).slice(0, 6).map((s) => s.name))
+      .filter(Boolean)
+      .slice(0, 8);
+    const meta = fanIn > 0 ? ` [fanIn=${fanIn}]` : '';
+    const line = syms.length > 0 ? `- ${entry.path}${meta}: ${syms.join(', ')}` : `- ${entry.path}${meta}`;
+    if (usedChars + line.length + 1 > maxChars) break;
+    lines.push(line);
+    usedChars += line.length + 1;
+  }
+  return lines.length > 1 ? lines.join('\n') : '';
+}
+

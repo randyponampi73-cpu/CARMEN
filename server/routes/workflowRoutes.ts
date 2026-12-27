@@ -6,10 +6,11 @@ import {
   hasActiveSession,
   hydrateVersionSnapshotAsync,
   restoreWorkspaceSnapshotMapAsync,
-  runAgentTurn,
 } from '../agent/orchestrator';
 import { listEngineeringRoles } from '../agent/roles';
+import { runSubagentTurn } from '../agent/subagentRunner';
 import {
+  approveEngineeringWorkflowAsync,
   cancelEngineeringWorkflowAsync,
   createEngineeringWorkflowAsync,
   executeEngineeringWorkflowAsync,
@@ -130,6 +131,7 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
           providerKeyId?: string;
           modelId?: string;
           maxTasksPerRun?: number;
+          maxParallel?: number;
           localProviderConfig?: { provider?: unknown; baseUrl?: unknown };
         })
       : {};
@@ -233,6 +235,10 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
       typeof body.maxTasksPerRun === 'number' && Number.isFinite(body.maxTasksPerRun)
         ? Math.max(1, Math.min(20, Math.floor(body.maxTasksPerRun)))
         : 4;
+    const maxParallel =
+      typeof body.maxParallel === 'number' && Number.isFinite(body.maxParallel)
+        ? Math.max(1, Math.min(4, Math.floor(body.maxParallel)))
+        : 2;
 
     try {
       await ensureBuiltinSkillsSyncedAsync();
@@ -240,7 +246,7 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
         projectId: req.params.id,
         workflowId: wf.id,
         projectLockedPaths,
-        maxParallel: 1,
+        maxParallel,
         maxTasksPerRun,
         requireStructuredVerification: true,
         activeSecrets: [adapterConfig.apiKey],
@@ -274,88 +280,28 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
             .filter(Boolean)
             .join('\n\n');
 
-          let hadError = false;
-          let verifyFailed = false;
-          let lastErr = '';
-          let buildRan = false;
-          let buildOk = false;
-          let testRan = false;
-          let testOk = false;
-          const changedFiles = new Set<string>();
-          const verificationEvidence: string[] = [];
-          const failureReasons: string[] = [];
-
-          const saved = await runAgentTurn({
+          const subRes = await runSubagentTurn({
             projectId: req.params.id,
-            userId: req.user!.id,
-            isAdmin,
+            workflowId: wf.id,
+            role: task.assignedRole,
             prompt: promptText,
-            mode: 'build',
+            state: roleContext.state,
+            ownedFiles: task.ownedFiles,
+            enforceOwnedFiles: roleContext.enforceOwnedFiles,
+            useWorktree: maxParallel > 1 && task.ownedFiles.length === 0 && task.stage === 'IMPLEMENTATION',
+            maxSteps: 18,
             adapterConfig,
             modelId: chosenModel,
-            sessionId: `wf_${wf.id}_${task.id}_${Date.now()}`,
-            maxSteps: 18,
-            autoVerifyAfterMutation: true,
             signal,
-            roleContext,
-            emit: (event, payload) => {
-              if (event === 'error' && payload && typeof payload === 'object') {
-                hadError = true;
-                const p = payload as { message?: unknown; error?: unknown };
-                const msg = typeof p.message === 'string' ? p.message : typeof p.error === 'string' ? p.error : '';
-                if (msg) {
-                  lastErr = msg;
-                  failureReasons.push(msg);
-                }
-              }
-              if (event === 'verification_gate' && payload && typeof payload === 'object') {
-                const p = payload as { status?: string; failedChecks?: string[]; checks?: string[] };
-                if (p.status === 'verified_fail') {
-                  verifyFailed = true;
-                  const reason =
-                    Array.isArray(p.failedChecks) && p.failedChecks.length > 0
-                      ? `Verifikasi gagal: ${p.failedChecks.join(', ')}`
-                      : 'Verification gate gagal.';
-                  if (!lastErr) lastErr = reason;
-                  failureReasons.push(reason);
-                } else if (p.status === 'verified_pass') {
-                  verificationEvidence.push('verification_gate:verified_pass');
-                }
-              }
-              if (event === 'tool_event' && payload && typeof payload === 'object') {
-                const p = payload as { tool?: string; status?: string; target?: string };
-                if (p.status === 'success' || p.status === 'error') {
-                  if (
-                    p.status === 'success' &&
-                    (p.tool === 'write_file' || p.tool === 'edit_file' || p.tool === 'delete_file') &&
-                    typeof p.target === 'string' &&
-                    p.target.trim()
-                  ) {
-                    changedFiles.add(p.target.trim());
-                  }
-                  if (p.tool === 'build_project') {
-                    buildRan = true;
-                    buildOk = p.status === 'success';
-                    if (p.status === 'success') verificationEvidence.push('build_project:success');
-                  } else if (p.tool === 'validate_project') {
-                    if (p.status === 'success') verificationEvidence.push('validate_project:success');
-                  }
-                  if (p.tool === 'run_tests') {
-                    testRan = true;
-                    testOk = p.status === 'success';
-                    if (p.status === 'success') verificationEvidence.push('run_tests:success');
-                  }
-                }
-              }
-            },
+            activeSecrets: [adapterConfig.apiKey],
           });
 
           if (adapterConfig.providerKeyId.startsWith('key_platform_')) {
-            const usedTokens = (saved.tokensIn || 0) + (saved.tokensOut || 0);
+            const usedTokens = (subRes.tokensIn || 0) + (subRes.tokensOut || 0);
             await recordSharedKeyCompletionUsage(
               req.user!.id,
               usedTokens,
-              saved.estimatedCostUsd || 0,
+              subRes.estimatedCostUsd || 0,
               new Date(),
               0
             ).catch(() => {});
@@ -366,34 +312,51 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
               ok: false,
               summary: '',
               error: 'Workflow dibatalkan saat tugas sedang dijalankan.',
-              buildRan,
-              buildOk,
-              testRan,
-              testOk,
+              buildRan: subRes.buildRan,
+              buildOk: subRes.buildOk,
+              testRan: subRes.testRan,
+              testOk: subRes.testOk,
             };
           }
 
-          const taskOk = !hadError && !verifyFailed;
-          const changedList = Array.from(changedFiles);
+          const hasRealEvidence = subRes.verificationEvidence.length > 0;
+          const primaryEvidence =
+            subRes.verificationEvidence[0] ||
+            (subRes.buildOk ? 'build_project:success' : subRes.testOk ? 'run_tests:success' : '');
+          const criteriaEvaluations = task.acceptanceCriteria.map((criterion) => {
+            const lower = criterion.toLowerCase();
+            let ev: string;
+            if (/\b(test|pengujian|node --test)\b/.test(lower)) {
+              ev = subRes.testOk ? 'run_tests:success' : subRes.verificationEvidence.find((e) => e.startsWith('run_tests:')) || '';
+            } else if (/\b(build|kompilasi|release)\b/.test(lower)) {
+              ev = subRes.buildOk ? 'build_project:success' : subRes.verificationEvidence.find((e) => e.startsWith('build_project:')) || '';
+            } else if (/\b(review|read-only|regression|diff)\b/.test(lower)) {
+              ev = subRes.ok ? (primaryEvidence || `subagent_review:${subRes.role}`) : '';
+            } else {
+              ev = subRes.ok && hasRealEvidence ? primaryEvidence : '';
+            }
+            return {
+              criterion,
+              met: Boolean(subRes.ok && ev),
+              ...(ev ? { evidence: ev } : {}),
+            };
+          });
+
           return {
-            ok: taskOk,
-            summary: (saved.content || `Tugas "${task.title}" selesai dijalankan.`).slice(0, 800),
-            error: taskOk ? undefined : lastErr || (verifyFailed ? 'Verifikasi tugas workflow gagal.' : 'Eksekusi agen gagal.'),
-            buildRan,
-            buildOk,
-            testRan,
-            testOk,
+            ok: subRes.ok,
+            summary: subRes.summary.slice(0, 800),
+            error: subRes.ok ? undefined : subRes.error || 'Eksekusi subagent workflow gagal.',
+            buildRan: subRes.buildRan,
+            buildOk: subRes.buildOk,
+            testRan: subRes.testRan,
+            testOk: subRes.testOk,
             verification: {
-              changedFiles: changedList,
-              build: { executed: buildRan, passed: buildOk },
-              tests: { executed: testRan, passed: testOk },
-              acceptanceCriteria: task.acceptanceCriteria.map((criterion) => ({
-                criterion,
-                met: taskOk && (verificationEvidence.length > 0 || changedList.length > 0),
-                evidence: verificationEvidence[0] || (changedList[0] ? `file:${changedList[0]}` : undefined),
-              })),
-              verificationEvidence,
-              failureReasons,
+              changedFiles: subRes.changedFiles,
+              build: { executed: subRes.buildRan, passed: subRes.buildOk },
+              tests: { executed: subRes.testRan, passed: subRes.testOk },
+              acceptanceCriteria: criteriaEvaluations,
+              verificationEvidence: subRes.verificationEvidence,
+              failureReasons: subRes.ok ? [] : [subRes.error || 'Eksekusi subagent gagal.'],
             },
           };
         },
@@ -419,6 +382,24 @@ export function registerWorkflowRoutes(app: Express, deps: WorkflowRoutesDeps): 
     }
     } finally {
       chatAdmittingProjects.delete(req.params.id);
+    }
+  }));
+
+  app.post('/api/projects/:id/workflows/:workflowId/approve', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
+    const editedTasks = Array.isArray((req.body || {}).tasks)
+      ? (req.body.tasks as Array<{ id: string; title?: string; description?: string; acceptanceCriteria?: string[] }>)
+      : undefined;
+    try {
+      const workflow = await approveEngineeringWorkflowAsync(req.params.id, req.params.workflowId, editedTasks);
+      if (!workflow) {
+        return res.status(404).json({ error: 'Workflow proyek tidak ditemukan.' });
+      }
+      return res.json({ workflow });
+    } catch (err) {
+      if (err instanceof WorkflowStateConflictError) {
+        return res.status(409).json({ error: err.message, code: err.code });
+      }
+      throw err;
     }
   }));
 

@@ -8,7 +8,7 @@ import {
 import { useEffect, useId, useState } from 'react';
 import { COPY } from '../../i18n';
 import { api } from '../../lib/api';
-import type { EnvVarItem, Locale } from '../../types';
+import type { EnvVarItem, Locale, ProjectHookRule } from '../../types';
 import { ModalShell } from '../ConfirmDialog';
 import { HostSandboxBanner } from '../HostSandboxBanner';
 
@@ -162,6 +162,8 @@ interface ProjectRulesModalProps {
   initialNetworkEnabled?: boolean;
   initialPermissionMode?: import('../../types').StoredPermissionMode;
   effectivePermissionMode?: import('../../types').AgentPermissionMode;
+  initialMaxTurnSteps?: number | null;
+  initialMaxTurnCostUsd?: number | null;
   freeSandboxStatus?: import('../../types').FreeSandboxStatusInfo | null;
   locale: Locale;
   onSaved: () => Promise<void>;
@@ -174,6 +176,8 @@ export function ProjectRulesModal({
   initialNetworkEnabled = false,
   initialPermissionMode = null,
   effectivePermissionMode,
+  initialMaxTurnSteps = null,
+  initialMaxTurnCostUsd = null,
   freeSandboxStatus = null,
   locale,
   onSaved,
@@ -182,6 +186,15 @@ export function ProjectRulesModal({
   const t = COPY[locale];
   const titleId = useId();
   const [rules, setRules] = useState(initialRules);
+  const [maxTurnStepsInput, setMaxTurnStepsInput] = useState(
+    initialMaxTurnSteps !== null && initialMaxTurnSteps !== undefined ? String(initialMaxTurnSteps) : ''
+  );
+  const [maxTurnCostInput, setMaxTurnCostInput] = useState(
+    initialMaxTurnCostUsd !== null && initialMaxTurnCostUsd !== undefined ? String(initialMaxTurnCostUsd) : ''
+  );
+  const [hooks, setHooks] = useState<ProjectHookRule[]>([]);
+  const [fileHooksCount, setFileHooksCount] = useState(0);
+  const [savingHooks, setSavingHooks] = useState(false);
   const [networkEnabled, setNetworkEnabled] = useState(initialNetworkEnabled);
   const [confirmingEnableNetwork, setConfirmingEnableNetwork] = useState(false);
   const [togglingNetwork, setTogglingNetwork] = useState(false);
@@ -191,6 +204,21 @@ export function ProjectRulesModal({
   const [savingPermissionMode, setSavingPermissionMode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .getProjectHooks(projectId)
+      .then((res) => {
+        if (cancelled) return;
+        setHooks(Array.isArray(res.hooks) ? res.hooks : []);
+        setFileHooksCount(Number(res.fileHooksCount) || 0);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
 
   const offlineLocked = Boolean(freeSandboxStatus?.offlineOnly);
   const effectiveNetworkOn = !offlineLocked && networkEnabled;
@@ -233,12 +261,46 @@ export function ProjectRulesModal({
     }
   }
 
+  async function handleSaveHooks() {
+    setError(null);
+    setSavingHooks(true);
+    try {
+      const res = await api.saveProjectHooks(projectId, hooks);
+      setHooks(Array.isArray(res.hooks) ? res.hooks : []);
+      await onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.hookSaveFail);
+    } finally {
+      setSavingHooks(false);
+    }
+  }
+
+  function addHookRule() {
+    setHooks((prev) => [
+      ...prev,
+      {
+        id: `hook_${Date.now().toString(36)}`,
+        event: 'before_tool',
+        matcher: { tool: '' },
+        action: 'block',
+        message: '',
+        enabled: true,
+      },
+    ]);
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setSaving(true);
     try {
-      await api.updateProject(projectId, { rules });
+      const parsedSteps = maxTurnStepsInput.trim() === '' ? null : Math.floor(Number(maxTurnStepsInput));
+      const parsedCost = maxTurnCostInput.trim() === '' ? null : Number(maxTurnCostInput);
+      await api.updateProject(projectId, {
+        rules,
+        maxTurnSteps: parsedSteps !== null && Number.isFinite(parsedSteps) ? parsedSteps : null,
+        maxTurnCostUsd: parsedCost !== null && Number.isFinite(parsedCost) ? parsedCost : null,
+      });
       await onSaved();
       onClose();
     } catch (err) {
@@ -252,7 +314,7 @@ export function ProjectRulesModal({
     <ModalShell
       open
       onClose={onClose}
-      busy={saving || togglingNetwork || savingPermissionMode}
+      busy={saving || togglingNetwork || savingPermissionMode || savingHooks}
       ariaLabelledBy={titleId}
       maxWidthClass="max-w-[520px]"
       className="p-5 space-y-4"
@@ -390,13 +452,168 @@ export function ProjectRulesModal({
       <p className="text-[12px] text-[var(--text-muted)]">{t.projectRulesDesc}</p>
       <form onSubmit={handleSave} className="space-y-3">
         <textarea
-          rows={6}
+          rows={5}
           value={rules}
           onChange={(e) => setRules(e.target.value)}
           placeholder={t.projectRulesPlaceholder}
           aria-label={t.projectRules}
           className="w-full rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3 text-[13px] text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
         />
+
+        {/* Fase 2: Per-project Turn Budget */}
+        <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] p-3 space-y-2">
+          <div>
+            <div className="text-[13px] font-medium text-[var(--text)]">{t.turnBudgetTitle}</div>
+            <p className="text-[12px] text-[var(--text-muted)]">{t.turnBudgetDesc}</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="block space-y-1 text-[11px] text-[var(--text-muted)]">
+              <span>{t.maxTurnStepsLabel}</span>
+              <input
+                type="number"
+                min={5}
+                max={500}
+                step={1}
+                value={maxTurnStepsInput}
+                onChange={(e) => setMaxTurnStepsInput(e.target.value)}
+                placeholder="default"
+                className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px] font-mono text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+              />
+            </label>
+            <label className="block space-y-1 text-[11px] text-[var(--text-muted)]">
+              <span>{t.maxTurnCostUsdLabel}</span>
+              <input
+                type="number"
+                min={0.01}
+                max={500}
+                step={0.05}
+                value={maxTurnCostInput}
+                onChange={(e) => setMaxTurnCostInput(e.target.value)}
+                placeholder="default"
+                className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2 text-[12px] font-mono text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Fase 2: Lifecycle Hooks Editor */}
+        <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] p-3 space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-[13px] font-medium text-[var(--text)]">{t.projectHooksTitle}</div>
+              <p className="text-[12px] text-[var(--text-muted)]">{t.projectHooksDesc}</p>
+            </div>
+            <button
+              type="button"
+              onClick={addHookRule}
+              className="h-7 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[11px] font-medium text-[var(--text)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" strokeWidth={1.6} />
+              <span>{t.hookAddAction}</span>
+            </button>
+          </div>
+          {fileHooksCount > 0 && (
+            <div className="text-[11px] text-[var(--text-muted)]">
+              {fileHooksCount} {t.hookFileCountNote}
+            </div>
+          )}
+          {hooks.length > 0 && (
+            <div className="space-y-2 max-h-40 overflow-y-auto pr-0.5">
+              {hooks.map((hk, idx) => (
+                <div key={hk.id} className="rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-2 space-y-1.5 text-[11px]">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <select
+                      aria-label={t.hookEventLabel}
+                      value={hk.event}
+                      onChange={(e) => {
+                        const val = e.target.value as ProjectHookRule['event'];
+                        setHooks((prev) => prev.map((x, i) => (i === idx ? { ...x, event: val } : x)));
+                      }}
+                      className="h-7 px-1.5 rounded border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)]"
+                    >
+                      <option value="before_tool">before_tool</option>
+                      <option value="after_tool">after_tool</option>
+                      <option value="on_finish">on_finish</option>
+                    </select>
+                    <select
+                      aria-label={t.hookActionLabel}
+                      value={hk.action}
+                      onChange={(e) => {
+                        const val = e.target.value as ProjectHookRule['action'];
+                        setHooks((prev) => prev.map((x, i) => (i === idx ? { ...x, action: val } : x)));
+                      }}
+                      className="h-7 px-1.5 rounded border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)]"
+                    >
+                      <option value="block">block</option>
+                      <option value="inject_context">inject_context</option>
+                      <option value="command">command</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={hk.matcher?.tool || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setHooks((prev) =>
+                          prev.map((x, i) =>
+                            i === idx ? { ...x, matcher: { ...x.matcher, tool: val } } : x
+                          )
+                        );
+                      }}
+                      placeholder={t.hookToolPatternLabel}
+                      aria-label={t.hookToolPatternLabel}
+                      className="flex-1 min-w-[90px] h-7 px-2 rounded border border-[var(--border-strong)] bg-[var(--surface-2)] font-mono text-[var(--text)]"
+                    />
+                    <input
+                      type="checkbox"
+                      checked={hk.enabled !== false}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setHooks((prev) => prev.map((x, i) => (i === idx ? { ...x, enabled: checked } : x)));
+                      }}
+                      aria-label={`${hk.id} enabled`}
+                      className="accent-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setHooks((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label={t.hookRemoveAction}
+                      className="h-7 w-7 rounded border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--error-text)] flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" strokeWidth={1.6} />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={hk.action === 'command' ? hk.command || '' : hk.message || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setHooks((prev) =>
+                        prev.map((x, i) =>
+                          i === idx ? (hk.action === 'command' ? { ...x, command: val } : { ...x, message: val }) : x
+                        )
+                      );
+                    }}
+                    placeholder={t.hookCommandOrMsgLabel}
+                    aria-label={t.hookCommandOrMsgLabel}
+                    className="w-full h-7 px-2 rounded border border-[var(--border-strong)] bg-[var(--surface-2)] font-mono text-[var(--text)]"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={savingHooks || saving}
+              onClick={() => void handleSaveHooks()}
+              className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[11px] font-medium text-[var(--text)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              {savingHooks && <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.6} />}
+              <span>{t.hookSaveAction}</span>
+            </button>
+          </div>
+        </div>
+
         {error && (
           <div role="alert" className="text-[12px] text-[var(--error-text)] flex items-center gap-1.5">
             <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />

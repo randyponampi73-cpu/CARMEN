@@ -15,9 +15,15 @@ import {
 } from '../skills';
 import { refreshProjectCodeIndexAsync } from './codeMemory';
 import { NO_CHANGE_WARNING_TEXT } from './contextCompaction';
+import { runLifecycleHooksAsync, type ProjectHookRule } from './hooksEngine';
 import type { AgentTaskState } from './orchestratorPolicy';
 import { formatPlanMarkdown, type AgentExecutionPlan } from './planner';
 import { buildDeterministicHandoff, setProjectHandoffAsync, type HandoffTurnStatus } from './projectMemory';
+import {
+  evaluateChecklistCompliance,
+  saveRequirementChecklistAsync,
+  type RequirementChecklistItem,
+} from './requirementChecklist';
 import type { RouteCandidate } from './router';
 import { restoreWorkspaceSnapshotMapAsync } from './sessionState';
 import { createVersionSnapshotIfChangedAsync, sanitizeToolEventsForStorage } from './versionSnapshots';
@@ -25,6 +31,7 @@ import { createVersionSnapshotIfChangedAsync, sanitizeToolEventsForStorage } fro
 export interface FinalizeAgentTurnInput {
   projectId: string;
   effectiveUserId: string;
+  sessionId?: string;
   prompt: string;
   mode: 'build' | 'discuss';
   isAdmin?: boolean;
@@ -45,6 +52,10 @@ export interface FinalizeAgentTurnInput {
   aborted: boolean;
   loopBrokenReason: string | null;
   hitStepLimit: boolean;
+  costBudgetExceeded?: boolean;
+  checkpointId?: string | null;
+  requirementChecklist?: RequirementChecklistItem[];
+  projectHooks?: ProjectHookRule[];
   timedOut: boolean;
   lastStepTruncated: boolean;
   lastStreamError: { code: ProviderErrorCode; message: string } | null;
@@ -69,6 +80,7 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
   const {
     projectId,
     effectiveUserId,
+    sessionId,
     prompt,
     mode,
     isAdmin = false,
@@ -89,6 +101,10 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
     aborted,
     loopBrokenReason,
     hitStepLimit,
+    costBudgetExceeded = false,
+    checkpointId = null,
+    requirementChecklist = [],
+    projectHooks = [],
     timedOut,
     lastStepTruncated,
     lastStreamError,
@@ -425,27 +441,87 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
   }
 
   const incomplete = Boolean(
-    !aborted && (loopBrokenReason || lastStepTruncated || verificationGateStatus === 'verified_fail')
+    !aborted && (loopBrokenReason || lastStepTruncated || verificationGateStatus === 'verified_fail' || hitStepLimit || costBudgetExceeded)
   );
+
+  // Evaluate requirement checklist compliance & persist final state
+  const modifiedFilesForChecklist = Array.from(
+    new Set(
+      toolEvents
+        .filter(
+          (e) =>
+            e.status === 'success' &&
+            (e.tool === 'write_file' || e.tool === 'edit_file' || e.tool === 'apply_patch' || e.tool === 'delete_file') &&
+            e.target
+        )
+        .map((e) => String(e.target))
+    )
+  );
+  if (requirementChecklist.length > 0 && isStillSessionOwner()) {
+    const compliance = evaluateChecklistCompliance(requirementChecklist, modifiedFilesForChecklist, effectiveFilesMutated);
+    await saveRequirementChecklistAsync(projectId, sessionId ?? null, requirementChecklist).catch(() => {});
+    emit('requirement_checklist', { items: requirementChecklist, compliance });
+    if (
+      mode === 'build' &&
+      !aborted &&
+      !lastStreamError &&
+      !loopBrokenReason &&
+      !hitStepLimit &&
+      !costBudgetExceeded &&
+      saved.content !== NO_CHANGE_WARNING_TEXT &&
+      !saved.content.includes(getBuiltinSkillRefusalMessage(prompt)) &&
+      !compliance.complete &&
+      compliance.unmetMandatory.length > 0
+    ) {
+      const unmetSummary = compliance.unmetMandatory
+        .slice(0, 5)
+        .map((i) => `${i.id}: ${i.text.slice(0, 80)}`)
+        .join('; ');
+      if (!saved.content.includes('[CHECKLIST:')) {
+        const checklistNote = `\n\n[CHECKLIST: ${compliance.unmetMandatory.length} kebutuhan wajib belum memiliki bukti verifikasi — ${unmetSummary}]`;
+        saved.content = scrubSecrets(`${saved.content}${checklistNote}`, secretListForScrub);
+        await asyncDb.run('UPDATE messages SET content = ? WHERE id = ?', saved.content, saved.id).catch(() => {});
+      }
+    }
+  }
+
+  // Execute on_finish lifecycle hooks
+  if (projectHooks.length > 0 && isStillSessionOwner()) {
+    const finishHooks = await runLifecycleHooksAsync({
+      projectId,
+      event: 'on_finish',
+      hooks: projectHooks,
+      activeSecrets: secretListForScrub,
+    }).catch(() => null);
+    if (finishHooks?.events.length) {
+      for (const he of finishHooks.events) {
+        emit('hook_event', he);
+      }
+    }
+  }
+
   emit('done', {
     message: saved,
     filesMutated,
     usedProviderKeyId: activeRoute.adapterConfig.providerKeyId,
     incomplete,
-    canContinue: incomplete && !lastStreamError,
+    canContinue: incomplete && !lastStreamError && !aborted,
+    ...(checkpointId ? { checkpointId } : {}),
     stopReason: aborted
       ? 'aborted'
       : lastStreamError
         ? 'error'
-        : hitStepLimit
-          ? 'step_limit'
-          : loopBrokenReason
-            ? 'loop_broken'
-            : lastStepTruncated
-              ? 'truncated'
-              : verificationGateStatus === 'verified_fail'
-                ? 'verify_failed'
-                : 'completed',
+        : costBudgetExceeded
+          ? 'cost_budget'
+          : hitStepLimit
+            ? 'step_limit'
+            : loopBrokenReason
+              ? 'loop_broken'
+              : lastStepTruncated
+                ? 'truncated'
+                : verificationGateStatus === 'verified_fail'
+                  ? 'verify_failed'
+                  : 'completed',
     usageSummary: {
       tokensIn,
       tokensOut,

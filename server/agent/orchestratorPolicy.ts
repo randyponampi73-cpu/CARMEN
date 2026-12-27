@@ -120,11 +120,19 @@ export const MAX_TOOL_EVENT_DETAIL_CHARS = 1000;
 export const MAX_PRETURN_CHECKPOINTS = 50;
 export const PRETURN_CHECKPOINT_TTL_MS = 30 * 60 * 1000;
 
+export function resolveDefaultMaxTurnCostUsd(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.CARMEN_MAX_TURN_COST_USD;
+  if (raw === undefined || raw.trim() === '') return Number.POSITIVE_INFINITY;
+  const num = Number(raw);
+  return Number.isFinite(num) && num >= 0.01 && num <= 500 ? num : Number.POSITIVE_INFINITY;
+}
+
 export interface ProviderAgentPolicy {
   isUnrestrictedLocal: boolean;
   maxSteps: number;
   maxTurnTokens: number;
   maxTurnDurationMs: number;
+  maxTurnCostUsd: number;
   requestTimeoutMs: number;
   maxAutoFixCycles: number;
   maxTruncationContinuations: number;
@@ -139,7 +147,7 @@ export interface ProviderAgentPolicy {
  * Resolves provider-aware agent execution policy.
  * Local Ollama runs on the user's own hardware and must NOT be restricted by artificial
  * CARMEN cloud caps (token/duration/step/timeout/auto-fix/preemptive-compaction/slow-fallback).
- * Explicit caller overrides (e.g., from unit tests) are still respected.
+ * Explicit caller overrides (e.g., from unit tests or project budget settings) are still respected.
  */
 export function resolveProviderAgentPolicy(
   provider: ProviderType,
@@ -147,10 +155,17 @@ export function resolveProviderAgentPolicy(
     maxSteps?: number;
     maxTurnTokens?: number;
     maxTurnDurationMs?: number;
+    maxTurnCostUsd?: number;
     requestTimeoutMs?: number;
     maxAutoFixCycles?: number;
   }
 ): ProviderAgentPolicy {
+  const overrideCost =
+    typeof overrides?.maxTurnCostUsd === 'number' &&
+    Number.isFinite(overrides.maxTurnCostUsd) &&
+    overrides.maxTurnCostUsd > 0
+      ? overrides.maxTurnCostUsd
+      : undefined;
   const isUnrestrictedLocal = provider === 'ollama' || provider === 'lmstudio';
   if (isUnrestrictedLocal) {
     return {
@@ -158,6 +173,7 @@ export function resolveProviderAgentPolicy(
       maxSteps: overrides?.maxSteps ?? Number.POSITIVE_INFINITY,
       maxTurnTokens: overrides?.maxTurnTokens ?? Number.POSITIVE_INFINITY,
       maxTurnDurationMs: overrides?.maxTurnDurationMs ?? Number.POSITIVE_INFINITY,
+      maxTurnCostUsd: overrideCost ?? Number.POSITIVE_INFINITY,
       requestTimeoutMs: overrides?.requestTimeoutMs ?? 0,
       maxAutoFixCycles: overrides?.maxAutoFixCycles ?? Number.POSITIVE_INFINITY,
       maxTruncationContinuations: Number.POSITIVE_INFINITY,
@@ -173,6 +189,7 @@ export function resolveProviderAgentPolicy(
     maxSteps: overrides?.maxSteps ?? DEFAULT_MAX_AGENT_STEPS,
     maxTurnTokens: overrides?.maxTurnTokens ?? MAX_TURN_TOKENS,
     maxTurnDurationMs: overrides?.maxTurnDurationMs ?? MAX_TURN_DURATION_MS,
+    maxTurnCostUsd: overrideCost ?? resolveDefaultMaxTurnCostUsd(),
     requestTimeoutMs: overrides?.requestTimeoutMs ?? MODEL_REQUEST_TIMEOUT_MS,
     maxAutoFixCycles: overrides?.maxAutoFixCycles ?? MAX_AUTO_FIX_CYCLES,
     maxTruncationContinuations: 32,

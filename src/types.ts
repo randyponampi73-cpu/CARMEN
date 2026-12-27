@@ -184,6 +184,8 @@ export interface ProjectSummary {
   sandboxNetworkEnabled?: boolean;
   permissionMode?: StoredPermissionMode;
   effectivePermissionMode?: AgentPermissionMode;
+  maxTurnCostUsd?: number | null;
+  maxTurnSteps?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -301,7 +303,20 @@ export interface ToolActionEvent {
     | 'verify_browser'
     | 'check_migrations'
     | 'web_search'
-    | 'web_fetch';
+    | 'web_fetch'
+    | 'glob_files'
+    | 'apply_patch'
+    | 'run_lint'
+    | 'background_process'
+    | 'browser_action'
+    | 'query_database'
+    | 'git_action'
+    | 'lsp_diagnostics'
+    | 'lsp_navigate'
+    | 'todo_manage'
+    | 'ask_user'
+    | 'update_requirement_checklist'
+    | 'spawn_subagent';
   target: string;
   status: 'running' | 'success' | 'error';
   detail?: string;
@@ -759,3 +774,142 @@ export interface VerificationGateSummary {
   failedChecks: string[];
   stages?: VerificationStages;
 }
+
+export interface EditablePlanStep {
+  id: string;
+  title: string;
+  phase?: 'inspect' | 'design' | 'implement' | 'verify' | 'repair';
+}
+
+export interface PlanApprovalRequestEvent {
+  requestId: string;
+  projectId: string;
+  sessionId?: string;
+  objective: string;
+  intent: string;
+  complexity: string;
+  steps: Array<{
+    id: string;
+    phase: string;
+    title: string;
+    status: string;
+  }>;
+  requirements: string[];
+  createdAt: string;
+}
+
+export interface UserQuestionRequestEvent {
+  questionId: string;
+  projectId: string;
+  sessionId?: string;
+  question: string;
+  options?: string[];
+  context?: string;
+  createdAt: string;
+}
+
+export interface CheckpointExtensionRequestEvent {
+  checkpointId: string;
+  projectId: string;
+  sessionId?: string;
+  stepCount: number;
+  maxSteps: number;
+  tokensIn: number;
+  tokensOut: number;
+  estimatedCostUsd: number;
+  reason: string;
+  suggestedExtraSteps: number;
+  createdAt: string;
+}
+
+export interface RequirementEvidence {
+  toolName: string;
+  target: string;
+  summary: string;
+  verifiedAt: string;
+}
+
+export interface RequirementChecklistItem {
+  id: string;
+  text: string;
+  kind: 'mandatory' | 'optional';
+  status: 'pending' | 'in_progress' | 'verified' | 'blocked' | 'unmet';
+  evidence: RequirementEvidence[];
+  linkedFiles: string[];
+}
+
+export interface ChecklistComplianceReport {
+  complete: boolean;
+  mandatoryTotal: number;
+  mandatoryVerified: number;
+  optionalTotal: number;
+  optionalVerified: number;
+  unmetMandatory: RequirementChecklistItem[];
+  scopeDriftFiles: string[];
+}
+
+export interface TodoItemRecord {
+  id: string;
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'blocked';
+}
+
+export interface SubagentEventPayload {
+  subagentId: string;
+  role: string;
+  label: string;
+  status: 'started' | 'tool' | 'completed' | 'failed';
+  detail?: string;
+  changedFiles?: string[];
+  usedWorktree?: boolean;
+}
+
+export interface HookEventPayload {
+  hookId: string;
+  event: 'before_tool' | 'after_tool' | 'on_finish';
+  action: 'block' | 'inject_context' | 'command';
+  outcome: 'allowed' | 'blocked' | 'injected' | 'ok' | 'warn';
+  detail?: string;
+}
+
+export interface SlashCommandMeta {
+  name: string;
+  descriptionId: string;
+  descriptionEn: string;
+  source: 'builtin' | 'project';
+  argumentHint?: string;
+  mode?: 'build' | 'discuss';
+}
+
+export interface ProjectHookRule {
+  id: string;
+  name?: string;
+  event: 'before_tool' | 'after_tool' | 'on_finish';
+  enabled: boolean;
+  matcher?: {
+    tool?: string;
+    pathPattern?: string;
+  };
+  action: 'block' | 'inject_context' | 'command';
+  message?: string;
+  command?: string;
+  timeoutMs?: number;
+}
+
+export interface TurnCheckpointSummary {
+  id: string;
+  projectId: string;
+  sessionId: string;
+  status: 'active' | 'paused' | 'interrupted' | 'completed' | 'failed' | 'cancelled';
+  promptPreview: string;
+  mode: 'build' | 'discuss';
+  stepCount: number;
+  maxSteps: number;
+  tokensIn: number;
+  tokensOut: number;
+  estimatedCostUsd: number;
+  stopReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+

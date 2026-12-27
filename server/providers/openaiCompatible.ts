@@ -5,6 +5,7 @@ import {
   scrubSecrets,
   validateCustomBaseUrl,
 } from '../security';
+import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
 import { findCatalogEntry, isNonChatModel, resolveModelTier } from './catalog';
 import { getFallbackMaxOutputTokens, resolveMaxOutputTokens } from './maxTokens';
 import {
@@ -98,6 +99,7 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
 export class OpenAICompatibleAdapter implements ProviderAdapter {
   readonly id: ProviderType;
   private readonly fetchFn: OutboundFetchFn;
+  private readonly discoveredCapabilities = new Map<string, ModelCapabilities>();
 
   constructor(providerId: 'openai' | 'openrouter' | 'groq' | 'custom', fetchFn?: OutboundFetchFn) {
     this.id = providerId;
@@ -128,7 +130,17 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         maxOutput: 'unknown',
       };
     }
+    const cached = this.discoveredCapabilities.get(modelId);
     const entry = findCatalogEntry(this.id, modelId);
+    if (cached) {
+      return {
+        toolCalling: cached.toolCalling,
+        vision: cached.vision,
+        thinking: cached.thinking,
+        maxContext: cached.maxContext !== 'unknown' ? cached.maxContext : entry?.maxContext ?? 'unknown',
+        maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : entry?.maxOutput ?? 'unknown',
+      };
+    }
     if (!entry) {
       return { toolCalling: 'unknown', vision: 'unknown', maxContext: 'unknown', maxOutput: 'unknown' };
     }
@@ -164,6 +176,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           context_length?: number;
           pricing?: { prompt?: string | number; completion?: string | number };
           supported_parameters?: string[];
+          architecture?: { input_modalities?: string[]; modality?: string };
+          top_provider?: { max_completion_tokens?: number | null };
         }>;
       };
 
@@ -201,6 +215,50 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
                 : 'no'
               : entry?.toolCalling ?? 'unknown';
 
+        const inputMods = item.architecture?.input_modalities;
+        const modalityStr = typeof item.architecture?.modality === 'string' ? item.architecture.modality.toLowerCase() : '';
+        const supportsVision =
+          config.provider === 'custom'
+            ? config.supportsVision ?? 'unknown'
+            : Array.isArray(inputMods)
+              ? inputMods.some((m) => String(m).toLowerCase() === 'image')
+                ? 'yes'
+                : 'no'
+              : modalityStr
+                ? /\bimage\b.*->/.test(modalityStr) || modalityStr.includes('text+image')
+                  ? 'yes'
+                  : 'no'
+                : entry?.vision ?? 'unknown';
+
+        const supportsThinking =
+          Array.isArray(item.supported_parameters) && item.supported_parameters.includes('reasoning')
+            ? 'yes'
+            : undefined;
+        const supportsStructuredOutput =
+          Array.isArray(item.supported_parameters) && item.supported_parameters.includes('structured_outputs')
+            ? 'yes'
+            : undefined;
+
+        const maxContext = item.context_length ?? entry?.maxContext ?? 'unknown';
+        const maxOutput =
+          typeof item.top_provider?.max_completion_tokens === 'number' && item.top_provider.max_completion_tokens > 0
+            ? item.top_provider.max_completion_tokens
+            : entry?.maxOutput ?? 'unknown';
+
+        if (config.provider !== 'custom') {
+          if (this.discoveredCapabilities.size >= 2000 && !this.discoveredCapabilities.has(item.id)) {
+            const oldest = this.discoveredCapabilities.keys().next().value;
+            if (oldest !== undefined) this.discoveredCapabilities.delete(oldest);
+          }
+          this.discoveredCapabilities.set(item.id, {
+            toolCalling: supportsTools,
+            vision: supportsVision,
+            ...(supportsThinking ? { thinking: supportsThinking } : {}),
+            maxContext,
+            maxOutput,
+          });
+        }
+
         const apiName = item.name || item.id;
         fetched.push({
           id: item.id,
@@ -211,9 +269,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           tier,
           tierNote,
           toolCalling: supportsTools,
-          vision: config.provider === 'custom' ? config.supportsVision ?? 'unknown' : entry?.vision ?? 'unknown',
-          maxContext: item.context_length ?? entry?.maxContext ?? 'unknown',
-          maxOutput: entry?.maxOutput ?? 'unknown',
+          vision: supportsVision,
+          ...(supportsThinking ? { thinking: supportsThinking } : {}),
+          ...(supportsStructuredOutput ? { structuredOutput: supportsStructuredOutput } : {}),
+          maxContext,
+          maxOutput,
           promptPricePerMillion:
             promptPrice !== undefined && promptPrice !== null && String(promptPrice).trim() !== '' && Number.isFinite(Number(promptPrice))
               ? Number(promptPrice) * 1_000_000
@@ -501,7 +561,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
 
       if (transientAttempt < 3 && (res.status === 429 || res.status === 503)) {
         const retryMs = parseRetryAfterMs(res.headers);
-        const waitMs = retryMs !== null ? retryMs : Math.min(3_000, 400 * Math.pow(2, transientAttempt - 1));
+        const baseWait = Math.min(3_000, 400 * Math.pow(2, transientAttempt - 1));
+        const jittered = Math.round(baseWait * (0.75 + Math.random() * 0.5));
+        const waitMs = retryMs !== null ? retryMs : Math.min(3_000, jittered);
         if (waitMs <= 3_000) {
           await res.body?.cancel().catch(() => {});
           try {
@@ -545,7 +607,12 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             : '';
       const body = scrubSecrets(rawBody, getSecretsToScrub(config));
       const norm = normalizeProviderError(status, body, retryMs);
-      yield { type: 'error', code: norm.code, message: norm.message };
+      yield {
+        type: 'error',
+        code: norm.code,
+        message: norm.message,
+        ...(retryMs !== null && retryMs > 0 ? { retryAfterMs: retryMs } : {}),
+      };
       return;
     }
 
@@ -608,27 +675,16 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         if (typeof rawArgs === 'string') {
           const trimmedArgs = rawArgs.trim();
           if (trimmedArgs) {
-            let argObj: unknown;
-            try {
-              argObj = JSON.parse(trimmedArgs);
-            } catch (parseErr) {
-              const errMsg = parseErr instanceof Error ? parseErr.message : 'JSON tidak valid';
+            const repaired = tryRepairToolArgumentsJson(trimmedArgs);
+            if (!repaired.ok) {
               yield {
                 type: 'error',
                 code: 'TOOL_ARGS_TRUNCATED',
-                message: `Argumen JSON untuk tool "${toolName}" rusak atau terpotong (${errMsg}).`,
+                message: `Argumen JSON untuk tool "${toolName}" rusak atau terpotong (${repaired.error}).`,
               };
               return;
             }
-            if (typeof argObj !== 'object' || argObj === null || Array.isArray(argObj)) {
-              yield {
-                type: 'error',
-                code: 'UNKNOWN',
-                message: `Argumen JSON untuk tool "${toolName}" harus berupa objek JSON yang valid.`,
-              };
-              return;
-            }
-            parsedArgs = argObj as Record<string, unknown>;
+            parsedArgs = repaired.value;
           }
         } else if (typeof rawArgs === 'object' && rawArgs !== null && !Array.isArray(rawArgs)) {
           parsedArgs = rawArgs as Record<string, unknown>;
@@ -793,27 +849,16 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       let parsedArgs: Record<string, unknown> = {};
       const trimmedArgs = tool.args.trim();
       if (trimmedArgs) {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(trimmedArgs);
-        } catch (parseErr) {
-          const errMsg = parseErr instanceof Error ? parseErr.message : 'JSON tidak valid';
+        const repaired = tryRepairToolArgumentsJson(trimmedArgs);
+        if (!repaired.ok) {
           yield {
             type: 'error',
             code: 'TOOL_ARGS_TRUNCATED',
-            message: `Argumen JSON untuk tool "${tool.name}" rusak atau terpotong (${errMsg}).`,
+            message: `Argumen JSON untuk tool "${tool.name}" rusak atau terpotong (${repaired.error}).`,
           };
           return;
         }
-        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-          yield {
-            type: 'error',
-            code: 'UNKNOWN',
-            message: `Argumen JSON untuk tool "${tool.name}" harus berupa objek JSON yang valid.`,
-          };
-          return;
-        }
-        parsedArgs = parsed as Record<string, unknown>;
+        parsedArgs = repaired.value;
       }
       validatedCalls.push({ id: tool.id, name: tool.name, arguments: parsedArgs });
     }

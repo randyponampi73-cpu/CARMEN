@@ -15,10 +15,16 @@ import {
   stopAgentSession,
 } from '../agent/orchestrator';
 import {
+  loadProjectHooksAsync,
+  validateHookRules,
+} from '../agent/hooksEngine';
+import {
   normalizeStoredPermissionMode,
   resolveEffectivePermissionMode,
   type SandboxModeKind,
 } from '../agent/permissionPolicy';
+import { loadProjectSlashCommandsAsync } from '../agent/slashCommands';
+import { isAdminUser } from '../providers';
 import { asyncDb } from '../db';
 import { dbBool, parseJsonColumn, toBooleanFlag, toIsoTimestamp } from '../db/dialect';
 import { exportProjectZip, isExcludedFromExport } from '../export/zipExporter';
@@ -110,6 +116,18 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
         sandboxNetworkEnabled: toBooleanFlag(r.sandbox_network_enabled),
         permissionMode,
         effectivePermissionMode: resolveEffectivePermissionMode(permissionMode, sandboxMode),
+        maxTurnCostUsd:
+          r.max_turn_cost_usd === null || r.max_turn_cost_usd === undefined
+            ? null
+            : Number.isFinite(Number(r.max_turn_cost_usd))
+              ? Number(r.max_turn_cost_usd)
+              : null,
+        maxTurnSteps:
+          r.max_turn_steps === null || r.max_turn_steps === undefined
+            ? null
+            : Number.isFinite(Number(r.max_turn_steps))
+              ? Math.floor(Number(r.max_turn_steps))
+              : null,
         createdAt: toIsoTimestamp(r.created_at),
         updatedAt: toIsoTimestamp(r.updated_at),
       };
@@ -638,6 +656,9 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
       sandboxNetworkEnabled,
       confirmedNetworkEnable,
       permissionMode,
+      maxTurnCostUsd,
+      maxTurnSteps,
+      hooks,
     } = req.body as {
       name?: string;
       archived?: unknown;
@@ -646,6 +667,9 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
       sandboxNetworkEnabled?: unknown;
       confirmedNetworkEnable?: unknown;
       permissionMode?: unknown;
+      maxTurnCostUsd?: unknown;
+      maxTurnSteps?: unknown;
+      hooks?: unknown;
     };
     if (archived !== undefined && typeof archived !== 'boolean') {
       return res.status(400).json({ error: 'Field archived wajib berupa boolean (true/false).' });
@@ -664,6 +688,50 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
       permissionMode !== 'default'
     ) {
       return res.status(400).json({ error: 'Field permissionMode wajib berupa "ask", "auto", "default", atau null.' });
+    }
+    let nextMaxTurnCostUsd: number | null =
+      existing.max_turn_cost_usd === null || existing.max_turn_cost_usd === undefined
+        ? null
+        : Number.isFinite(Number(existing.max_turn_cost_usd))
+          ? Number(existing.max_turn_cost_usd)
+          : null;
+    if (maxTurnCostUsd !== undefined) {
+      if (maxTurnCostUsd === null || maxTurnCostUsd === '') {
+        nextMaxTurnCostUsd = null;
+      } else {
+        const parsedCost = Number(maxTurnCostUsd);
+        if (!Number.isFinite(parsedCost) || parsedCost < 0.01 || parsedCost > 500) {
+          return res.status(400).json({ error: 'Field maxTurnCostUsd wajib berupa null atau angka antara 0.01 hingga 500 USD.' });
+        }
+        nextMaxTurnCostUsd = Math.round(parsedCost * 100) / 100;
+      }
+    }
+    let nextMaxTurnSteps: number | null =
+      existing.max_turn_steps === null || existing.max_turn_steps === undefined
+        ? null
+        : Number.isFinite(Number(existing.max_turn_steps))
+          ? Math.floor(Number(existing.max_turn_steps))
+          : null;
+    if (maxTurnSteps !== undefined) {
+      if (maxTurnSteps === null || maxTurnSteps === '') {
+        nextMaxTurnSteps = null;
+      } else {
+        const parsedSteps = Number(maxTurnSteps);
+        if (!Number.isFinite(parsedSteps) || parsedSteps < 5 || parsedSteps > 500) {
+          return res.status(400).json({ error: 'Field maxTurnSteps wajib berupa null atau bilangan bulat antara 5 hingga 500.' });
+        }
+        nextMaxTurnSteps = Math.floor(parsedSteps);
+      }
+    }
+    let nextHooksJson = String(existing.hooks_json || '[]');
+    if (hooks !== undefined) {
+      if (!Array.isArray(hooks)) {
+        return res.status(400).json({ error: 'Field hooks wajib berupa array.' });
+      }
+      if (hooks.length > 20) {
+        return res.status(400).json({ error: 'Maksimal 20 aturan hook per proyek.' });
+      }
+      nextHooksJson = JSON.stringify(validateHookRules(hooks));
     }
 
     const prevNetworkEnabled = toBooleanFlag(existing.sandbox_network_enabled);
@@ -707,6 +775,9 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
         locked_paths_json = ?,
         sandbox_network_enabled = ?,
         permission_mode = ?,
+        max_turn_cost_usd = ?,
+        max_turn_steps = ?,
+        hooks_json = ?,
         updated_at = datetime('now')
        WHERE id = ? AND user_id = ?`,
       typeof name === 'string' ? name.trim().slice(0, 80) || String(existing.name) : String(existing.name),
@@ -715,6 +786,9 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
       nextLockedJson,
       dbBool(asyncDb.dialect, nextNetworkEnabled),
       nextPermissionMode,
+      nextMaxTurnCostUsd,
+      nextMaxTurnSteps,
+      nextHooksJson,
       req.params.id,
       req.user!.id
     );
@@ -749,6 +823,8 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
       sandboxNetworkEnabled: nextNetworkEnabled,
       permissionMode: nextPermissionMode,
       effectivePermissionMode: resolveEffectivePermissionMode(nextPermissionMode, sandboxMode),
+      maxTurnCostUsd: nextMaxTurnCostUsd,
+      maxTurnSteps: nextMaxTurnSteps,
       containerReconfigured,
     });
   }));
@@ -871,6 +947,47 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
       console.warn('[CARMEN][CLEANUP] pruneOrphanedVersionBlobsAsync failed:', err instanceof Error ? err.message : String(err));
     });
     return res.json({ ok: true });
+  }));
+
+  app.get('/api/projects/:id/hooks', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
+    const raw = req.project?.hooks_json;
+    let dbHooks: ReturnType<typeof validateHookRules> = [];
+    if (raw) {
+      try {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        dbHooks = validateHookRules(parsed);
+      } catch {
+        dbHooks = [];
+      }
+    }
+    const effectiveHooks = await loadProjectHooksAsync(req.params.id);
+    const fileHooksCount = Math.max(0, effectiveHooks.length - dbHooks.length);
+    return res.json({ hooks: dbHooks, effectiveHooks, fileHooksCount });
+  }));
+
+  app.put('/api/projects/:id/hooks', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
+    const { hooks } = (req.body || {}) as { hooks?: unknown };
+    if (!Array.isArray(hooks)) {
+      return res.status(400).json({ error: 'Field hooks wajib berupa array.' });
+    }
+    if (hooks.length > 20) {
+      return res.status(400).json({ error: 'Maksimal 20 aturan hook per proyek.' });
+    }
+    const sanitized = validateHookRules(hooks);
+    await asyncDb.run(
+      `UPDATE projects SET hooks_json = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?`,
+      JSON.stringify(sanitized),
+      req.params.id,
+      req.user!.id
+    );
+    const effectiveHooks = await loadProjectHooksAsync(req.params.id);
+    return res.json({ ok: true, hooks: sanitized, effectiveHooks });
+  }));
+
+  app.get('/api/projects/:id/commands', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
+    const activeSecrets = await getAllUserSecrets(req.user!.id).catch(() => []);
+    const { commands } = await loadProjectSlashCommandsAsync(req.params.id, activeSecrets, isAdminUser(req.user));
+    return res.json({ commands });
   }));
 
   app.get('/api/projects/:id/export.zip', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {

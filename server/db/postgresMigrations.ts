@@ -593,6 +593,64 @@ export const POSTGRES_MIGRATIONS: DbMigration[] = [
       ALTER TABLE provider_keys DROP COLUMN IF EXISTS is_disabled;
     `,
   },
+  {
+    version: '022_fase2_agent_core',
+    name: 'Add project budgets/hooks columns, agent_turn_checkpoints, project_todos, and project_requirement_checklists tables',
+    upSql: `
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS max_turn_cost_usd DOUBLE PRECISION NULL;
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS max_turn_steps INTEGER NULL;
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS hooks_json TEXT NOT NULL DEFAULT '[]';
+
+      CREATE TABLE IF NOT EXISTS agent_turn_checkpoints (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        prompt TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'build',
+        step_count INTEGER NOT NULL DEFAULT 0,
+        max_steps INTEGER NOT NULL DEFAULT 100,
+        tokens_in INTEGER NOT NULL DEFAULT 0,
+        tokens_out INTEGER NOT NULL DEFAULT 0,
+        estimated_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+        loop_messages_json TEXT NOT NULL DEFAULT '[]',
+        loop_state_json TEXT NOT NULL DEFAULT '{}',
+        checklist_json TEXT NOT NULL DEFAULT '[]',
+        todo_json TEXT NOT NULL DEFAULT '[]',
+        tool_events_json TEXT NOT NULL DEFAULT '[]',
+        stop_reason TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_agent_turn_checkpoints_project
+        ON agent_turn_checkpoints(project_id, status, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS project_todos (
+        project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+        items_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS project_requirement_checklists (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        session_id TEXT,
+        items_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_project_req_checklists_project
+        ON project_requirement_checklists(project_id, updated_at DESC);
+    `,
+    downSql: `
+      DROP TABLE IF EXISTS project_requirement_checklists;
+      DROP TABLE IF EXISTS project_todos;
+      DROP TABLE IF EXISTS agent_turn_checkpoints;
+      ALTER TABLE projects DROP COLUMN IF EXISTS hooks_json;
+      ALTER TABLE projects DROP COLUMN IF EXISTS max_turn_steps;
+      ALTER TABLE projects DROP COLUMN IF EXISTS max_turn_cost_usd;
+    `,
+  },
 ];
 
 export async function runPostgresMigrations(

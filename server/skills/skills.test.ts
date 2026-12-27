@@ -507,7 +507,7 @@ test('HTTP Integration: Skill APIs enforce Auth, RBAC/IDOR, ADMIN rejection, Cre
   const skillsArr = listRes.json.skills as Array<{ id: string; slug: string }>;
   const toolsArr = listRes.json.tools as Array<{ name: string }>;
   assert.equal(skillsArr.length, 0);
-  assert.equal(toolsArr.length, 23);
+  assert.equal(toolsArr.length, 36);
 
   // Non-admin targeting a built-in skill returns 403 BUILTIN_SKILL_ADMIN_ONLY
   const nonAdminBuiltin = await apiJson('/api/skills/code-generation', { token: tokenA });

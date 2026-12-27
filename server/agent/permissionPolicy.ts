@@ -125,6 +125,25 @@ export function evaluateToolPermissionRequirement(params: {
     };
   }
 
+  if (toolName === 'background_process' && String(args.action || '').trim() === 'start') {
+    const cmd = String(args.cmd || '').trim();
+    return {
+      requiresApproval: true,
+      riskCategories: ['free_sandbox_command'],
+      ...(cmd ? { command: cmd } : {}),
+      reason: `Menjalankan proses latar "${cmd || '(tanpa perintah)'}" memerlukan izin pengguna.`,
+    };
+  }
+
+  if (toolName === 'git_action' && String(args.action || '').trim() === 'rollback') {
+    const hash = String(args.commit_hash || '').trim();
+    return {
+      requiresApproval: true,
+      riskCategories: ['delete'],
+      reason: `Rollback Git ke commit "${hash || '?'}" akan menimpa perubahan workspace saat ini dan memerlukan izin pengguna.`,
+    };
+  }
+
   if (toolName === 'run_command') {
     const cmd = String(args.cmd || args.command || '').trim();
     if (!cmd) {

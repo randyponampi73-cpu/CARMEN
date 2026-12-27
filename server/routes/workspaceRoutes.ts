@@ -123,6 +123,18 @@ export function registerWorkspaceRoutes(app: Express, deps: WorkspaceRoutesDeps)
         sandboxNetworkEnabled: toBooleanFlag(proj.sandbox_network_enabled),
         permissionMode: storedPermissionMode,
         effectivePermissionMode: resolveEffectivePermissionMode(storedPermissionMode, sandboxMode),
+        maxTurnCostUsd:
+          proj.max_turn_cost_usd === null || proj.max_turn_cost_usd === undefined
+            ? null
+            : Number.isFinite(Number(proj.max_turn_cost_usd))
+              ? Number(proj.max_turn_cost_usd)
+              : null,
+        maxTurnSteps:
+          proj.max_turn_steps === null || proj.max_turn_steps === undefined
+            ? null
+            : Number.isFinite(Number(proj.max_turn_steps))
+              ? Math.floor(Number(proj.max_turn_steps))
+              : null,
         createdAt: toIsoTimestamp(proj.created_at),
         updatedAt: toIsoTimestamp(proj.updated_at),
       },

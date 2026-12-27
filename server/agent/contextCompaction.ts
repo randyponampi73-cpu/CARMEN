@@ -464,6 +464,119 @@ export function compactLoopMessages(messages: AdapterMessage[], maxContentChars 
   return cloned;
 }
 
+/**
+ * Attempts an LLM-assisted semantic summary of dropped middle loop messages before falling back
+ * deterministically to `compactLoopMessages`. Bounded by a 15s timeout and abortable signal.
+ */
+export async function compactLoopMessagesWithSummaryAsync<TConfig = unknown>(params: {
+  messages: AdapterMessage[];
+  maxContentChars?: number;
+  adapter?: {
+    chatStream: (req: {
+      config: TConfig;
+      modelId: string;
+      systemPrompt: string;
+      messages: AdapterMessage[];
+      maxTokens?: number;
+      signal?: AbortSignal;
+    }) => AsyncIterable<{ type: string; text?: string }>;
+  };
+  adapterConfig?: TConfig;
+  modelId?: string;
+  signal?: AbortSignal;
+  checklistSummary?: string;
+  todoSummary?: string;
+  timeoutMs?: number;
+}): Promise<{ messages: AdapterMessage[]; usedLlmSummary: boolean }> {
+  const maxContentChars = params.maxContentChars ?? 140_000;
+  const totalChars = params.messages.reduce(
+    (sum, m) => sum + (m.content || '').length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0),
+    0
+  );
+  if (totalChars <= maxContentChars) {
+    return { messages: params.messages.map((m) => ({ ...m })), usedLlmSummary: false };
+  }
+
+  const preserveTailCount = 4;
+  if (!params.adapter || params.adapterConfig === undefined || !params.modelId || params.messages.length <= preserveTailCount + 2) {
+    return { messages: compactLoopMessages(params.messages, maxContentChars), usedLlmSummary: false };
+  }
+
+  const middleStart = 1;
+  const middleEnd = Math.max(middleStart, params.messages.length - preserveTailCount);
+  const middleSlice = params.messages.slice(middleStart, middleEnd);
+  if (middleSlice.length === 0) {
+    return { messages: compactLoopMessages(params.messages, maxContentChars), usedLlmSummary: false };
+  }
+
+  const transcript = middleSlice
+    .map((m) => {
+      const role = m.role.toUpperCase();
+      const tc = m.toolCalls?.length
+        ? ` [tools: ${m.toolCalls.map((t) => `${t.name}(${String(t.arguments?.path || t.arguments?.cmd || '')})`).join(', ')}]`
+        : '';
+      return `${role}${tc}: ${(m.content || '').slice(0, 600)}`;
+    })
+    .join('\n')
+    .slice(0, 24_000);
+
+  const timeoutController = new AbortController();
+  const timer = setTimeout(() => timeoutController.abort(), params.timeoutMs ?? 15_000);
+  const onParentAbort = () => timeoutController.abort();
+  params.signal?.addEventListener('abort', onParentAbort, { once: true });
+
+  try {
+    let summaryText = '';
+    const promptLines = [
+      'Ringkas riwayat kerja agen berikut secara singkat, faktual, dan padat (maks 250 kata).',
+      'Pertahankan: tujuan utama, file yang diubah, hasil verifikasi/tes, error yang belum selesai, dan keputusan teknis penting.',
+      params.checklistSummary ? `Checklist aktif:\n${params.checklistSummary}` : '',
+      params.todoSummary ? `Todo aktif:\n${params.todoSummary}` : '',
+      `Riwayat:\n${transcript}`,
+    ].filter(Boolean);
+
+    for await (const ev of params.adapter.chatStream({
+      config: params.adapterConfig,
+      modelId: params.modelId,
+      systemPrompt: 'Kamu adalah peringkas konteks teknis. Jangan menambah asumsi atau kode baru.',
+      messages: [{ role: 'user', content: promptLines.join('\n\n') }],
+      maxTokens: 1200,
+      signal: timeoutController.signal,
+    })) {
+      if (ev.type === 'text_delta' && typeof ev.text === 'string') {
+        summaryText += ev.text;
+        if (summaryText.length > 4000) break;
+      }
+    }
+
+    const cleanSummary = summaryText.trim().slice(0, 3500);
+    if (!cleanSummary) {
+      return { messages: compactLoopMessages(params.messages, maxContentChars), usedLlmSummary: false };
+    }
+
+    const compacted: AdapterMessage[] = [
+      params.messages[0],
+      {
+        role: 'user',
+        content: `[Ringkasan Konteks Terpadatkan (LLM)]\n${cleanSummary}`,
+      },
+      ...params.messages.slice(middleEnd),
+    ];
+    // Guarantee we still fit within maxContentChars even after semantic summary
+    const finalMessages =
+      compacted.reduce((sum, m) => sum + (m.content || '').length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0) >
+      maxContentChars
+        ? compactLoopMessages(compacted, maxContentChars)
+        : compacted;
+    return { messages: finalMessages, usedLlmSummary: true };
+  } catch {
+    return { messages: compactLoopMessages(params.messages, maxContentChars), usedLlmSummary: false };
+  } finally {
+    clearTimeout(timer);
+    params.signal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
 export class StructuredActionStreamFilter {
   private buffer = '';
   private state: 'normal' | 'in_open_tag' | 'in_body' = 'normal';

@@ -259,7 +259,7 @@ export function ModelsTab({
                       <TierBadge tier={m.tier} locale={user.locale} note={m.tierNote} />
                     </td>
                     <td className="py-2.5 px-3 text-[12px]">
-                      <Badge tone={m.toolCalling === 'yes' ? 'success' : 'neutral'} size="xs">
+                      <Badge tone={m.toolCalling === 'yes' ? 'success' : m.toolCalling === 'no' ? 'warning' : 'neutral'} size="xs">
                         {m.toolCalling === 'yes' ? t.yes : m.toolCalling === 'no' ? t.no : t.unknown}
                       </Badge>
                     </td>
@@ -315,7 +315,7 @@ export function ModelsTab({
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <Badge tone={m.toolCalling === 'yes' ? 'success' : 'neutral'} size="xs">
+                  <Badge tone={m.toolCalling === 'yes' ? 'success' : m.toolCalling === 'no' ? 'warning' : 'neutral'} size="xs">
                     Tools: {m.toolCalling === 'yes' ? t.yes : m.toolCalling === 'no' ? t.no : t.unknown}
                   </Badge>
                   <Badge tone={m.vision === 'yes' ? 'info' : 'neutral'} size="xs">

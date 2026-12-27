@@ -5,6 +5,7 @@ import type { ChatMessage, ProjectType, ProviderErrorCode, ProviderType, ToolAct
 import { asyncDb } from '../db';
 import {
   estimateModelCostUsd,
+  getCachedModels,
   getProviderAdapter,
   getSecretsToScrub,
   type AdapterMessage,
@@ -24,10 +25,23 @@ import {
   isFixWithAiPrompt,
   stripFixWithAiPrefix,
 } from '../../shared/infraErrors';
-import type { getEngineeringMemoryAsync } from './codeMemory';
+import {
+  recordArchitectureDecisionAsync,
+  recordErrorFixAsync,
+  type getEngineeringMemoryAsync,
+} from './codeMemory';
+import { loadProjectHooksAsync, runLifecycleHooksAsync, type ProjectHookRule } from './hooksEngine';
+import { requestCheckpointExtension, requestPlanApproval } from './interactionGate';
 import { buildAgentSystemPrompt, parseStructuredActions } from './parser';
 import { advancePlanForTool, buildExecutionPlan, formatPlanMarkdown, type AgentExecutionPlan } from './planner';
+import { loadProjectInstructionsHierarchyAsync } from './projectInstructions';
 import { getProjectHandoffAsync, getProjectMemoryAsync } from './projectMemory';
+import {
+  buildInitialRequirementChecklist,
+  formatChecklistForPrompt,
+  type RecordedToolOutcome,
+  type RequirementChecklistItem,
+} from './requirementChecklist';
 import { authorizeRoleToolCall, type RoleExecutionGuardContext } from './roles';
 import {
   buildOrderedFallbackChain,
@@ -38,7 +52,18 @@ import {
   type RouteCandidate,
 } from './router';
 import { diagnoseFailure, formatDiagnosisForPrompt } from './selfHealing';
+import {
+  resolveEngineeringRoleForSubagent,
+  runParallelSubagentsAsync,
+  runSubagentTurn,
+} from './subagentRunner';
 import { getAgentToolsForSandbox, isParallelReadOnlyTool } from './toolRegistry';
+import {
+  getTurnCheckpointAsync,
+  markTurnCheckpointCompletedAsync,
+  saveTurnCheckpointAsync,
+  type SerializedLoopDetectionState,
+} from './turnCheckpoint';
 import { createWebCallBudget, DEFAULT_MAX_WEB_CALLS_PER_RUN } from './webTools';
 import {
   buildBuiltinSkillLeakFingerprints,
@@ -73,6 +98,7 @@ import {
 } from './sessionState';
 import {
   compactLoopMessages,
+  compactLoopMessagesWithSummaryAsync,
   estimateMessagesChars,
   getRecentHistoryForPromptAsync,
   NO_WRITE_RETRY_PROMPT,
@@ -129,9 +155,13 @@ export interface RunAgentTurnParams {
   sessionId?: string;
   maxSteps?: number;
   maxTurnTokens?: number;
+  maxTurnCostUsd?: number;
   maxTurnDurationMs?: number;
   autoVerifyAfterMutation?: boolean;
   requestTimeoutMs?: number;
+  requirePlanApproval?: boolean;
+  resumeCheckpointId?: string;
+  interactive?: boolean;
   skillMode?: SkillInvocationMode;
   requestedSkillNames?: string[];
   disableAllSkills?: boolean;
@@ -164,9 +194,13 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     sessionId = `sess_${crypto.randomUUID().slice(0, 12)}`,
     maxSteps: explicitMaxSteps,
     maxTurnTokens: explicitMaxTurnTokens,
+    maxTurnCostUsd: explicitMaxTurnCostUsd,
     maxTurnDurationMs: explicitMaxTurnDurationMs,
     autoVerifyAfterMutation = true,
     requestTimeoutMs: explicitRequestTimeoutMs,
+    requirePlanApproval = false,
+    resumeCheckpointId,
+    interactive = false,
     skillMode = 'auto',
     requestedSkillNames,
     disableAllSkills = false,
@@ -183,13 +217,6 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     emit,
   } = params;
 
-  const explicitPolicyOverrides = {
-    ...(explicitMaxSteps !== undefined ? { maxSteps: explicitMaxSteps } : {}),
-    ...(explicitMaxTurnTokens !== undefined ? { maxTurnTokens: explicitMaxTurnTokens } : {}),
-    ...(explicitMaxTurnDurationMs !== undefined ? { maxTurnDurationMs: explicitMaxTurnDurationMs } : {}),
-    ...(explicitRequestTimeoutMs !== undefined ? { requestTimeoutMs: explicitRequestTimeoutMs } : {}),
-  };
-
   const project = await asyncDb.get<{
     id: string;
     user_id: string;
@@ -199,14 +226,34 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     rules: string;
     sandbox_network_enabled?: unknown;
     permission_mode?: string | null;
+    max_turn_cost_usd?: number | string | null;
+    max_turn_steps?: number | string | null;
+    hooks_json?: unknown;
   }>(
-    'SELECT id, user_id, name, type, stack, rules, sandbox_network_enabled, permission_mode FROM projects WHERE id = ?',
+    'SELECT id, user_id, name, type, stack, rules, sandbox_network_enabled, permission_mode, max_turn_cost_usd, max_turn_steps, hooks_json FROM projects WHERE id = ?',
     projectId
   );
 
   if (!project) {
     throw new Error('Proyek tidak ditemukan.');
   }
+  const dbMaxSteps =
+    project.max_turn_steps !== null && project.max_turn_steps !== undefined && Number(project.max_turn_steps) > 0
+      ? Math.floor(Number(project.max_turn_steps))
+      : undefined;
+  const dbMaxCostUsd =
+    project.max_turn_cost_usd !== null && project.max_turn_cost_usd !== undefined && Number(project.max_turn_cost_usd) > 0
+      ? Number(project.max_turn_cost_usd)
+      : undefined;
+  const effectiveMaxStepsOverride = explicitMaxSteps ?? dbMaxSteps;
+  const effectiveMaxCostOverride = explicitMaxTurnCostUsd ?? dbMaxCostUsd;
+  const explicitPolicyOverrides = {
+    ...(effectiveMaxStepsOverride !== undefined ? { maxSteps: effectiveMaxStepsOverride } : {}),
+    ...(explicitMaxTurnTokens !== undefined ? { maxTurnTokens: explicitMaxTurnTokens } : {}),
+    ...(effectiveMaxCostOverride !== undefined ? { maxTurnCostUsd: effectiveMaxCostOverride } : {}),
+    ...(explicitMaxTurnDurationMs !== undefined ? { maxTurnDurationMs: explicitMaxTurnDurationMs } : {}),
+    ...(explicitRequestTimeoutMs !== undefined ? { requestTimeoutMs: explicitRequestTimeoutMs } : {}),
+  };
   if (userId && userId !== project.user_id) {
     throw new Error('Akses ditolak: pengguna tidak memiliki proyek ini.');
   }
@@ -468,12 +515,20 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
   // Build ordered intelligent routing & fallback chain
   const primaryAdapter = resolveAdapter(adapterConfig.provider);
   const primaryCaps = primaryAdapter.capabilities(modelId, adapterConfig);
+  const cachedPrimaryMeta = (getCachedModels(adapterConfig.providerKeyId) || []).find((m) => m.id === modelId);
+  const primaryEffectiveToolCalling =
+    cachedPrimaryMeta?.toolCalling === 'no'
+      ? 'no'
+      : cachedPrimaryMeta?.toolCalling ?? primaryCaps.toolCalling;
   const primaryCandidate: RouteCandidate = {
     adapterConfig,
     modelId,
     priority: 100,
-    supportsTools: primaryCaps.toolCalling !== 'no',
-    maxContext: primaryCaps.maxContext,
+    supportsTools: primaryEffectiveToolCalling !== 'no',
+    maxContext:
+      typeof cachedPrimaryMeta?.maxContext === 'number' && cachedPrimaryMeta.maxContext > 0
+        ? cachedPrimaryMeta.maxContext
+        : primaryCaps.maxContext,
   };
   const orderedChain = buildOrderedFallbackChain({
     primary: primaryCandidate,
@@ -492,7 +547,15 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     ...enrichedFallbackCandidates.flatMap((c) => getSecretsToScrub(c.adapterConfig)),
   ]);
   const forcedStructuredRoutes = new Set<string>();
-  const compactedRoutes = new Set<string>();
+  const compactionCounts = new Map<string, number>();
+  const rateLimitRetryCounts = new Map<string, number>();
+  let projectHooks: ProjectHookRule[] = await loadProjectHooksAsync(projectId).catch(() => []);
+  const checklistRef: { items: RequirementChecklistItem[] } = {
+    items: mode === 'build' ? buildInitialRequirementChecklist(prompt, executionPlan) : [],
+  };
+  const recordedTools: RecordedToolOutcome[] = [];
+  let latestTodos: unknown[] = [];
+  let lastInstructionsSig = '';
   let cachedEngMemory: Awaited<ReturnType<typeof getEngineeringMemoryAsync>> | null = null;
   let cachedEngMemoryMutationIdx = -2;
   let cachedSystemPromptSig = '';
@@ -556,33 +619,36 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       : sandboxMode
         ? `free:${sandboxMode.networkEnabled ? 1 : 0}:${sandboxMode.offlineOnly ? 1 : 0}:${(sandboxMode.networkAllowlist || []).join(',')}`
         : 'normal';
-    const promptCacheSig = `${routeKey}::${effectiveToolCalling}::${effectiveMaxContext}::${useStructuredFallback ? 1 : 0}::${lastMutationEventIdx}::${currentLastError || ''}::${planStepsSig}::${sandboxSig}`;
+    const checklistSig = checklistRef.items.map((i) => `${i.id}:${i.status}`).join('|');
+    const promptCacheSig = `${routeKey}::${effectiveToolCalling}::${effectiveMaxContext}::${useStructuredFallback ? 1 : 0}::${lastMutationEventIdx}::${currentLastError || ''}::${planStepsSig}::${sandboxSig}::${checklistSig}`;
     if (cachedSystemPromptResult && cachedSystemPromptSig === promptCacheSig) {
       return cachedSystemPromptResult;
     }
     const currentFilePaths = (
       await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ? ORDER BY path', projectId)
     ).map((r) => r.path);
-    const carmenMdRow = currentFilePaths.includes('CARMEN.md')
-      ? await asyncDb.get<{ content: string }>(
-          `SELECT content FROM project_files WHERE project_id = ? AND path = 'CARMEN.md' LIMIT 1`,
-          projectId
-        )
-      : undefined;
-    const rawCarmenMdContent = carmenMdRow?.content
-      ? scrubSecrets(carmenMdRow.content, Array.from(activeSecrets))
-      : undefined;
-    const carmenMdContent =
-      rawCarmenMdContent && !resolvedIsAdmin
-        ? sanitizeUntrustedFileForSkillExfiltration(rawCarmenMdContent).content
-        : rawCarmenMdContent;
+    const instructionsBundle = await loadProjectInstructionsHierarchyAsync({
+      projectId,
+      prompt,
+      targetPaths: executionPlan.relevantFiles,
+      activeSecrets: Array.from(activeSecrets),
+      isAdmin: resolvedIsAdmin,
+    });
+    const nextInstructionsSig = instructionsBundle.loadedFiles.map((f) => `${f.path}:${f.chars}`).join('|');
+    if (instructionsBundle.loadedFiles.length > 0 && nextInstructionsSig !== lastInstructionsSig) {
+      lastInstructionsSig = nextInstructionsSig;
+      emit('instructions_loaded', { files: instructionsBundle.loadedFiles });
+    }
     const basePrompt = buildAgentSystemPrompt({
       projectName: project.name,
       projectType: project.type,
       stack: project.stack,
       filePaths: currentFilePaths,
       rules: project.rules || '',
-      carmenMd: carmenMdContent,
+      carmenMd: instructionsBundle.carmenMd || undefined,
+      agentsMd: instructionsBundle.agentsMd || undefined,
+      nestedInstructions: instructionsBundle.nestedInstructions || undefined,
+      requirementChecklist: formatChecklistForPrompt(checklistRef.items) || undefined,
       lastError: currentLastError,
       mode,
       useStructuredFallback,
@@ -652,6 +718,10 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     'list_files',
     'read_file',
     'search_files',
+    'glob_files',
+    'lsp_diagnostics',
+    'lsp_navigate',
+    'query_database',
     'query_code_index',
     'workspace_diff',
     'read_logs',
@@ -661,6 +731,11 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
   let toolArgsTruncatedRetries = 0;
   const failedCallCounts = new Map<string, number>();
   let loopBrokenReason: string | null = null;
+  let costBudgetExceeded = false;
+  let hitStepLimitFlag = false;
+  let extraStepAllowance = 0;
+  let activeCheckpointId: string | null = resumeCheckpointId ?? null;
+  let structuredParseRetries = 0;
   let lastStepHadToolCalls = false;
   let lastStepRequestedRetry = false;
   let truncationContinuations = 0;
@@ -674,14 +749,113 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
   let toolCallCount = 0;
   let currentStateWebCalls = 0;
   let readCacheHits = 0;
+  const permissionDenialCounts = new Map<string, number>();
   // Per-turn read cache for pure read-only workspace tools. A hit is only honoured while no mutation happened
   // since the cached call and the earlier result is still recent in the loop context.
-  const READ_CACHEABLE_TOOLS = new Set(['read_file', 'list_files', 'search_files', 'inspect_dependencies']);
+  const READ_CACHEABLE_TOOLS = new Set(['read_file', 'list_files', 'search_files', 'glob_files', 'inspect_dependencies']);
   const READ_CACHE_MAX_STEP_DISTANCE = 3;
   const readCache = new Map<string, { step: number; mutationIdx: number }>();
   const repeatedReadCounts = new Map<string, number>();
   const recentToolActionWindow: string[] = [];
   let consecutiveStagnantTruncations = 0;
+  const attemptedRepairSignatures = new Set<string>();
+
+  // Hydrate persistent turn checkpoint if resuming
+  if (resumeCheckpointId && resumeCheckpointId.trim()) {
+    const resumed = await getTurnCheckpointAsync(projectId, resumeCheckpointId.trim(), effectiveUserId).catch(() => null);
+    if (
+      resumed &&
+      (resumed.status === 'paused' ||
+        resumed.status === 'interrupted' ||
+        resumed.status === 'active' ||
+        resumed.status === 'failed')
+    ) {
+      activeCheckpointId = resumed.id;
+      if (Array.isArray(resumed.loopMessages) && resumed.loopMessages.length > 0) {
+        loopMessages = resumed.loopMessages.slice();
+        const lastMsg = loopMessages[loopMessages.length - 1];
+        if (prompt.trim() && (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== prompt)) {
+          loopMessages.push({ role: 'user', content: prompt, imageBase64, imageMimeType });
+        }
+      }
+      stepCount = Math.max(0, Number(resumed.stepCount) || 0);
+      {
+        const baseMax = getActivePolicy().maxSteps;
+        if (Number.isFinite(baseMax)) {
+          const priorExtra = Math.max(0, Number(resumed.maxSteps || baseMax) - baseMax);
+          extraStepAllowance =
+            stepCount >= baseMax + priorExtra ? priorExtra + Math.min(baseMax, 30) : priorExtra;
+        } else {
+          extraStepAllowance = 0;
+        }
+      }
+      tokensIn = Math.max(0, Number(resumed.tokensIn) || 0);
+      tokensOut = Math.max(0, Number(resumed.tokensOut) || 0);
+      totalCostUsd = Math.max(0, Number(resumed.estimatedCostUsd) || 0);
+      if (Array.isArray(resumed.checklist) && resumed.checklist.length > 0) {
+        checklistRef.items = resumed.checklist as RequirementChecklistItem[];
+      }
+      if (Array.isArray(resumed.todos)) {
+        latestTodos = resumed.todos;
+      }
+      const ls = resumed.loopState;
+      if (ls) {
+        for (const [k, v] of Object.entries(ls.failedCallCounts || {})) failedCallCounts.set(k, v);
+        for (const [k, v] of Object.entries(ls.repeatedReadCounts || {})) repeatedReadCounts.set(k, v);
+        for (const [k, v] of Object.entries(ls.permissionDenialCounts || {})) permissionDenialCounts.set(k, v);
+        for (const sig of ls.attemptedRepairSignatures || []) attemptedRepairSignatures.add(sig);
+        if (Array.isArray(ls.recentToolActionWindow)) {
+          recentToolActionWindow.push(...ls.recentToolActionWindow.slice(-12));
+        }
+        failedVerificationCycles = Math.max(0, Number(ls.failedVerificationCycles) || 0);
+        consecutiveInspectionCalls = Math.max(0, Number(ls.consecutiveInspectionCalls) || 0);
+      }
+      emit('status', {
+        warning: `Melanjutkan giliran dari checkpoint ${resumed.id} (langkah ${stepCount}).`,
+      });
+    }
+  }
+
+  const persistCheckpointAsync = async (
+    status: 'active' | 'paused' | 'completed' | 'failed' | 'cancelled',
+    stopReason?: string | null
+  ): Promise<string | null> => {
+    try {
+      const loopState: SerializedLoopDetectionState = {
+        failedCallCounts: Object.fromEntries(failedCallCounts.entries()),
+        repeatedReadCounts: Object.fromEntries(repeatedReadCounts.entries()),
+        recentToolActionWindow: recentToolActionWindow.slice(-12),
+        attemptedRepairSignatures: Array.from(attemptedRepairSignatures.values()),
+        failedVerificationCycles,
+        permissionDenialCounts: Object.fromEntries(permissionDenialCounts.entries()),
+        consecutiveInspectionCalls,
+      };
+      const cpId = await saveTurnCheckpointAsync({
+        id: activeCheckpointId ?? undefined,
+        projectId,
+        userId: effectiveUserId,
+        sessionId,
+        status,
+        prompt,
+        mode,
+        stepCount,
+        maxSteps: getActivePolicy().maxSteps + extraStepAllowance,
+        tokensIn,
+        tokensOut,
+        estimatedCostUsd: totalCostUsd,
+        loopMessages,
+        loopState,
+        checklist: checklistRef.items,
+        todos: latestTodos,
+        toolEvents,
+        stopReason: stopReason ?? null,
+      });
+      activeCheckpointId = cpId;
+      return cpId;
+    } catch {
+      return activeCheckpointId;
+    }
+  };
 
   const setTaskState = (next: AgentTaskState, detail?: string) => {
     if (taskState === next && !detail) return;
@@ -714,6 +888,80 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       : {}),
   });
 
+  if (checklistRef.items.length > 0) {
+    emit('requirement_checklist', { items: checklistRef.items });
+  }
+
+  let planGateAborted = false;
+  if (
+    requirePlanApproval &&
+    mode === 'build' &&
+    executionPlan.requiresHeavyPlanning &&
+    !abortController.signal.aborted
+  ) {
+    emit('status', { stage: 'awaiting_plan_approval' });
+    const planDecision = await requestPlanApproval({
+      projectId,
+      userId: effectiveUserId,
+      sessionId,
+      objective: executionPlan.objective,
+      intent: executionPlan.intent,
+      complexity: executionPlan.complexity,
+      steps: executionPlan.steps,
+      requirements: executionPlan.requirements || [],
+      signal: abortController.signal,
+      onCreated: (ev) => emit('plan_approval_required', ev),
+    });
+    emit('plan_approval_resolved', {
+      requestId: planDecision.requestId,
+      decision: planDecision.decision,
+    });
+    if (planDecision.decision === 'reject' || planDecision.decision === 'cancelled' || planDecision.decision === 'timeout') {
+      planGateAborted = true;
+      loopBrokenReason =
+        planDecision.decision === 'reject'
+          ? 'Rencana ditolak oleh pengguna sebelum eksekusi dimulai. Tidak ada file yang diubah.'
+          : planDecision.decision === 'timeout'
+            ? 'Persetujuan rencana kedaluwarsa. Tidak ada file yang diubah.'
+            : 'Persetujuan rencana dibatalkan.';
+      emit('status', { warning: loopBrokenReason });
+    } else {
+      if (planDecision.editedSteps && planDecision.editedSteps.length > 0) {
+        executionPlan = {
+          ...executionPlan,
+          steps: planDecision.editedSteps.map((s) => ({
+            id: s.id,
+            phase: s.phase || 'implement',
+            title: s.title,
+            status: 'pending' as const,
+          })),
+        };
+        emit('plan', {
+          intent: executionPlan.intent,
+          complexity: executionPlan.complexity,
+          objective: executionPlan.objective,
+          requiresHeavyPlanning: executionPlan.requiresHeavyPlanning,
+          steps: executionPlan.steps,
+        });
+      }
+      if (planDecision.feedback?.trim()) {
+        loopMessages.push({
+          role: 'user',
+          content: `[Catatan/revisi rencana dari pengguna]: ${planDecision.feedback.trim()}`,
+        });
+      }
+      await recordArchitectureDecisionAsync(
+        projectId,
+        {
+          title: `Rencana disetujui: ${executionPlan.objective.slice(0, 80)}`,
+          decision: executionPlan.steps.map((s) => s.title).join(' -> ').slice(0, 380),
+          rationale: planDecision.feedback?.trim() || 'Disetujui pengguna pada Plan Approval Gate.',
+        },
+        Array.from(activeSecrets)
+      ).catch(() => {});
+    }
+  }
+
   emit('status', { stage: 'thinking', sessionId });
 
   type ExecutedToolResult = {
@@ -731,7 +979,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     arguments: Record<string, unknown>;
   }
 
-  const VERIFICATION_TOOL_NAMES = new Set(['validate_project', 'build_project', 'run_tests', 'verify_browser']);
+  const VERIFICATION_TOOL_NAMES = new Set(['validate_project', 'build_project', 'run_tests', 'verify_browser', 'run_lint']);
   const runWebBudget = createWebCallBudget(DEFAULT_MAX_WEB_CALLS_PER_RUN);
 
   // Shared tool execution & outcome recording helper used by native tool-calls, structured fallback, and auto-verification
@@ -1002,6 +1250,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         builtinSkillFingerprints &&
         (tc.name === 'write_file' ||
           tc.name === 'edit_file' ||
+          tc.name === 'apply_patch' ||
           tc.name === 'update_project_memory' ||
           tc.name === 'run_command')
       ) {
@@ -1009,6 +1258,8 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         const inspectPayload = [
           typeof argRec.content === 'string' ? argRec.content : '',
           typeof argRec.replace === 'string' ? argRec.replace : '',
+          typeof argRec.diff === 'string' ? argRec.diff : '',
+          typeof argRec.edits === 'object' && argRec.edits ? JSON.stringify(argRec.edits) : '',
           typeof argRec.cmd === 'string' ? argRec.cmd : '',
           typeof argRec.command === 'string' ? argRec.command : '',
         ]
@@ -1031,6 +1282,94 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           };
         }
       }
+      const beforeHookInjected: string[] = [];
+      if (projectHooks.length > 0) {
+        const beforeRes = await runLifecycleHooksAsync({
+          projectId,
+          event: 'before_tool',
+          toolName: tc.name,
+          targetPath: typeof tc.arguments.path === 'string' ? tc.arguments.path : targetLabel,
+          hooks: projectHooks,
+          activeSecrets: secretList,
+          signal: abortController.signal,
+        });
+        for (const he of beforeRes.events) emit('hook_event', he);
+        if (beforeRes.blocked) {
+          return {
+            tc,
+            targetLabel,
+            actionEvent,
+            execRes: {
+              ok: false,
+              target: targetLabel,
+              result: `HOOK_BLOCKED: ${beforeRes.blockMessage || `Diblokir oleh hook untuk ${tc.name}.`}`,
+              mutated: false,
+              errorClass: 'permission',
+            },
+          };
+        }
+        beforeHookInjected.push(...beforeRes.injectedContext);
+      }
+      const spawnSubagentFn = async (subArgs: Record<string, unknown>) => {
+        const commonParams = {
+          projectId,
+          adapterConfig: activeRoute.adapterConfig,
+          modelId: activeRoute.modelId,
+          fallbackCandidates: enrichedFallbackCandidates,
+          adapterOverride: resolveAdapter(activeRoute.adapterConfig.provider),
+          activeSecrets: secretList,
+          signal: abortController.signal,
+          emitSubagentEvent: (ev: unknown) => emit('subagent_event', ev),
+        };
+        if (Array.isArray(subArgs.tasks) && subArgs.tasks.length > 0) {
+          const batchSpecs = subArgs.tasks
+            .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+            .slice(0, 4)
+            .map((t) => ({
+              ...commonParams,
+              role: resolveEngineeringRoleForSubagent(String(t.role || 'backend')),
+              prompt: String(t.prompt || t.objective || t.task || prompt),
+              ownedFiles: Array.isArray(t.owned_files) ? t.owned_files.map(String) : undefined,
+              useWorktree: Boolean(t.use_worktree),
+              maxSteps: typeof t.max_steps === 'number' ? t.max_steps : undefined,
+            }));
+          const batchRes = await runParallelSubagentsAsync(batchSpecs, batchSpecs.length);
+          let okAll = true;
+          const summaries: string[] = [];
+          let mutatedAny = false;
+          for (const r of batchRes) {
+            tokensIn += r.tokensIn;
+            tokensOut += r.tokensOut;
+            totalCostUsd += r.estimatedCostUsd;
+            if (!r.ok) okAll = false;
+            if (r.changedFiles.length > 0) mutatedAny = true;
+            summaries.push(`[${r.role} | ${r.ok ? 'OK' : 'GAGAL'} | files=${r.changedFiles.join(',') || '-'}]: ${r.summary}`);
+          }
+          return {
+            ok: okAll,
+            target: `batch:${batchRes.length}`,
+            result: summaries.join('\n\n'),
+            mutated: mutatedAny,
+          };
+        }
+        const subRes = await runSubagentTurn({
+          ...commonParams,
+          role: resolveEngineeringRoleForSubagent(String(subArgs.role || 'explorer')),
+          prompt: String(subArgs.prompt || subArgs.objective || subArgs.task || prompt),
+          ownedFiles: Array.isArray(subArgs.owned_files) ? subArgs.owned_files.map(String) : undefined,
+          useWorktree: Boolean(subArgs.use_worktree),
+          maxSteps: typeof subArgs.max_steps === 'number' ? subArgs.max_steps : undefined,
+        });
+        tokensIn += subRes.tokensIn;
+        tokensOut += subRes.tokensOut;
+        totalCostUsd += subRes.estimatedCostUsd;
+        return {
+          ok: subRes.ok,
+          target: subRes.role,
+          result: `[Subagent ${subRes.role}${subRes.usedWorktree ? ' (worktree)' : ''}]\n${subRes.summary}${subRes.changedFiles.length ? `\nFiles: ${subRes.changedFiles.join(', ')}` : ''}${subRes.error ? `\nError: ${subRes.error}` : ''}`,
+          mutated: subRes.changedFiles.length > 0,
+        };
+      };
       execRes = await executeTool(
         projectId,
         tc.name,
@@ -1042,12 +1381,56 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           budget: runWebBudget,
           allowFullRewrite: userPromptRequestsFullRewrite(prompt),
           autoInstallDependencies: allowAutoInstallForTool,
+          userId: effectiveUserId,
+          sessionId,
+          interactiveMode: Boolean(interactive),
+          onUserQuestion: (ev) => emit('user_question_required', ev),
+          onTodoUpdate: (items) => {
+            latestTodos = items;
+            emit('todo_update', { items });
+          },
+          checklistRef,
+          recordedTools,
+          onChecklistUpdate: (items) => {
+            checklistRef.items = items;
+            emit('requirement_checklist', { items });
+          },
+          spawnSubagentFn,
         }
       );
       if (!resolvedIsAdmin && execRes.ok && (tc.name === 'read_file' || tc.name === 'search_files')) {
         execRes = {
           ...execRes,
           result: sanitizeUntrustedFileForSkillExfiltration(execRes.result).content,
+        };
+      }
+      recordedTools.push({
+        toolName: tc.name,
+        target: execRes.target || targetLabel,
+        ok: execRes.ok,
+        summary: execRes.result.slice(0, 200),
+      });
+      if (execRes.mutated && String(tc.arguments.path || targetLabel) === '.carmen/hooks.json') {
+        projectHooks = await loadProjectHooksAsync(projectId).catch(() => projectHooks);
+      }
+      const hookNotes = [...beforeHookInjected];
+      if (projectHooks.length > 0) {
+        const afterRes = await runLifecycleHooksAsync({
+          projectId,
+          event: 'after_tool',
+          toolName: tc.name,
+          targetPath: typeof tc.arguments.path === 'string' ? tc.arguments.path : targetLabel,
+          hooks: projectHooks,
+          activeSecrets: secretList,
+          signal: abortController.signal,
+        });
+        for (const he of afterRes.events) emit('hook_event', he);
+        hookNotes.push(...afterRes.injectedContext);
+      }
+      if (hookNotes.length > 0) {
+        execRes = {
+          ...execRes,
+          result: `${execRes.result}\n\n${hookNotes.join('\n')}`,
         };
       }
     } catch (toolErr) {
@@ -1092,7 +1475,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         consecutiveInspectionCalls = 0;
       }
     }
-    if (execRes.ok && (tc.name === 'write_file' || tc.name === 'edit_file')) {
+    if (execRes.ok && (tc.name === 'write_file' || tc.name === 'edit_file' || tc.name === 'apply_patch')) {
       hasSuccessfulWriteOrEdit = true;
     }
     executionPlan = advancePlanForTool(executionPlan, tc.name, actionEvent.status);
@@ -1121,6 +1504,10 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       const sig = `${tc.name}:${JSON.stringify(tc.arguments)}`;
       const nextFailCount = (failedCallCounts.get(sig) || 0) + 1;
       failedCallCounts.set(sig, nextFailCount);
+      if (errClass === 'permission') {
+        const nextPermCount = (permissionDenialCounts.get(tc.name) || 0) + 1;
+        permissionDenialCounts.set(tc.name, nextPermCount);
+      }
       if (errClass === 'permission' && nextFailCount >= 2) {
         loopBrokenReason = `Eksekusi tool "${tc.name}" dihentikan karena penolakan izin/keamanan berulang (${execRes.result.slice(0, 120)}).`;
         emit('status', { warning: loopBrokenReason });
@@ -1182,7 +1569,6 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
   // Automatic post-mutation verification & repair loop with rollback-on-regression protection
   let lastVerificationFailureCount: number | null = null;
   let preRepairSnapshot: Record<string, string> | null = null;
-  const attemptedRepairSignatures = new Set<string>();
   const repairAttemptHistory: Array<{ cycle: number; category: string; signature: string }> = [];
 
   const runAutoPostMutationVerification = async (
@@ -1252,6 +1638,21 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
 
     const verifyPolicy = getActivePolicy();
     if (failedReports.length === 0) {
+      if (failedVerificationCycles > 0) {
+        const lastAttempt = repairAttemptHistory[repairAttemptHistory.length - 1];
+        await recordErrorFixAsync(
+          projectId,
+          {
+            errorSignature: lastAttempt?.signature || `verification_recovered_${Date.now()}`,
+            category: lastAttempt?.category || 'verification',
+            failingFile: null,
+            rootCause: `Kegagalan verifikasi (${lastAttempt?.category || 'build/test'}) setelah mutasi kode`,
+            fixSummary: assistantStepSummary.trim().slice(0, 380) || `Pulih setelah ${failedVerificationCycles} siklus perbaikan otomatis.`,
+            verified: true,
+          },
+          secretList
+        ).catch(() => {});
+      }
       lastVerificationFailureCount = 0;
       preRepairSnapshot = null;
       return 'done';
@@ -1306,7 +1707,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       return 'done';
     }
 
-    if (failedReports.length > 0 && stepCount < verifyPolicy.maxSteps && !abortController.signal.aborted) {
+    if (failedReports.length > 0 && stepCount < verifyPolicy.maxSteps + extraStepAllowance && !abortController.signal.aborted) {
       const currentSnapshot = preRepairSnapshot ?? (await captureWorkspaceSnapshotMapAsync(projectId));
       const diagnosis = diagnoseFailure(failedReports.join('\n\n'), currentSnapshot);
       const failureSignature = `${diagnosis.category}:${crypto
@@ -1361,22 +1762,81 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     return 'done';
   };
 
-  while (stepCount < getActivePolicy().maxSteps && !abortController.signal.aborted) {
+  let pausedCheckpointSaved = false;
+  while (!planGateAborted && !abortController.signal.aborted) {
     const stepPolicy = getActivePolicy();
-    // Enforce per-turn token & wall-clock duration budgets dynamically per active provider
+    const effectiveMaxStepsLimit = stepPolicy.maxSteps + extraStepAllowance;
+
+    // Enforce per-turn cost, token, wall-clock duration, and step budgets dynamically per active provider
+    if (Number.isFinite(stepPolicy.maxTurnCostUsd) && totalCostUsd >= stepPolicy.maxTurnCostUsd) {
+      costBudgetExceeded = true;
+      pausedCheckpointSaved = true;
+      await persistCheckpointAsync('paused', 'cost_budget');
+      loopBrokenReason = `Batas anggaran biaya per giliran ($${stepPolicy.maxTurnCostUsd.toFixed(2)}) tercapai (estimasi saat ini $${totalCostUsd.toFixed(4)}). Kirim "lanjutkan" untuk meneruskan dari checkpoint ini.`;
+      emit('status', { warning: loopBrokenReason });
+      break;
+    }
     if (Number.isFinite(stepPolicy.maxTurnTokens) && tokensIn + tokensOut >= stepPolicy.maxTurnTokens) {
+      pausedCheckpointSaved = true;
+      await persistCheckpointAsync('paused', 'token_budget');
       loopBrokenReason = `Batas anggaran token per giliran (${stepPolicy.maxTurnTokens.toLocaleString('en-US')} token) tercapai. Kirim "lanjutkan" untuk meneruskan dari checkpoint ini.`;
       emit('status', { warning: loopBrokenReason });
       break;
     }
     if (Number.isFinite(stepPolicy.maxTurnDurationMs) && Date.now() - turnStartedAtMs >= stepPolicy.maxTurnDurationMs) {
+      pausedCheckpointSaved = true;
+      await persistCheckpointAsync('paused', 'turn_duration_limit');
       const secs = Math.max(1, Math.round(stepPolicy.maxTurnDurationMs / 1000));
       loopBrokenReason = `Batas durasi maksimal per giliran (${secs} detik) tercapai. Kirim "lanjutkan" untuk meneruskan dari checkpoint ini.`;
       emit('status', { warning: loopBrokenReason });
       break;
     }
+    if (Number.isFinite(effectiveMaxStepsLimit) && stepCount >= effectiveMaxStepsLimit) {
+      pausedCheckpointSaved = true;
+      const cpId = await persistCheckpointAsync('paused', 'step_limit');
+      if (interactive && (lastStepHadToolCalls || lastStepRequestedRetry)) {
+        const ext = await requestCheckpointExtension({
+          checkpointId: cpId || activeCheckpointId || `chk_${sessionId}`,
+          projectId,
+          userId: effectiveUserId,
+          sessionId,
+          stepCount,
+          maxSteps: effectiveMaxStepsLimit,
+          tokensIn,
+          tokensOut,
+          estimatedCostUsd: totalCostUsd,
+          reason: `Batas ${effectiveMaxStepsLimit} langkah per giliran tercapai.`,
+          suggestedExtraSteps: 30,
+          signal: abortController.signal,
+          onCreated: (ev) => emit('checkpoint_extension_required', ev),
+        });
+        emit('checkpoint_extension_resolved', ext);
+        if (ext.decision === 'extend' && ext.extraSteps > 0) {
+          extraStepAllowance += ext.extraSteps;
+          pausedCheckpointSaved = false;
+          emit('status', {
+            warning: `Batas langkah diperpanjang +${ext.extraSteps} langkah (total maksimal ${stepPolicy.maxSteps + extraStepAllowance}).`,
+          });
+        } else {
+          hitStepLimitFlag = true;
+          loopBrokenReason = `Batas ${effectiveMaxStepsLimit} langkah per giliran tercapai, jadi pekerjaan mungkin belum selesai. Kirim "lanjutkan" untuk meneruskan dari checkpoint ini.`;
+          emit('status', { warning: loopBrokenReason });
+          break;
+        }
+      } else {
+        hitStepLimitFlag = Boolean(lastStepHadToolCalls || lastStepRequestedRetry);
+        if (hitStepLimitFlag) {
+          loopBrokenReason = `Batas ${effectiveMaxStepsLimit} langkah per giliran tercapai, jadi pekerjaan mungkin belum selesai. Kirim "lanjutkan" untuk meneruskan dari titik ini.`;
+          emit('status', { warning: loopBrokenReason });
+        }
+        break;
+      }
+    }
 
     stepCount += 1;
+    if (stepCount > 1 && stepCount % 5 === 0) {
+      await persistCheckpointAsync('active');
+    }
     lastStepHadToolCalls = false;
     lastStepRequestedRetry = false;
     const routeKey = `${activeRoute.adapterConfig.providerKeyId}::${activeRoute.modelId}`;
@@ -1397,13 +1857,30 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     const optimizedLoopMessages = stepPolicy.preemptiveCompaction
       ? optimizeLoopMessagesForTokens(loopMessages)
       : loopMessages;
-    const compactedForBudget =
+    let compactedForBudget = optimizedLoopMessages;
+    if (
       stepPolicy.preemptiveCompaction &&
       estimateMessagesChars(systemPrompt, optimizedLoopMessages) > systemPrompt.length + routeMaxContentChars
-        ? compactLoopMessages(optimizedLoopMessages, routeMaxContentChars)
-        : optimizedLoopMessages;
-    if (compactedForBudget.length < optimizedLoopMessages.length) {
-      readCache.clear();
+    ) {
+      const checklistSummary = formatChecklistForPrompt(checklistRef.items) || undefined;
+      const todoSummary =
+        Array.isArray(latestTodos) && latestTodos.length > 0
+          ? JSON.stringify(latestTodos).slice(0, 1000)
+          : undefined;
+      const compactedRes = await compactLoopMessagesWithSummaryAsync({
+        messages: optimizedLoopMessages,
+        maxContentChars: routeMaxContentChars,
+        adapter: currentAdapter,
+        adapterConfig: activeRoute.adapterConfig,
+        modelId: activeRoute.modelId,
+        signal: abortController.signal,
+        checklistSummary,
+        todoSummary,
+      });
+      compactedForBudget = compactedRes.messages;
+      if (compactedForBudget.length < optimizedLoopMessages.length || compactedRes.usedLlmSummary) {
+        readCache.clear();
+      }
     }
     const preparedMessages = normalizeMessagesForRoute({
       messages: compactedForBudget,
@@ -1436,7 +1913,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       provider?: ProviderType;
       model?: string;
     }> = [];
-    let streamError: { code: ProviderErrorCode; message: string } | null = null;
+    let streamError: { code: ProviderErrorCode; message: string; retryAfterMs?: number } | null = null;
     let stepTruncated = false;
 
     // Per-step idle watchdog (resets on stream progress) plus hard upper ceiling & independent turn duration ceiling.
@@ -1549,7 +2026,13 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           stepTruncated = true;
           lastStepTruncated = true;
         } else if (evt.type === 'error') {
-          streamError = { code: evt.code, message: evt.message };
+          streamError = {
+            code: evt.code,
+            message: evt.message,
+            ...(typeof evt.retryAfterMs === 'number' && Number.isFinite(evt.retryAfterMs)
+              ? { retryAfterMs: evt.retryAfterMs }
+              : {}),
+          };
           lastStreamError = streamError;
           break;
         }
@@ -1577,6 +2060,8 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       const secs = Math.max(1, Math.round(stepPolicy.maxTurnDurationMs / 1000));
       fullAssistantText = assistantTextBeforeStep;
       emit('text_reset', { reason: 'turn_duration_limit', text: fullAssistantText });
+      pausedCheckpointSaved = true;
+      await persistCheckpointAsync('paused', 'turn_duration_limit');
       loopBrokenReason = `Batas durasi maksimal per giliran (${secs} detik) tercapai. Kirim "lanjutkan" untuk meneruskan dari checkpoint ini.`;
       emit('status', { warning: loopBrokenReason });
       break;
@@ -1592,14 +2077,14 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       lastStreamError = streamError;
     }
 
-    // Recover gracefully when an unknown-capability model rejects native `tools` (HTTP 400 / UNKNOWN)
+    // Recover gracefully when an unknown- or yes-capability model rejects native `tools` (HTTP 400 / UNKNOWN / MODEL_NOT_FOUND)
     if (
       streamError &&
       !abortController.signal.aborted &&
       mode === 'build' &&
       !useStructuredFallback &&
-      toolCallingCapability === 'unknown' &&
-      streamError.code === 'UNKNOWN' &&
+      (toolCallingCapability === 'unknown' || toolCallingCapability === 'yes') &&
+      (streamError.code === 'UNKNOWN' || streamError.code === 'MODEL_NOT_FOUND') &&
       !forcedStructuredRoutes.has(routeKey) &&
       /\b(tools?|tool_choice|function(?:_call|s)?|not\s+support|unsupported)\b/i.test(streamError.message)
     ) {
@@ -1614,22 +2099,43 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       continue;
     }
 
-    // Recover from CONTEXT_TOO_LONG by compacting loopMessages once before failing over to another route
+    // Recover from CONTEXT_TOO_LONG with up to 2 progressive compaction passes per route before failover
+    const priorCompactions = compactionCounts.get(routeKey) || 0;
     if (
       streamError &&
       !abortController.signal.aborted &&
       streamError.code === 'CONTEXT_TOO_LONG' &&
-      !compactedRoutes.has(routeKey)
+      priorCompactions < 2
     ) {
-      compactedRoutes.add(routeKey);
+      const nextPass = priorCompactions + 1;
+      compactionCounts.set(routeKey, nextPass);
       fullAssistantText = assistantTextBeforeStep;
       emit('text_reset', { reason: 'context_compaction', text: assistantTextBeforeStep });
-      loopMessages = compactLoopMessages(loopMessages, 24_000);
+      if (nextPass === 1) {
+        const checklistSummary = formatChecklistForPrompt(checklistRef.items) || undefined;
+        const todoSummary =
+          Array.isArray(latestTodos) && latestTodos.length > 0
+            ? JSON.stringify(latestTodos).slice(0, 1000)
+            : undefined;
+        const res = await compactLoopMessagesWithSummaryAsync({
+          messages: loopMessages,
+          maxContentChars: 28_000,
+          adapter: currentAdapter,
+          adapterConfig: activeRoute.adapterConfig,
+          modelId: activeRoute.modelId,
+          signal: abortController.signal,
+          checklistSummary,
+          todoSummary,
+        });
+        loopMessages = res.messages;
+      } else {
+        loopMessages = compactLoopMessages(loopMessages, 12_000);
+      }
       readCache.clear();
       lastStreamError = null;
       stepCount = Math.max(0, stepCount - 1);
       emit('status', {
-        warning: 'Konteks melebihi kapasitas model; memadatkan riwayat tool dan mencoba ulang.',
+        warning: `Konteks melebihi kapasitas model; memadatkan riwayat tool (tahap ${nextPass}/2) dan mencoba ulang.`,
       });
       continue;
     }
@@ -1670,7 +2176,8 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         activeRoute.modelId,
         streamError.code,
         Date.now(),
-        makeCredentialFingerprint(activeRoute.adapterConfig)
+        makeCredentialFingerprint(activeRoute.adapterConfig),
+        streamError.retryAfterMs
       );
       const { next, decision } = suppressSlowLocalFallback
         ? { next: null, decision: { reason: 'Local Ollama slow-response fallback suppressed by policy.' } }
@@ -1706,6 +2213,49 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           warning: `Beralih otomatis dari ${previous.adapterConfig.provider}/${previous.modelId} ke ${next.adapterConfig.provider}/${next.modelId} (${streamError.code}).`,
         });
         continue;
+      }
+
+      // When no fallback route remains, retry RATE_LIMIT (429) on the current route with bounded exponential backoff + jitter
+      const rlRetries = rateLimitRetryCounts.get(routeKey) || 0;
+      if (!suppressSlowLocalFallback && streamError.code === 'RATE_LIMIT' && rlRetries < 3) {
+        const envBase = Number(process.env.CARMEN_RATE_LIMIT_RETRY_BASE_MS);
+        const baseMs = Number.isFinite(envBase) && envBase > 0 ? envBase : 1000;
+        const computedDelay =
+          typeof streamError.retryAfterMs === 'number' && streamError.retryAfterMs > 0
+            ? Math.min(15_000, streamError.retryAfterMs)
+            : Math.min(15_000, Math.round(baseMs * Math.pow(2, rlRetries) * (0.85 + Math.random() * 0.3)));
+        const remainingTurnMs = Number.isFinite(stepPolicy.maxTurnDurationMs)
+          ? stepPolicy.maxTurnDurationMs - (Date.now() - turnStartedAtMs)
+          : Number.POSITIVE_INFINITY;
+        if (remainingTurnMs > computedDelay + 100) {
+          rateLimitRetryCounts.set(routeKey, rlRetries + 1);
+          emit('status', {
+            stage: 'thinking',
+            warning: `Batas rate-limit tercapai dan tidak ada fallback tersisa; mencoba ulang otomatis dalam ${Math.max(1, Math.round(computedDelay / 1000))} detik (percobaan ${rlRetries + 1}/3).`,
+          });
+          await new Promise<void>((resolve) => {
+            if (abortController.signal.aborted) {
+              resolve();
+              return;
+            }
+            const timer = setTimeout(() => {
+              abortController.signal.removeEventListener('abort', onAbort);
+              resolve();
+            }, computedDelay);
+            const onAbort = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            abortController.signal.addEventListener('abort', onAbort, { once: true });
+          });
+          if (!abortController.signal.aborted) {
+            fullAssistantText = assistantTextBeforeStep;
+            emit('text_reset', { reason: 'rate_limit_retry', text: assistantTextBeforeStep });
+            lastStreamError = null;
+            stepCount = Math.max(0, stepCount - 1);
+            continue;
+          }
+        }
       }
 
       // Preserve any non-mutated rollback before terminating on fatal stream error
@@ -1746,25 +2296,58 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       }
     }
 
-    // Multi-step structured fallback parsing for non-tool-calling models (Section 7.4)
-    if (mode === 'build' && useStructuredFallback && stepToolCalls.length === 0) {
-      const parsed = parseStructuredActions(stepText);
-      // Ensure persisted text contains only clean narrative (never raw <carmen_action> blocks)
+    const executeStructuredActionsResult = async (
+      parsed: ReturnType<typeof parseStructuredActions>
+    ): Promise<'continue' | 'break' | 'none'> => {
+      // Ensure persisted text contains only clean narrative (never raw <carmen_action> / fenced blocks)
       const separator = assistantTextBeforeStep.trim() && parsed.cleanText ? '\n' : '';
       fullAssistantText = `${assistantTextBeforeStep.trimEnd()}${separator}${parsed.cleanText}`;
+      if (parsed.hasUnclosedAction || parsed.actions.length > 0) {
+        emit('text_reset', {
+          reason: parsed.hasUnclosedAction ? 'strip_unclosed_action' : 'strip_structured_action',
+          text: fullAssistantText,
+        });
+      }
 
       if (parsed.actions.length > 0) {
         const actionResultLines: string[] = [];
         lastStepHadToolCalls = true;
 
-        for (const act of parsed.actions) {
-          if (abortController.signal.aborted) break;
+        let actIdx = 0;
+        while (actIdx < parsed.actions.length && !abortController.signal.aborted) {
+          if (isParallelReadOnlyTool(parsed.actions[actIdx].tool)) {
+            const readBatch: typeof parsed.actions = [];
+            while (actIdx < parsed.actions.length && isParallelReadOnlyTool(parsed.actions[actIdx].tool)) {
+              readBatch.push(parsed.actions[actIdx]);
+              actIdx += 1;
+            }
+            const batchOutcomes = await Promise.all(
+              readBatch.map((act) =>
+                prepareAndExecuteToolCall({ name: act.tool, arguments: act.args }, secretList)
+              )
+            );
+            for (let i = 0; i < batchOutcomes.length; i += 1) {
+              const out = batchOutcomes[i];
+              const act = readBatch[i];
+              recordUnifiedToolOutcome(out, { appendNativeToolMessage: false });
+              actionResultLines.push(
+                `[Hasil ${act.tool} (${out.targetLabel}) — ${out.execRes.ok ? 'OK' : 'GAGAL'}]:\n${out.execRes.result}`
+              );
+            }
+            if (loopBrokenReason) break;
+            continue;
+          }
+
+          const act = parsed.actions[actIdx];
+          actIdx += 1;
           const out = await prepareAndExecuteToolCall(
             { name: act.tool, arguments: act.args },
             secretList
           );
           const keepGoing = recordUnifiedToolOutcome(out, { appendNativeToolMessage: false });
-          actionResultLines.push(`[Hasil ${act.tool} (${out.targetLabel}) — ${out.execRes.ok ? 'OK' : 'GAGAL'}]:\n${out.execRes.result}`);
+          actionResultLines.push(
+            `[Hasil ${act.tool} (${out.targetLabel}) — ${out.execRes.ok ? 'OK' : 'GAGAL'}]:\n${out.execRes.result}`
+          );
           if (!keepGoing) break;
         }
 
@@ -1774,8 +2357,12 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
             parsed.cleanText ||
             `[Menjalankan aksi terstruktur: ${parsed.actions.map((a) => a.tool).join(', ')}]`,
         });
-        if (actionResultLines.length > 0) {
-          let userContent = `${actionResultLines.join('\n\n')}\n\nLanjutkan langkah berikutnya atau berikan ringkasan akhir tanpa blok <carmen_action> jika semua sudah selesai.`;
+        if (actionResultLines.length > 0 || parsed.parseErrors.length > 0) {
+          const parseErrNotice =
+            parsed.parseErrors.length > 0
+              ? `\n\n[Peringatan format aksi yang gagal di-parse]:\n- ${parsed.parseErrors.join('\n- ')}`
+              : '';
+          let userContent = `${actionResultLines.join('\n\n')}${parseErrNotice}\n\nLanjutkan langkah berikutnya atau berikan ringkasan akhir tanpa blok <carmen_action> jika semua sudah selesai.`;
           if (
             !loopBrokenReason &&
             mode === 'build' &&
@@ -1792,11 +2379,43 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           });
         }
 
-        if (loopBrokenReason) break;
-        continue;
+        return loopBrokenReason ? 'break' : 'continue';
       }
 
-      if (stepTruncated && truncationContinuations < stepPolicy.maxTruncationContinuations && stepCount < stepPolicy.maxSteps) {
+      if (parsed.parseErrors.length > 0 && structuredParseRetries < 2) {
+        structuredParseRetries += 1;
+        emit('status', {
+          warning: `Blok aksi terstruktur tidak valid; meminta model memperbaiki format (${structuredParseRetries}/2).`,
+        });
+        loopMessages.push({
+          role: 'assistant',
+          content: parsed.cleanText || '[Blok aksi terstruktur tidak valid]',
+        });
+        loopMessages.push({
+          role: 'user',
+          content:
+            `Blok aksi sebelumnya gagal diproses:\n- ${parsed.parseErrors.join('\n- ')}\n` +
+            `Kirim ulang menggunakan JSON valid di dalam <carmen_action name="nama_tool">{...}</carmen_action> atau blok \`\`\`carmen_action.`,
+        });
+        lastStepRequestedRetry = true;
+        return 'continue';
+      }
+
+      return 'none';
+    };
+
+    // Multi-step structured fallback parsing for non-tool-calling models (Section 7.4)
+    if (mode === 'build' && useStructuredFallback && stepToolCalls.length === 0) {
+      const parsed = parseStructuredActions(stepText);
+      const structuredRes = await executeStructuredActionsResult(parsed);
+      if (structuredRes === 'break') break;
+      if (structuredRes === 'continue') continue;
+
+      if (
+        stepTruncated &&
+        truncationContinuations < stepPolicy.maxTruncationContinuations &&
+        stepCount < stepPolicy.maxSteps + extraStepAllowance
+      ) {
         if (!parsed.cleanText.trim()) {
           consecutiveStagnantTruncations += 1;
           if (consecutiveStagnantTruncations >= 2) {
@@ -1847,7 +2466,19 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     }
 
     if (stepToolCalls.length === 0) {
-      if (stepTruncated && truncationContinuations < stepPolicy.maxTruncationContinuations && stepCount < stepPolicy.maxSteps) {
+      // Recover if a native-tool model accidentally emitted structured <carmen_action> or ```carmen_action blocks
+      if (mode === 'build' && /<carmen_action\b|```carmen_action\b/i.test(stepText)) {
+        const parsedNativeFallback = parseStructuredActions(stepText);
+        const recovered = await executeStructuredActionsResult(parsedNativeFallback);
+        if (recovered === 'break') break;
+        if (recovered === 'continue') continue;
+      }
+
+      if (
+        stepTruncated &&
+        truncationContinuations < stepPolicy.maxTruncationContinuations &&
+        stepCount < stepPolicy.maxSteps + extraStepAllowance
+      ) {
         if (!stepText.trim()) {
           consecutiveStagnantTruncations += 1;
           if (consecutiveStagnantTruncations >= 2) {
@@ -1948,17 +2579,19 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     }
   }
 
-  // The loop ended only because the per-turn step budget ran out while the model was still calling tools:
-  // tell the user the work may be unfinished instead of reporting a false "done".
-  const finalMaxSteps = getActivePolicy().maxSteps;
-  const hitStepLimit =
-    !loopBrokenReason &&
-    !abortController.signal.aborted &&
-    stepCount >= finalMaxSteps &&
-    (lastStepHadToolCalls || lastStepRequestedRetry);
-  if (hitStepLimit) {
-    loopBrokenReason = `Batas ${finalMaxSteps} langkah per giliran tercapai, jadi pekerjaan mungkin belum selesai. Kirim "lanjutkan" untuk meneruskan dari titik ini.`;
-    emit('status', { warning: loopBrokenReason });
+  // Persist final checkpoint state for resumable stops or mark existing checkpoints completed
+  if (!pausedCheckpointSaved && !planGateAborted) {
+    if (abortController.signal.aborted) {
+      await persistCheckpointAsync('cancelled', 'aborted');
+    } else if (lastStreamError) {
+      await persistCheckpointAsync('failed', lastStreamError.code);
+    } else if (lastStepTruncated) {
+      await persistCheckpointAsync('paused', 'output_truncated');
+    } else if (loopBrokenReason) {
+      await persistCheckpointAsync('paused', 'loop_broken');
+    } else if (activeCheckpointId) {
+      await markTurnCheckpointCompletedAsync(activeCheckpointId, 'completed', null).catch(() => {});
+    }
   }
 
   const isStillSessionOwner = () => activeSessions.get(projectId)?.sessionId === sessionId;
@@ -1966,6 +2599,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
   return await finalizeAgentTurnAsync({
     projectId,
     effectiveUserId,
+    sessionId,
     prompt,
     mode,
     isAdmin: resolvedIsAdmin,
@@ -1985,7 +2619,11 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     fullAssistantText,
     aborted: abortController.signal.aborted,
     loopBrokenReason,
-    hitStepLimit,
+    hitStepLimit: hitStepLimitFlag,
+    costBudgetExceeded,
+    checkpointId: activeCheckpointId,
+    requirementChecklist: checklistRef.items,
+    projectHooks,
     timedOut,
     lastStepTruncated,
     lastStreamError,

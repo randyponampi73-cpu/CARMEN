@@ -19,6 +19,10 @@ const EXPLORATION_TOOLS = new Set([
   'workspace_diff',
   'read_logs',
   'check_migrations',
+  'glob_files',
+  'lsp_diagnostics',
+  'lsp_navigate',
+  'query_database',
 ]);
 
 const WEB_TOOLS = new Set(['web_search', 'web_fetch', 'fetch_url']);
@@ -29,13 +33,29 @@ const EDIT_TOOLS = new Set([
   'create_directory',
   'rollback_checkpoint',
   'update_project_memory',
+  'apply_patch',
+  'todo_manage',
+  'update_requirement_checklist',
 ]);
 
 const DELETE_TOOLS = new Set(['delete_file']);
 
-const VERIFY_TOOLS = new Set(['build_project', 'run_tests', 'validate_project', 'verify_browser']);
+const VERIFY_TOOLS = new Set([
+  'build_project',
+  'run_tests',
+  'validate_project',
+  'verify_browser',
+  'run_lint',
+  'browser_action',
+]);
 
-const COMMAND_TOOLS = new Set(['run_command', 'install_dependencies']);
+const COMMAND_TOOLS = new Set([
+  'run_command',
+  'install_dependencies',
+  'background_process',
+  'git_action',
+  'spawn_subagent',
+]);
 
 export function getAgentToolCategory(tool: string): AgentToolCategory {
   if (DELETE_TOOLS.has(tool)) return 'delete';

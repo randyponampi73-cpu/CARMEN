@@ -6,9 +6,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   FileText,
   GitCompare,
   Globe,
+  HelpCircle,
   History,
   ListChecks,
   Pencil,
@@ -18,6 +20,7 @@ import {
   Square,
   Terminal,
   Trash2,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -32,14 +35,23 @@ import type {
   AgentPlanSummary,
   AgentTaskState,
   ChatMessage,
+  ChecklistComplianceReport,
+  CheckpointExtensionRequestEvent,
+  EditablePlanStep,
   FallbackEvent,
   Locale,
   PermissionRequestEvent,
   PermissionRiskCategory,
+  PlanApprovalRequestEvent,
   ProviderModel,
+  RequirementChecklistItem,
   SkillMetadataItem,
   SkillTurnTraceItem,
+  SlashCommandMeta,
+  SubagentEventPayload,
+  TodoItemRecord,
   ToolActionEvent,
+  UserQuestionRequestEvent,
   VerificationGateSummary,
 } from '../../types';
 import { ModelSelect } from '../CustomSelect';
@@ -61,6 +73,8 @@ interface ChatPanelProps {
   streamError: string | null;
   mode: 'build' | 'discuss';
   onModeChange: (m: 'build' | 'discuss') => void;
+  requirePlanApproval?: boolean;
+  onRequirePlanApprovalChange?: (next: boolean) => void;
   models: ProviderModel[];
   selectedModelKey: string;
   onSelectModelKey: (k: string) => void;
@@ -71,11 +85,13 @@ interface ChatPanelProps {
   canRetry?: boolean;
   onRetry?: () => void;
   onSend: (prompt: string) => void;
+  onContinue?: () => void;
   onStop: () => void;
   onRestoreVersion: (versionId: string) => void;
   onOpenDiff: (versionId: string) => void;
   onOpenSettings: () => void;
   availableSkills?: SkillMetadataItem[];
+  slashCommands?: SlashCommandMeta[];
   skillModeOption?: 'auto' | 'manual' | 'builtin';
   onSkillModeOptionChange?: (next: 'auto' | 'manual' | 'builtin') => void;
   streamingSkillTrace?: SkillTurnTraceItem[];
@@ -89,6 +105,24 @@ interface ChatPanelProps {
   pendingApprovals?: PermissionRequestEvent[];
   resolvingApprovalIds?: Record<string, boolean>;
   onRespondApproval?: (approvalId: string, decision: 'allow' | 'deny') => void;
+  pendingPlanApprovals?: PlanApprovalRequestEvent[];
+  pendingQuestions?: UserQuestionRequestEvent[];
+  pendingCheckpointExtensions?: CheckpointExtensionRequestEvent[];
+  resolvingInteractionIds?: Record<string, boolean>;
+  onPlanDecision?: (
+    requestId: string,
+    decision: 'approve' | 'revise' | 'reject',
+    feedback?: string,
+    editedSteps?: EditablePlanStep[]
+  ) => void;
+  onAnswerQuestion?: (questionId: string, answer: string, selectedOption?: string) => void;
+  onCheckpointDecision?: (checkpointId: string, decision: 'extend' | 'stop', extraSteps?: number) => void;
+  requirementChecklist?: RequirementChecklistItem[];
+  checklistCompliance?: ChecklistComplianceReport | null;
+  activeTodos?: TodoItemRecord[];
+  subagentEvents?: SubagentEventPayload[];
+  canContinueTurn?: boolean;
+  resumableCheckpointId?: string | null;
 }
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
@@ -448,6 +482,8 @@ export function ChatPanel({
   streamError,
   mode,
   onModeChange,
+  requirePlanApproval = false,
+  onRequirePlanApprovalChange,
   models,
   selectedModelKey,
   onSelectModelKey,
@@ -458,11 +494,13 @@ export function ChatPanel({
   canRetry = false,
   onRetry,
   onSend,
+  onContinue,
   onStop,
   onRestoreVersion,
   onOpenDiff,
   onOpenSettings,
   availableSkills = [],
+  slashCommands = [],
   skillModeOption = 'auto',
   onSkillModeOptionChange,
   streamingSkillTrace = [],
@@ -476,6 +514,19 @@ export function ChatPanel({
   pendingApprovals = [],
   resolvingApprovalIds = {},
   onRespondApproval,
+  pendingPlanApprovals = [],
+  pendingQuestions = [],
+  pendingCheckpointExtensions = [],
+  resolvingInteractionIds = {},
+  onPlanDecision,
+  onAnswerQuestion,
+  onCheckpointDecision,
+  requirementChecklist = [],
+  checklistCompliance = null,
+  activeTodos = [],
+  subagentEvents = [],
+  canContinueTurn = false,
+  resumableCheckpointId = null,
 }: ChatPanelProps) {
   const t = COPY[locale];
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -483,6 +534,13 @@ export function ChatPanel({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const wasStreamingRef = useRef(streaming);
   const [isNearBottom, setIsNearBottom] = useState(true);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [activeSlashIdx, setActiveSlashIdx] = useState(0);
+  const [liveStripOpen, setLiveStripOpen] = useState(false);
+  const [planFeedbackById, setPlanFeedbackById] = useState<Record<string, string>>({});
+  const [planStepEditsById, setPlanStepEditsById] = useState<Record<string, EditablePlanStep[]>>({});
+  const [questionDraftById, setQuestionDraftById] = useState<Record<string, string>>({});
+  const [extraStepsById, setExtraStepsById] = useState<Record<string, number>>({});
 
   const activeModel = models.find((m) => `${m.providerKeyId}::${m.id}` === selectedModelKey) ?? models[0] ?? null;
 
@@ -538,14 +596,17 @@ export function ChatPanel({
   const showContinue =
     !streaming &&
     !agentActive &&
-    !!lastMessage &&
-    lastMessage.role === 'assistant' &&
-    STEP_LIMIT_NOTICE_PATTERN.test(lastMessage.content);
+    (canContinueTurn ||
+      Boolean(resumableCheckpointId) ||
+      (!!lastMessage &&
+        lastMessage.role === 'assistant' &&
+        STEP_LIMIT_NOTICE_PATTERN.test(lastMessage.content)));
 
   function submit() {
     if (!inputValue.trim() || streaming || agentActive) return;
     const text = inputValue.trim();
     onInputChange('');
+    setSlashDismissed(false);
     setIsNearBottom(true);
     onSend(text);
   }
@@ -555,29 +616,73 @@ export function ChatPanel({
   );
 
   const slashQuery = useMemo(() => {
-    const match = inputValue.match(/(?:^|\s)\/([a-z0-9-]*)$/i);
+    const match = inputValue.match(/(?:^|\s)\/([a-z0-9_-]*)$/i);
     return match ? match[1].toLowerCase() : null;
   }, [inputValue]);
 
+  const [lastSlashQuery, setLastSlashQuery] = useState<string | null>(slashQuery);
+  if (slashQuery !== lastSlashQuery) {
+    setLastSlashQuery(slashQuery);
+    setSlashDismissed(false);
+    setActiveSlashIdx(0);
+  }
+
   const slashSuggestions = useMemo(() => {
-    if (slashQuery === null || availableSkills.length === 0 || skillModeOption === 'builtin') {
+    if (slashQuery === null || slashDismissed) {
       return [];
     }
-    return availableSkills
-      .filter(
-        (s) =>
+    const items: Array<{
+      key: string;
+      name: string;
+      description: string;
+      tag: string;
+      kind: 'builtin' | 'project' | 'skill';
+    }> = [];
+    const seen = new Set<string>();
+    for (const cmd of slashCommands) {
+      const lower = cmd.name.toLowerCase();
+      const desc = locale === 'id' ? cmd.descriptionId : cmd.descriptionEn;
+      if (!slashQuery || lower.includes(slashQuery) || desc.toLowerCase().includes(slashQuery)) {
+        seen.add(lower);
+        items.push({
+          key: `cmd:${cmd.name}`,
+          name: cmd.name,
+          description: desc,
+          tag: cmd.source === 'project' ? t.slashProjectTag : t.slashBuiltInTag,
+          kind: cmd.source === 'project' ? 'project' : 'builtin',
+        });
+      }
+    }
+    if (skillModeOption !== 'builtin') {
+      for (const s of availableSkills) {
+        const lower = s.slug.toLowerCase();
+        if (seen.has(lower)) continue;
+        if (
           !slashQuery ||
-          s.slug.toLowerCase().includes(slashQuery) ||
-          s.category.toLowerCase().includes(slashQuery)
-      )
-      .slice(0, 6);
-  }, [slashQuery, availableSkills, skillModeOption]);
+          lower.includes(slashQuery) ||
+          s.category.toLowerCase().includes(slashQuery) ||
+          s.description.toLowerCase().includes(slashQuery)
+        ) {
+          seen.add(lower);
+          items.push({
+            key: `sk:${s.id}`,
+            name: s.slug,
+            description: s.description,
+            tag: `${t.slashSkillTag} · ${s.category}`,
+            kind: 'skill',
+          });
+        }
+      }
+    }
+    return items.slice(0, 8);
+  }, [slashQuery, slashDismissed, slashCommands, availableSkills, skillModeOption, locale, t.slashProjectTag, t.slashBuiltInTag, t.slashSkillTag]);
 
   function applySlashSuggestion(slug: string) {
-    const next = inputValue.replace(/(^|\s)\/[a-z0-9-]*$/i, (_full, leadingWs: string) => {
+    const next = inputValue.replace(/(^|\s)\/[a-z0-9_-]*$/i, (_full, leadingWs: string) => {
       return `${leadingWs}/${slug} `;
     });
     onInputChange(next);
+    setSlashDismissed(true);
     textareaRef.current?.focus();
   }
 
@@ -616,6 +721,23 @@ export function ChatPanel({
               {t.modeDiscuss}
             </button>
           </div>
+
+          {mode === 'build' && onRequirePlanApprovalChange && (
+            <button
+              type="button"
+              aria-pressed={requirePlanApproval}
+              onClick={() => onRequirePlanApprovalChange(!requirePlanApproval)}
+              title={t.planGateToggleLabel}
+              className={`h-7 px-2 rounded-[6px] border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+                requirePlanApproval
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <ListChecks className="w-3 h-3 shrink-0" strokeWidth={1.6} />
+              <span className="hidden sm:inline">{t.planGateToggleLabel}</span>
+            </button>
+          )}
 
           {onSkillModeOptionChange && (
             <select
@@ -730,10 +852,10 @@ export function ChatPanel({
           <div className="flex justify-start">
             <button
               type="button"
-              onClick={() => onSend(locale === 'id' ? 'lanjutkan' : 'continue')}
+              onClick={() => (onContinue ? onContinue() : onSend(locale === 'id' ? 'lanjutkan' : 'continue'))}
               className="h-7 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12px] font-medium text-white cursor-pointer"
             >
-              {t.continueWork}
+              {resumableCheckpointId ? t.resumeFromCheckpoint : t.continueWork}
             </button>
           </div>
         )}
@@ -977,6 +1099,363 @@ export function ChatPanel({
           </div>
         )}
 
+        {/* Collapsible Fase 2 live strip: Requirement Checklist, Todos, Subagents */}
+        {(requirementChecklist.length > 0 || activeTodos.length > 0 || subagentEvents.length > 0) && (
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] text-[12px] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setLiveStripOpen((v) => !v)}
+              aria-expanded={liveStripOpen}
+              className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[var(--surface-hover)] cursor-pointer"
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {requirementChecklist.length > 0 && (
+                  <span className="inline-flex items-center gap-1 font-medium text-[var(--text)]">
+                    <ListChecks className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.6} />
+                    <span>
+                      {t.checklistTitle}:{' '}
+                      {checklistCompliance
+                        ? `${checklistCompliance.mandatoryVerified}/${checklistCompliance.mandatoryTotal}`
+                        : `${requirementChecklist.filter((i) => i.status === 'verified').length}/${requirementChecklist.length}`}
+                    </span>
+                  </span>
+                )}
+                {activeTodos.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[var(--text-muted)] font-mono text-[11px]">
+                    <span>
+                      {t.todosTitle}: {activeTodos.filter((i) => i.status === 'completed').length}/{activeTodos.length}
+                    </span>
+                  </span>
+                )}
+                {subagentEvents.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[var(--text-muted)] font-mono text-[11px]">
+                    <Users className="w-3 h-3 shrink-0" strokeWidth={1.6} />
+                    <span>
+                      {t.subagentsTitle}: {subagentEvents.length}
+                    </span>
+                  </span>
+                )}
+              </div>
+              {liveStripOpen ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} />
+              )}
+            </button>
+            {liveStripOpen && (
+              <div className="border-t border-[var(--border)] px-2.5 py-2 space-y-2.5 max-h-60 overflow-y-auto">
+                {requirementChecklist.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide">
+                      {t.checklistTitle}
+                    </div>
+                    {requirementChecklist.map((item) => (
+                      <div key={item.id} className="flex items-start gap-1.5 text-[11.5px]">
+                        {item.status === 'verified' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success-text)] shrink-0 mt-0.5" strokeWidth={1.6} />
+                        ) : item.status === 'unmet' || item.status === 'blocked' ? (
+                          <AlertCircle className="w-3.5 h-3.5 text-[var(--warning-text)] shrink-0 mt-0.5" strokeWidth={1.6} />
+                        ) : (
+                          <span className="w-3.5 h-3.5 rounded-full border border-[var(--border-strong)] shrink-0 mt-0.5 inline-block" />
+                        )}
+                        <div className="min-w-0">
+                          <span className="font-mono text-[10.5px] text-[var(--text-muted)] mr-1">{item.id}</span>
+                          <span className="text-[var(--text)]">{item.text}</span>
+                          {item.evidence.length > 0 && (
+                            <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+                              {item.evidence[item.evidence.length - 1].toolName}:{' '}
+                              {item.evidence[item.evidence.length - 1].summary}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {activeTodos.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide">
+                      {t.todosTitle}
+                    </div>
+                    {activeTodos.map((td) => (
+                      <div key={td.id} className="flex items-center gap-1.5 text-[11.5px]">
+                        {td.status === 'completed' ? (
+                          <Check className="w-3.5 h-3.5 text-[var(--success-text)] shrink-0" strokeWidth={2} />
+                        ) : (
+                          <span className="w-2 h-2 rounded-full bg-[var(--border-strong)] shrink-0 ml-0.5 mr-1" />
+                        )}
+                        <span className={td.status === 'completed' ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text)]'}>
+                          {td.content}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {subagentEvents.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide">
+                      {t.subagentsTitle}
+                    </div>
+                    {subagentEvents.map((sa) => (
+                      <div key={sa.subagentId} className="flex items-start justify-between gap-2 text-[11.5px]">
+                        <div className="min-w-0">
+                          <span className="font-mono text-[var(--text)] font-medium">{sa.role}</span>
+                          {sa.usedWorktree && (
+                            <span className="ml-1.5 px-1 py-0.5 rounded border border-[var(--border)] bg-[var(--surface)] font-mono text-[10px] text-[var(--text-muted)]">
+                              worktree
+                            </span>
+                          )}
+                          {sa.changedFiles && sa.changedFiles.length > 0 && (
+                            <div className="font-mono text-[10.5px] text-[var(--text-muted)] truncate">
+                              {sa.changedFiles.join(', ')}
+                            </div>
+                          )}
+                        </div>
+                        <span
+                          className={`font-mono text-[10.5px] shrink-0 ${
+                            sa.status === 'completed'
+                              ? 'text-[var(--success-text)]'
+                              : sa.status === 'failed'
+                                ? 'text-[var(--error-text)]'
+                                : 'text-[var(--accent-text)]'
+                          }`}
+                        >
+                          {sa.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Inline Plan Approval Gate cards */}
+        {pendingPlanApprovals.length > 0 && (
+          <div className="space-y-2">
+            {pendingPlanApprovals.map((req) => {
+              const busy = Boolean(resolvingInteractionIds[req.requestId]);
+              const editedSteps: EditablePlanStep[] =
+                planStepEditsById[req.requestId] ??
+                req.steps.map((s) => ({
+                  id: s.id,
+                  title: s.title,
+                  phase:
+                    s.phase === 'inspect' ||
+                    s.phase === 'design' ||
+                    s.phase === 'implement' ||
+                    s.phase === 'verify' ||
+                    s.phase === 'repair'
+                      ? s.phase
+                      : undefined,
+                }));
+              const feedback = planFeedbackById[req.requestId] ?? '';
+              return (
+                <div
+                  key={req.requestId}
+                  role="alertdialog"
+                  aria-label={t.planApprovalTitle}
+                  className="rounded-[10px] border border-[var(--accent-border)] bg-[var(--surface-2)] p-3 space-y-2.5 text-[12px]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-[var(--accent-text)]">
+                      <ListChecks className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+                      <span>{t.planApprovalTitle}</span>
+                    </div>
+                    <span className="font-mono text-[10.5px] text-[var(--text-muted)] shrink-0">
+                      {req.complexity}
+                    </span>
+                  </div>
+                  <p className="text-[var(--text)] leading-relaxed">{req.objective}</p>
+                  <div className="text-[11px] text-[var(--text-muted)]">{t.planEditStepsHint}</div>
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                    {editedSteps.map((st, idx) => (
+                      <div key={st.id} className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10.5px] text-[var(--text-muted)] w-5 shrink-0">{idx + 1}.</span>
+                        <input
+                          type="text"
+                          value={st.title}
+                          aria-label={`Plan step ${idx + 1}`}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPlanStepEditsById((prev) => ({
+                              ...prev,
+                              [req.requestId]: editedSteps.map((x, i) => (i === idx ? { ...x, title: val } : x)),
+                            }));
+                          }}
+                          className="flex-1 h-7 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={feedback}
+                    onChange={(e) => setPlanFeedbackById((prev) => ({ ...prev, [req.requestId]: e.target.value }))}
+                    placeholder={t.planFeedbackPlaceholder}
+                    aria-label={t.planFeedbackPlaceholder}
+                    className="w-full rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px] text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                  />
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || !onPlanDecision}
+                      onClick={() => onPlanDecision?.(req.requestId, 'reject', feedback || undefined)}
+                      className="h-7 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      {t.planReject}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !onPlanDecision}
+                      onClick={() => onPlanDecision?.(req.requestId, 'revise', feedback || undefined, editedSteps)}
+                      className="h-7 px-3 rounded-[6px] border border-[var(--warning)] bg-[var(--surface)] text-[var(--warning-text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      {t.planRevise}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || !onPlanDecision}
+                      onClick={() => onPlanDecision?.(req.requestId, 'approve', feedback || undefined, editedSteps)}
+                      className="h-7 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      {t.planApprove}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Inline Ask User Question cards */}
+        {pendingQuestions.length > 0 && (
+          <div className="space-y-2">
+            {pendingQuestions.map((q) => {
+              const busy = Boolean(resolvingInteractionIds[q.questionId]);
+              const draft = questionDraftById[q.questionId] ?? '';
+              return (
+                <div
+                  key={q.questionId}
+                  role="alertdialog"
+                  aria-label={t.userQuestionTitle}
+                  className="rounded-[10px] border border-[var(--accent-border)] bg-[var(--surface-2)] p-3 space-y-2 text-[12px]"
+                >
+                  <div className="flex items-center gap-1.5 font-semibold text-[var(--accent-text)]">
+                    <HelpCircle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+                    <span>{t.userQuestionTitle}</span>
+                  </div>
+                  <p className="text-[var(--text)] leading-relaxed">{q.question}</p>
+                  {q.context && <p className="text-[11px] text-[var(--text-muted)]">{q.context}</p>}
+                  {q.options && q.options.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {q.options.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          disabled={busy || !onAnswerQuestion}
+                          onClick={() => onAnswerQuestion?.(q.questionId, opt, opt)}
+                          className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)] hover:text-[var(--accent-text)] text-[12px] text-[var(--text)] cursor-pointer disabled:opacity-50"
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={draft}
+                      onChange={(e) => setQuestionDraftById((prev) => ({ ...prev, [q.questionId]: e.target.value }))}
+                      placeholder={t.userQuestionPlaceholder}
+                      aria-label={t.userQuestionPlaceholder}
+                      className="flex-1 h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || !draft.trim() || !onAnswerQuestion}
+                      onClick={() => onAnswerQuestion?.(q.questionId, draft.trim())}
+                      className="h-8 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      {t.userQuestionSubmit}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Inline Checkpoint Extension cards */}
+        {pendingCheckpointExtensions.length > 0 && (
+          <div className="space-y-2">
+            {pendingCheckpointExtensions.map((cp) => {
+              const busy = Boolean(resolvingInteractionIds[cp.checkpointId]);
+              const selectedExtra = extraStepsById[cp.checkpointId] ?? cp.suggestedExtraSteps ?? 30;
+              return (
+                <div
+                  key={cp.checkpointId}
+                  role="alertdialog"
+                  aria-label={t.checkpointExtTitle}
+                  className="rounded-[10px] border border-[var(--warning)] bg-[var(--surface-2)] p-3 space-y-2 text-[12px]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-[var(--warning-text)]">
+                      <Clock className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+                      <span>{t.checkpointExtTitle}</span>
+                    </div>
+                    <span className="font-mono text-[11px] text-[var(--text-muted)] shrink-0">
+                      {cp.stepCount}/{cp.maxSteps}
+                    </span>
+                  </div>
+                  <p className="text-[var(--text)] leading-relaxed">{cp.reason}</p>
+                  <div className="font-mono text-[11px] text-[var(--text-muted)]">
+                    in {cp.tokensIn} · out {cp.tokensOut} tok · ~${cp.estimatedCostUsd.toFixed(4)}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      <span className="text-[11px] text-[var(--text-muted)] mr-1">{t.checkpointExtraStepsLabel}:</span>
+                      {[20, 30, 50].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setExtraStepsById((prev) => ({ ...prev, [cp.checkpointId]: n }))}
+                          className={`h-6 px-2 rounded border text-[11px] font-mono cursor-pointer ${
+                            selectedExtra === n
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          +{n}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy || !onCheckpointDecision}
+                        onClick={() => onCheckpointDecision?.(cp.checkpointId, 'stop')}
+                        className="h-7 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        {t.checkpointStop}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy || !onCheckpointDecision}
+                        onClick={() => onCheckpointDecision?.(cp.checkpointId, 'extend', selectedExtra)}
+                        className="h-7 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        {t.checkpointExtend} (+{selectedExtra})
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {pendingApprovals.length > 0 && (
           <div className="space-y-2">
             {pendingApprovals.map((req) => {
@@ -1114,24 +1593,27 @@ export function ChatPanel({
         {slashSuggestions.length > 0 && !streaming && !agentActive && (
           <div
             role="listbox"
-            aria-label={t.skillsSlashHint}
-            className="absolute left-2.5 right-2.5 bottom-full mb-1 z-30 rounded-[var(--radius-md)] border border-[var(--border-strong)] carmen-glass p-1 divide-y divide-[var(--border)]"
+            aria-label={t.slashCommandsAria}
+            className="absolute left-2.5 right-2.5 bottom-full mb-1 z-30 rounded-[var(--radius-md)] border border-[var(--border-strong)] carmen-glass p-1 divide-y divide-[var(--border)] max-h-64 overflow-y-auto"
             style={{ boxShadow: 'var(--shadow-float)' }}
           >
-            {slashSuggestions.map((sk) => (
+            {slashSuggestions.map((item, idx) => (
               <button
-                key={sk.id}
+                key={item.key}
                 type="button"
                 role="option"
-                aria-selected={false}
-                onClick={() => applySlashSuggestion(sk.slug)}
-                className="w-full px-2.5 py-1.5 text-left hover:bg-[var(--surface-2)] rounded-[6px] flex items-center justify-between gap-2 cursor-pointer"
+                aria-selected={idx === activeSlashIdx}
+                onMouseEnter={() => setActiveSlashIdx(idx)}
+                onClick={() => applySlashSuggestion(item.name)}
+                className={`w-full px-2.5 py-1.5 text-left rounded-[6px] flex items-center justify-between gap-2 cursor-pointer ${
+                  idx === activeSlashIdx ? 'bg-[var(--surface-2)]' : 'hover:bg-[var(--surface-2)]'
+                }`}
               >
                 <div className="min-w-0">
-                  <span className="font-mono text-[12px] font-semibold text-[var(--text)]">/{sk.slug}</span>
-                  <span className="text-[12px] text-[var(--text-muted)] ml-2 truncate">{sk.description}</span>
+                  <span className="font-mono text-[12px] font-semibold text-[var(--text)]">/{item.name}</span>
+                  <span className="text-[12px] text-[var(--text-muted)] ml-2 truncate">{item.description}</span>
                 </div>
-                <span className="text-[11px] font-mono text-[var(--text-muted)] shrink-0">{sk.category}</span>
+                <span className="text-[10.5px] font-mono text-[var(--text-muted)] shrink-0">{item.tag}</span>
               </button>
             ))}
           </div>
@@ -1140,27 +1622,38 @@ export function ChatPanel({
           <div className="text-[12px] text-[var(--text-muted)] px-0.5">{t.promptDiscussHint}</div>
         )}
         {attachedImage && (
-          <div className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--border)] carmen-glass-silver px-2 py-1.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <img
-                src={attachedImage.previewUrl}
-                alt={attachedImage.label || t.capturePreviewAttached}
-                className="w-10 h-10 rounded-[4px] object-cover border border-[var(--border)] shrink-0 bg-[var(--bg)]"
-              />
-              <span className="text-[12px] text-[var(--text)] truncate">
-                {attachedImage.label || t.capturePreviewAttached}
-              </span>
+          <div className="rounded-[6px] border border-[var(--border)] carmen-glass-silver px-2 py-1.5 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <img
+                  src={attachedImage.previewUrl}
+                  alt={attachedImage.label || t.capturePreviewAttached}
+                  className="w-10 h-10 rounded-[4px] object-cover border border-[var(--border)] shrink-0 bg-[var(--bg)]"
+                />
+                <span className="text-[12px] text-[var(--text)] truncate">
+                  {attachedImage.label || t.capturePreviewAttached}
+                </span>
+              </div>
+              {onClearAttachedImage && (
+                <button
+                  type="button"
+                  onClick={onClearAttachedImage}
+                  aria-label={t.removeAttachedImage}
+                  title={t.removeAttachedImage}
+                  className="h-6 w-6 rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.6} />
+                </button>
+              )}
             </div>
-            {onClearAttachedImage && (
-              <button
-                type="button"
-                onClick={onClearAttachedImage}
-                aria-label={t.removeAttachedImage}
-                title={t.removeAttachedImage}
-                className="h-6 w-6 rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] flex items-center justify-center shrink-0 cursor-pointer"
+            {activeModel?.vision === 'no' && (
+              <div
+                role="status"
+                className="flex items-center gap-1.5 text-[11px] text-[var(--warning-text)]"
               >
-                <X className="w-3.5 h-3.5" strokeWidth={1.6} />
-              </button>
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+                <span>{t.visionUnsupportedAttachmentWarn}</span>
+              </div>
             )}
           </div>
         )}
@@ -1176,6 +1669,31 @@ export function ChatPanel({
             value={inputValue}
             onChange={(e) => onInputChange(e.target.value)}
             onKeyDown={(e) => {
+              if (slashSuggestions.length > 0 && !streaming && !agentActive) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setActiveSlashIdx((prev) => (prev + 1) % slashSuggestions.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveSlashIdx((prev) => (prev - 1 + slashSuggestions.length) % slashSuggestions.length);
+                  return;
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setSlashDismissed(true);
+                  return;
+                }
+                if ((e.key === 'Tab' || e.key === 'Enter') && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                  const chosen = slashSuggestions[Math.min(activeSlashIdx, slashSuggestions.length - 1)];
+                  if (chosen) {
+                    e.preventDefault();
+                    applySlashSuggestion(chosen.name);
+                    return;
+                  }
+                }
+              }
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault();
                 submit();
@@ -1186,7 +1704,23 @@ export function ChatPanel({
           />
           <div className="flex items-center justify-between gap-2 px-2 pb-1.5">
             <div className="flex items-center gap-1.5 min-w-0 flex-1">
-              <Wrench className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+              {activeModel?.toolCalling === 'yes' ? (
+                <span title={t.capToolsYes} aria-label={t.capToolsYes} className="inline-flex shrink-0">
+                  <Wrench className="w-3.5 h-3.5 text-[var(--success-text)]" strokeWidth={1.6} />
+                </span>
+              ) : activeModel?.toolCalling === 'no' ? (
+                <span
+                  title={t.capToolsNo}
+                  aria-label={t.capToolsNo}
+                  className="inline-flex items-center gap-1 px-1 py-0.5 rounded border border-[var(--warning)] text-[10px] font-mono text-[var(--warning-text)] shrink-0"
+                >
+                  <AlertCircle className="w-3 h-3" strokeWidth={1.6} />
+                </span>
+              ) : (
+                <span title={t.capToolsUnknown} aria-label={t.capToolsUnknown} className="inline-flex shrink-0">
+                  <Wrench className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                </span>
+              )}
               <div className="min-w-0 flex-1 max-w-[230px]">
                 <ModelSelect
                   ariaLabel={t.activeModelAria}

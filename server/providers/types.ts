@@ -68,7 +68,7 @@ export type StreamEvent =
   | { type: 'tool_call'; id: string; name: string; arguments: Record<string, unknown>; thoughtSignature?: string }
   | { type: 'usage'; tokensIn: number; tokensOut: number; cacheReadTokens?: number; cacheCreationTokens?: number }
   | { type: 'truncated'; reason?: string }
-  | { type: 'error'; code: ProviderErrorCode; message: string }
+  | { type: 'error'; code: ProviderErrorCode; message: string; retryAfterMs?: number }
   | { type: 'done' };
 
 export interface TestConnectionResult {

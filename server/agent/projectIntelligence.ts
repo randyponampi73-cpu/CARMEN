@@ -526,7 +526,30 @@ function milestoneForLayer(layer: ArchitectureModule['layer']): string {
   }
 }
 
-export function decomposeIntoTaskGraph(prd: ProjectPrd, architecture: ArchitecturePlan): WorkflowTaskSpec[] {
+export function decomposeIntoTaskGraph(
+  prd: ProjectPrd,
+  architecture: ArchitecturePlan,
+  options?: { classificationKind?: string }
+): WorkflowTaskSpec[] {
+  if (options?.classificationKind === 'simple_text') {
+    const primaryMod = architecture.modules[0];
+    return [
+      {
+        id: 'task_1_simple_change',
+        title: prd.title || 'Direct Change',
+        description: prd.summary || 'Apply requested minimal change directly without heavy workflow overhead.',
+        stage: 'IMPLEMENTATION',
+        assignedRole: 'frontend_engineer',
+        dependsOn: [],
+        ownedFiles: primaryMod?.files?.slice(0, 4) ?? [],
+        acceptanceCriteria: ['Requested change is applied cleanly and validated'],
+        milestone: 'M1: Direct Change',
+        complexity: 'low',
+        risk: 'low',
+      },
+    ];
+  }
+
   const moduleToTaskId = new Map<string, string>();
   const tasks: WorkflowTaskSpec[] = [];
 
@@ -592,6 +615,35 @@ export function decomposeIntoTaskGraph(prd: ProjectPrd, architecture: Architectu
       complexity,
       risk,
     });
+  }
+
+  // Add a dedicated read-only code review task after TEST (or IMPLEMENTATION) for non-simple workflows
+  if (tasks.length > 0 && !tasks.some((t) => t.assignedRole === 'code_reviewer')) {
+    const testTasks = tasks.filter((t) => t.stage === 'TEST');
+    const implTasks = tasks.filter((t) => t.stage === 'IMPLEMENTATION');
+    const reviewDeps = (testTasks.length > 0 ? testTasks : implTasks).map((t) => t.id);
+    if (reviewDeps.length > 0) {
+      const reviewId = `task_${tasks.length + 1}_review`;
+      tasks.push({
+        id: reviewId,
+        title: 'Independent Code Review & Compliance Check',
+        description: 'Review code diffs read-only for bugs, security risks, unrequested edits, and verification evidence.',
+        stage: 'REVIEW',
+        assignedRole: 'code_reviewer',
+        dependsOn: reviewDeps,
+        ownedFiles: [],
+        acceptanceCriteria: ['Read-only review confirms diff matches requirements with zero regressions'],
+        milestone: 'M4: Verification & Release',
+        complexity: 'low',
+        risk: 'low',
+      });
+      // Wire any RELEASE tasks to also wait for code review when safe (no cycle)
+      for (const t of tasks) {
+        if (t.stage === 'RELEASE' && t.id !== reviewId && !t.dependsOn.includes(reviewId)) {
+          t.dependsOn = [...t.dependsOn, reviewId];
+        }
+      }
+    }
   }
 
   const dagCheck = validateTaskDag(tasks);

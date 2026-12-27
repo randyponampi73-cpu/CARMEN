@@ -127,8 +127,8 @@ export function buildPlatformFallbackAdapterConfig(
     label: displayNames[provider],
     apiKey,
     tierDeclared: provider === 'gemini' || provider === 'groq' || provider === 'openrouter' ? 'free' : 'unknown',
-    supportsTools: 'yes',
-    supportsVision: provider === 'groq' ? 'unknown' : 'yes',
+    supportsTools: provider === 'openrouter' || provider === 'coarena' ? 'unknown' : 'yes',
+    supportsVision: provider === 'groq' || provider === 'openrouter' || provider === 'coarena' ? 'unknown' : 'yes',
   };
 }
 
