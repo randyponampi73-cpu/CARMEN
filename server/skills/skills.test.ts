@@ -7,9 +7,11 @@ import path from 'node:path';
 import JSZip from 'jszip';
 
 import { setupPostgresTestEnv } from '../testing/postgresTestEnv';
+import { ensureBuiltinSkillsForTest } from '../testing/builtinSkillsFixture';
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-skills-suite-'));
 const pgEnv = await setupPostgresTestEnv('skills');
+const skillsFixture = ensureBuiltinSkillsForTest();
 process.env.CARMEN_DATA_DIR = tempDir;
 process.env.CARMEN_DISABLE_AUTO_START = '1';
 process.env.CARMEN_MASTER_KEY = 'skills-test-master-key-secret-value-12345';
@@ -72,6 +74,7 @@ test.after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await closeDatabaseAsync().catch(() => {});
   await pgEnv.drop().catch(() => {});
+  skillsFixture.cleanup();
   try {
     fs.rmSync(tempDir, { recursive: true, force: true });
   } catch {
@@ -108,7 +111,10 @@ async function apiJson(
 test('Built-in Skills: All 78 skills scan, validate cleanly, map to canonical AGENT_TOOLS, and sync idempotently', async () => {
   const scan = scanBuiltinSkillPackages();
   assert.equal(scan.failures.length, 0, `Built-in scan failures: ${JSON.stringify(scan.failures)}`);
-  assert.equal(scan.packages.length, 78, 'Expected 78 built-in CARMEN skill packages');
+  if (!skillsFixture.isSynthetic) {
+    assert.equal(skillsFixture.expectedCount, 78, 'Expected 78 built-in CARMEN skill packages');
+  }
+  assert.equal(scan.packages.length, skillsFixture.expectedCount);
 
   for (const pkg of scan.packages) {
     for (const tool of pkg.manifest.tools) {
@@ -125,7 +131,7 @@ test('Built-in Skills: All 78 skills scan, validate cleanly, map to canonical AG
 
 test('Progressive Disclosure: Discovery returns lightweight metadata and lazy reference loader caps output', async () => {
   const list = await listSkillsForContext({ includeDisabled: false });
-  assert.equal(list.length, 78);
+  assert.equal(list.length, skillsFixture.expectedCount);
   assert.equal('skillMd' in list[0], false, 'Discovery metadata must not eagerly embed SKILL.md');
 
   const secPkg = await getSkillPackage('security-audit');
@@ -525,7 +531,7 @@ test('HTTP Integration: Skill APIs enforce Auth, RBAC/IDOR, ADMIN rejection, Cre
 
   const adminListRes = await apiJson('/api/skills', { token: tokenAdmin });
   assert.equal(adminListRes.status, 200);
-  assert.equal((adminListRes.json.skills as Array<{ id: string }>).length, 78);
+  assert.equal((adminListRes.json.skills as Array<{ id: string }>).length, skillsFixture.expectedCount);
 
   // ADMIN permission rejected via API
   const adminCreate = await apiJson('/api/skills', {
@@ -575,7 +581,7 @@ test('HTTP Integration: Skill APIs enforce Auth, RBAC/IDOR, ADMIN rejection, Cre
   assert.equal(exportRes.status, 200);
   assert.match(exportRes.headers.get('content-type') || '', /zip/);
 
-  // Marketplace & Analytics endpoints (non-admin sees 0 built-ins; admin sees 78 built-ins)
+  // Marketplace & Analytics endpoints (non-admin sees 0 built-ins; admin sees all built-ins)
   const mktUser = await apiJson('/api/skills/marketplace', { token: tokenA });
   assert.equal(mktUser.status, 200);
   assert.equal((mktUser.json.items as unknown[]).length, 0);
@@ -583,8 +589,8 @@ test('HTTP Integration: Skill APIs enforce Auth, RBAC/IDOR, ADMIN rejection, Cre
 
   const mktAdmin = await apiJson('/api/skills/marketplace', { token: tokenAdmin });
   assert.equal(mktAdmin.status, 200);
-  assert.equal((mktAdmin.json.items as unknown[]).length, 78);
-  assert.equal(mktAdmin.json.totalBuiltinCount, 78);
+  assert.equal((mktAdmin.json.items as unknown[]).length, skillsFixture.expectedCount);
+  assert.equal(mktAdmin.json.totalBuiltinCount, skillsFixture.expectedCount);
 
   const hist = await apiJson('/api/skills/history', { token: tokenA });
   assert.equal(hist.status, 200);
@@ -711,7 +717,7 @@ test('Security 4.3: Built-in skills load cleanly in production Docker layout & D
     assert.equal(getBuiltinSkillsRoot(), prodSkillsDir);
     const prodScan = scanBuiltinSkillPackages(getBuiltinSkillsRoot());
     assert.equal(prodScan.failures.length, 0);
-    assert.equal(prodScan.packages.length, 78);
+    assert.equal(prodScan.packages.length, skillsFixture.expectedCount);
   } finally {
     if (prevEnv === undefined) delete process.env.CARMEN_BUILTIN_SKILLS_DIR;
     else process.env.CARMEN_BUILTIN_SKILLS_DIR = prevEnv;
@@ -1143,7 +1149,7 @@ test('Framework detection, multi-domain discovery, deterministic quality grading
   assert.ok(detected.includes('playwright'));
 
   const skills = await listSkillsForContext({ includeDisabled: false });
-  assert.equal(skills.length, 78);
+  assert.equal(skills.length, skillsFixture.expectedCount);
 
   // Verify all 15 categories have coverage or valid mapping, and newly added domains discover cleanly
   const nextDisc = discoverRelevantSkills(

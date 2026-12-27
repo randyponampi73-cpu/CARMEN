@@ -18,10 +18,12 @@ import {
   syncPrivateBuiltinSkillsRepoAsync,
 } from './skills';
 import { createApiIntegrationHarness } from './testing/apiIntegrationHarness';
+import { ensureBuiltinSkillsForTest, type BuiltinSkillsTestHandle } from './testing/builtinSkillsFixture';
 
 const harness = await createApiIntegrationHarness('fase1_admin_access');
 const { apiJson, resetRateLimitsForTest, asyncDb } = harness;
 let baseUrl = '';
+let skillsFixture: BuiltinSkillsTestHandle | null = null;
 
 const SAMPLE_BUILTIN_SLUG = 'fase1-sample-admin-skill';
 const SAMPLE_BUILTIN_MD = [
@@ -58,12 +60,14 @@ const SAMPLE_BUILTIN_MD = [
 ].join('\n');
 
 test.before(async () => {
+  skillsFixture = ensureBuiltinSkillsForTest();
   baseUrl = await harness.start();
   await syncBuiltinSkillsAsync();
 });
 
 test.after(async () => {
   await harness.stop();
+  skillsFixture?.cleanup();
 });
 
 async function registerUser(email: string, name: string, role: 'user' | 'admin' = 'user') {
@@ -391,7 +395,10 @@ test('Fase 1 Built-in Skills matrix: non-admin 403 vs IDOR 404, admin CRUD/rollb
   try {
     const adminList = await apiJson('/api/skills', { token: admin.token });
     assert.equal(adminList.status, 200);
-    assert.equal((adminList.json.skills as unknown[]).length, 78);
+    if (!skillsFixture?.isSynthetic) {
+      assert.equal(skillsFixture?.expectedCount, 78);
+    }
+    assert.equal((adminList.json.skills as unknown[]).length, skillsFixture!.expectedCount);
 
     const created = await apiJson('/api/skills', {
       method: 'POST',

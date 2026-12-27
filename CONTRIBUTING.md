@@ -11,7 +11,7 @@ Thank you for your interest in contributing to **CARMEN**! This guide covers loc
 - **PostgreSQL 16+** (required for both the platform database and per-project tenant schemas; migrations `001`–`024`)
 - **OS-level sandbox isolation**: Docker, Podman, or Linux user namespaces (`unshare`)
 - **Optional**: Chromium / Google Chrome (`CHROMIUM_PATH`) for headless browser verification (`verify_browser`) and Playwright E2E tests
-- **Optional private skills repo**: Built-in skills live in the private `CARMEN-skills` repository and are loaded via `CARMEN_BUILTIN_SKILLS_DIR` or `CARMEN_BUILTIN_SKILLS_REPO_URL` + read-only `CARMEN_BUILTIN_SKILLS_GIT_TOKEN`
+- **Optional private skills repo**: Built-in skills live in the private `CARMEN-skills` repository and are loaded via `CARMEN_BUILTIN_SKILLS_DIR` or `CARMEN_BUILTIN_SKILLS_REPO_URL` + read-only `CARMEN_BUILTIN_SKILLS_GIT_TOKEN`. On clean public clones without `CARMEN-skills`, tests automatically use clean non-proprietary synthetic fixtures ([`server/testing/builtinSkillsFixture.ts`](server/testing/builtinSkillsFixture.ts)); in GitHub Actions, set optional repository secret `CARMEN_SKILLS_READ_TOKEN` (fine-grained read-only PAT) to run the full 78-skill & 36-tool verification matrix in CI.
 
 For full Docker or self-hosted installation details, refer to [`INSTALLATION.md`](INSTALLATION.md) and [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
 

@@ -7,10 +7,12 @@ import path from 'node:path';
 import type { AdapterMessage, ChatStreamRequest, ProviderAdapter, ProviderAdapterConfig, StreamEvent } from '../providers/types';
 
 import { setupPostgresTestEnv } from '../testing/postgresTestEnv';
+import { ensureBuiltinSkillsForTest } from '../testing/builtinSkillsFixture';
 
 // Isolate PostgreSQL test DB before importing CARMEN modules
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-skill-optional-test-'));
 const pgEnv = await setupPostgresTestEnv('skill_opt');
+const skillsFixture = ensureBuiltinSkillsForTest();
 process.env.CARMEN_DATA_DIR = tempDir;
 process.env.CARMEN_DISABLE_AUTO_START = '1';
 
@@ -219,6 +221,7 @@ test.after(async () => {
   projectRuntime.stopAllProcesses();
   await closeDatabaseAsync().catch(() => {});
   await pgEnv.drop().catch(() => {});
+  skillsFixture.cleanup();
   try {
     fs.rmSync(tempDir, { recursive: true, force: true });
   } catch {

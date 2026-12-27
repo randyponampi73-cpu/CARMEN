@@ -33,7 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Streamlined MCP UI with form entry, `.mcp.json` import, SSRF-safe OAuth 2.0 PKCE (`S256`) with single-use state and exact-origin `postMessage`, connection test, and tool listing.
 - **Fase 7 — Cross-Platform Installer, `doctor`, & Admin Bootstrap:**
   - Added standalone idempotent admin bootstrap CLI (`scripts/create-admin.ts`, `npm run admin:create`, `./carmen.sh admin`, `.\carmen.ps1 admin`).
-  - Added Bash 3.2-compatible `carmen.sh` and PowerShell 5.1+ `carmen.ps1` platform detection (Ubuntu 20.04+, Debian 11+, Fedora 39+, Arch, macOS 13+ Intel/Apple Silicon, Windows 10 Build 19041+ / 11 Home & Pro + Docker Desktop 4.25+ & WSL 2), prerequisite installation offers, `doctor` (`--json` / `-Json`), transparent capability report without silent downgrade, browser auto-open, and CI matrix (`ubuntu-24.04`, `macos-14`, `macos-15-intel`, `windows-latest`).
+  - Added Bash 3.2-compatible `carmen.sh` and PowerShell 5.1+ `carmen.ps1` platform detection (Ubuntu 20.04+, Debian 11+, Fedora 39+, Arch, macOS 13+ Intel/Apple Silicon, Windows 10 Build 19041+ / 11 Home & Pro + Docker Desktop 4.25+ & WSL 2), prerequisite installation offers, `doctor` (`--json` / `-Json`), transparent capability report without silent downgrade, browser auto-open, and CI matrix (`ubuntu-24.04`, `macos-15`, `macos-15-intel`, `windows-latest`).
   - Untested live platforms (flagged honestly): Windows 10/11 live Docker Desktop + WSL 2, Fedora, Arch, and macOS Intel/Apple Silicon live Docker Desktop hosts (`UNTESTED_ON_HOSTED_RUNNER` on hosted runners).
 - **Fase 8 — 15-Task Real-LLM Benchmark Suite & Honest Raw Results:**
   - Added `benchmarks/fase8/` (4 small, 4 medium, 4 heavy, 3 very large >300 files including `XL1` cross-session checkpoint pause/restart/resume), isolated hidden acceptance evaluators, and identical manual comparison prompt bundle (`PROMPTS_FOR_MANUAL_COMPARISON.md`).
@@ -44,6 +44,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Updated root docs, `docs/*`, `.env.example`, `docs/CONFIGURATION.md` (removed stale line-number references and documented all 8 missing env vars), migration counts (`001`–`024`), admin creation guides, and dark-only screenshots.
 
 ### Fixed
+- **Post-Release Full Audit & CI Remediation:**
+  - Replaced retired GitHub Actions runner `macos-14` with `macos-15` (Apple Silicon arm64) in `.github/workflows/ci.yml`, `scripts/fase7.installer.test.ts`, `INSTALLATION.md`, and `CHANGELOG.md`.
+  - Added optional workspace-scoped private `CARMEN-skills` checkout in `.github/workflows/ci.yml` gated by repository secret `CARMEN_SKILLS_READ_TOKEN`.
+  - Added non-proprietary synthetic fixture helper (`server/testing/builtinSkillsFixture.ts`) wired into `server/fase1.adminAccess.test.ts`, `server/agent/skillOptional.test.ts`, `server/skills/skills.test.ts`, and `server/skills/fase2b.skillsQuality.test.ts` so clean public clones and CI pass 100% of RBAC, DAG, leak-defense, and skill-optional tests while preserving exact 78-skill & 36-tool assertions whenever private `CARMEN-skills` is mounted.
+  - Fixed broken documentation links referencing `server/skills/privateRepo.ts` → `server/skills/builtinSource.ts` in `docs/CONFIGURATION.md` and `docs/ARCHITECTURE.md`.
 - **Fase 0 Bug Fixes:**
   - Build-before-install now returns structured `DEPENDENCIES_MISSING` guidance / auto-install instead of counting `vite: Permission denied` as repeated security denials.
   - Hardened login rate limiting against spoofed `X-Forwarded-For` headers (`CARMEN_TRUST_PROXY=0` default for direct access; `1` behind Caddy in Docker Compose).

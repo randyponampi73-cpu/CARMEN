@@ -243,7 +243,7 @@ test('Fase 7: GitHub Actions CI checks /app/scripts/create-admin.ts and defines 
   const ci = fs.readFileSync(CI_YML, 'utf8');
   assert.ok(ci.includes('/app/scripts/create-admin.ts'), 'Gate 10 must verify /app/scripts/create-admin.ts');
   assert.ok(!ci.includes('/app/skills/development/fullstack-development/SKILL.md'), 'Gate 10 must not expect removed private skill file');
-  for (const runner of ['ubuntu-24.04', 'macos-14', 'macos-15-intel', 'windows-latest']) {
+  for (const runner of ['ubuntu-24.04', 'macos-15', 'macos-15-intel', 'windows-latest']) {
     assert.ok(ci.includes(runner), `CI matrix missing runner: ${runner}`);
   }
   assert.ok(ci.includes('UNTESTED_ON_HOSTED_RUNNER'), 'CI matrix must honestly flag hosted-runner Docker Desktop limits');

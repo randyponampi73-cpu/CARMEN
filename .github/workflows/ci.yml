@@ -92,9 +92,22 @@ jobs:
     env:
       TEST_POSTGRES_URL: postgresql://carmen:carmen_ci_password@127.0.0.1:5432/carmen_ci
       PGSSLMODE: disable
+      HAS_SKILLS_TOKEN: ${{ secrets.CARMEN_SKILLS_READ_TOKEN != '' && '1' || '0' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Checkout private built-in skills (optional)
+        if: env.HAS_SKILLS_TOKEN == '1'
+        uses: actions/checkout@v4
+        with:
+          repository: randyponampi73-cpu/CARMEN-skills
+          token: ${{ secrets.CARMEN_SKILLS_READ_TOKEN }}
+          path: .ci-carmen-skills
+
+      - name: Configure private built-in skills path (if checked out)
+        if: env.HAS_SKILLS_TOKEN == '1'
+        run: echo "CARMEN_BUILTIN_SKILLS_DIR=${GITHUB_WORKSPACE}/.ci-carmen-skills" >> "$GITHUB_ENV"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -329,7 +342,7 @@ jobs:
           - os: ubuntu-24.04
             label: 'Linux (Ubuntu 24.04 x64)'
             shell_kind: bash
-          - os: macos-14
+          - os: macos-15
             label: 'macOS (Apple Silicon arm64)'
             shell_kind: bash
           - os: macos-15-intel

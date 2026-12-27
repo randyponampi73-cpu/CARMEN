@@ -14,7 +14,7 @@ Docker runs the web application, PostgreSQL 16 database, Caddy reverse proxy, is
 | **Debian** | 11 (Bullseye)+ | Fixture-tested in `scripts/fase7.installer.test.ts`; live host `BELUM DIUJI LANGSUNG` |
 | **Fedora** | 39+ | Fixture-tested; live host `BELUM DIUJI LANGSUNG` |
 | **Arch Linux** | Rolling (current) | Fixture-tested; live host `BELUM DIUJI LANGSUNG` |
-| **macOS (Apple Silicon & Intel)** | macOS 13 (Ventura)+, Docker Desktop 4.25+ | Bash 3.2 statically guarded + CI matrix (`macos-14`, `macos-15-intel`); live Docker Desktop `UNTESTED_ON_HOSTED_RUNNER` |
+| **macOS (Apple Silicon & Intel)** | macOS 13 (Ventura)+, Docker Desktop 4.25+ | Bash 3.2 statically guarded + CI matrix (`macos-15`, `macos-15-intel`); live Docker Desktop `UNTESTED_ON_HOSTED_RUNNER` |
 | **Windows (Home & Pro)** | Windows 10 Build 19041+ / Windows 11, Docker Desktop 4.25+ + WSL 2 | PowerShell 5.1+ token-tested + CI matrix (`windows-latest`); live Docker Desktop + WSL 2 `UNTESTED_ON_HOSTED_RUNNER` |
 
 | Resource | Minimum | Recommended |

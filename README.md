@@ -5,6 +5,7 @@
 **Self-hosted AI full-stack web app & software builder untuk developer dan tim yang ingin membangun aplikasi dari prompt sambil memegang kendali penuh atas kode, API key, dan infrastruktur sendiri.**
 
 [![CI](https://github.com/randyponampi73-cpu/CARMEN/actions/workflows/ci.yml/badge.svg)](https://github.com/randyponampi73-cpu/CARMEN/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/randyponampi73-cpu/CARMEN/actions/workflows/codeql.yml/badge.svg)](https://github.com/randyponampi73-cpu/CARMEN/actions/workflows/codeql.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-8F1D36.svg)](LICENSE)
 ![Version 0.2.0](https://img.shields.io/badge/Version-0.2.0-1e293b)
 ![Node.js >=22](https://img.shields.io/badge/Node.js-%3E%3D22-339933?logo=node.js&logoColor=white)
@@ -13,6 +14,15 @@
 <br />
 
 <img src="docs/assets/dashboard-home.png" alt="Dashboard Beranda CARMEN dark-only solid UI menampilkan prompt composer, proyek terakhir, grafik aktivitas, dan template starter" width="100%" />
+
+<p>
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#membuat-akun-admin">Admin &amp; Operasional</a> ·
+  <a href="#fitur-utama">Fitur Utama</a> ·
+  <a href="#keamanan--arsitektur">Keamanan</a> ·
+  <a href="#ringkasan-benchmark-fase-8-model-asli">Benchmark</a> ·
+  <a href="#dokumentasi">Dokumentasi</a>
+</p>
 
 </div>
 
@@ -26,7 +36,7 @@
 - **Inti Agen Adaptif, Subagent, LSP & Checkpoint** — Permintaan sederhana dieksekusi langsung; tugas kompleks melalui rencana, subagent terisolasi paralel (`explorer`, `planner`, `frontend`, `backend`, `database`, `tester`, `reviewer`), indeks simbol AST/LSP, pemadatan konteks, hooks, slash command, hierarki `AGENTS.md`/`CARMEN.md`, dan checkpoint yang bisa dilanjutkan lintas restart.
 - **UI Gelap Solid & Respon Chat Bersih** — Hanya tema gelap profesional tanpa glassmorphism/blur, scrollbar tipis, virtualisasi daftar, throttle streaming, lazy Monaco, aktivitas agen terlipat terpisah dari jawaban akhir, serta lokalisasi ketat Indonesia (`id`) dan Inggris (`en`) termasuk pasca-failover model.
 - **Plugin Terpadu & MCP Mudah** — Satu format plugin (skill, subagent, command, hooks, MCP) kompatibel dengan manifest Claude Code/Codex sejauh didukung, instalasi Git/ZIP/folder dengan izin eksplisit & pencabutan, serta integrasi MCP dengan impor `.mcp.json` dan OAuth 2.0 PKCE (`S256`).
-- **Akses Admin Ketat & Repo Skill Privat** — Provider Coarena dan isi skill bawaan (78 skill di repo privat `CARMEN-skills`) dibatasi khusus akun admin di level server; skill bawaan tetap dipakai agen secara internal tanpa membocorkan `SKILL.md` ke API/SSE/log/ekspor.
+- **Akses Admin Ketat & Repo Skill Privat** — Provider Coarena dan isi skill bawaan (78 skill di repo privat `CARMEN-skills`, dimuat melalui [`server/skills/builtinSource.ts`](server/skills/builtinSource.ts)) dibatasi khusus akun admin di level server; skill bawaan tetap dipakai agen secara internal tanpa membocorkan `SKILL.md` ke API/SSE/log/ekspor.
 
 ---
 
@@ -65,6 +75,16 @@ CARMEN tidak membuka promosi admin lewat registrasi publik. Gunakan salah satu c
    ```
 4. **Bootstrap otomatis saat startup server:** isi `ADMIN_EMAIL`, `ADMIN_PASSWORD` (≥10 karakter), dan opsional `ADMIN_NAME` di `.env` (password tidak pernah dicetak ke log).
 
+### Perintah Operasional Harian
+
+| Tugas | Linux / macOS | Windows (PowerShell) |
+| --- | --- | --- |
+| Diagnostik kemampuan host | `./carmen.sh doctor` (`--json`) | `.\carmen.ps1 doctor` (`-Json`) |
+| Buat / promosikan admin | `./carmen.sh admin` | `.\carmen.ps1 admin` |
+| Backup & restore PostgreSQL | `./carmen.sh backup` / `restore` | `.\carmen.ps1 backup` / `restore` |
+| Pembaruan aman | `./carmen.sh update` | `.\carmen.ps1 update` |
+| Uninstall | `./carmen.sh uninstall` | `.\carmen.ps1 uninstall` |
+
 ---
 
 ## Fitur Utama
@@ -74,6 +94,14 @@ CARMEN tidak membuka promosi admin lewat registrasi publik. Gunakan salah satu c
 - **Editor Kode (Monaco), Live Preview & Verifikasi Browser** — Edit multi-tab, diff, file lock, preview opaque-origin terisolasi, dan verifikasi otomatis Headless Chromium.
 - **Database Viewer, Terminal, Git & Plugin/MCP** — Inspeksi skema PostgreSQL tenant, terminal sandbox multi-sesi, Git/GitHub terisolasi, tab **Plugins** & modal **MCP** (`.mcp.json` import, tes koneksi, daftar tool, OAuth PKCE).
 - **Operasional Lintas Platform** — Perintah terpadu `doctor` (`--json` / `-Json`), `admin`, `update`, `backup`, `restore`, dan `uninstall` di `carmen.sh` (Bash 3.2+) dan `carmen.ps1` (PowerShell 5.1+) tanpa penurunan kemampuan diam-diam.
+
+---
+
+## Keamanan & Arsitektur
+
+- **Pemisahan Repo Skill Privat** — Repositori publik `CARMEN` tidak menyimpan isi `SKILL.md` privat. Pada instalasi produksi, hubungkan repo privat `CARMEN-skills` melalui `CARMEN_BUILTIN_SKILLS_REPO_URL` + token read-only `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` (atau mount lokal `CARMEN_BUILTIN_SKILLS_DIR`).
+- **CI Lintas Platform & Pengujian Clone Bersih** — Pipeline GitHub Actions menjalankan `typecheck`, `lint`, `build`, security/RBAC, skills, runtime, concurrency, integration, PostgreSQL 16, Playwright E2E, Docker smoke test, dan matriks installer (`ubuntu-24.04`, `macos-15`, `macos-15-intel`, `windows-latest`). Clone publik dan fork tanpa secret `CARMEN_SKILLS_READ_TOKEN` otomatis teruji dengan fixture sintetis non-rahasia ([`server/testing/builtinSkillsFixture.ts`](server/testing/builtinSkillsFixture.ts)).
+- **Audit Keamanan Otomatis** — Pemindaian statis **CodeQL**, container/dependency scan **Trivy**, dan `npm audit` rutin (0 kerentanan pada audit v0.2.0).
 
 ---
 
@@ -102,7 +130,7 @@ Perbandingan terhadap **Antigravity, Claude Code, Codex, dan OpenCode** berstatu
 - **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** — Solusi kendala instalasi, PG SSL, `DEPENDENCIES_MISSING`, rate limit, WSL2, dan MCP/OAuth
 - **[CONTRIBUTING.md](CONTRIBUTING.md)** — Setup development, seluruh suite test, dan konvensi commit
 - **[DOCKER.md](DOCKER.md)** · **[BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md)** · **[UPDATE.md](UPDATE.md)** — Operasional Docker, backup PostgreSQL, dan pembaruan aman
-- **[CHANGELOG.md](CHANGELOG.md)** — Riwayat rilis `0.2.0` (Fase 0–9)
+- **[CHANGELOG.md](CHANGELOG.md)** — Riwayat rilis `0.2.0` (Fase 0–9 + audit pasca-rilis)
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)** · **[docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md)** · **[docs/CARMEN_DESIGN_SYSTEM.md](docs/CARMEN_DESIGN_SYSTEM.md)** · **[docs/COMPETITIVE_BENCHMARK.md](docs/COMPETITIVE_BENCHMARK.md)** · **[docs/CARMEN_RUNTIME_COMPARISON.md](docs/CARMEN_RUNTIME_COMPARISON.md)** · **[docs/CARMEN_DATABASE_MIGRATION.md](docs/CARMEN_DATABASE_MIGRATION.md)**
 
 <details>
@@ -116,7 +144,7 @@ Perbandingan terhadap **Antigravity, Claude Code, Codex, dan OpenCode** berstatu
 | `PORT`, `HOST`, `CARMEN_TRUST_PROXY` | Port HTTP (`3000` lokal / `8080` Docker di belakang Caddy); `CARMEN_TRUST_PROXY=0` default akses langsung (`1` di Docker Compose). |
 | `CARMEN_SANDBOX_DRIVER`, `CARMEN_SANDBOX_PULL_TIMEOUT_MS`, `ARTIFACT_DIR` | Driver isolasi (`auto`\|`docker`\|`podman`\|`linux-namespace`), timeout pull image OCI, dan direktori artefak. |
 | `CARMEN_PG_TENANT_ROLE`, `CARMEN_LOCAL_PROVIDER_ALLOWLIST` | Role PostgreSQL opsional untuk query tenant dan allowlist opt-in Ollama/LM Studio sisi server. |
-| `CARMEN_BUILTIN_SKILLS_DIR`, `CARMEN_BUILTIN_SKILLS_REPO_URL` | Sumber built-in skills (78 skill di repo privat `CARMEN-skills`). |
+| `CARMEN_BUILTIN_SKILLS_DIR`, `CARMEN_BUILTIN_SKILLS_REPO_URL`, `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` | Sumber built-in skills (78 skill di repo privat `CARMEN-skills`). |
 | `CARMEN_BROWSER_NO_SANDBOX`, `CARMEN_BROWSER_REQUIRE_SANDBOX` | Kebijakan sandbox Headless Chromium untuk `verify_browser`. |
 | `CARMEN_WRITE_FILE_GUARD_MODE`, `CARMEN_WORKFLOW_LEASE_TTL_MS`, `CARMEN_PERMISSION_APPROVAL_TIMEOUT_MS`, `CARMEN_DISABLE_AUTO_START` | Guard overwrite file besar, TTL lease workflow di DB, timeout persetujuan izin, dan flag nonaktifkan auto-start server saat test. |
 
