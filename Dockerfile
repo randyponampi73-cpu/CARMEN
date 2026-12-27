@@ -50,6 +50,7 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public/logos ./public/logos
 
 COPY package.json package-lock.json tsconfig.json server.ts ./
+COPY scripts/create-admin.ts ./scripts/create-admin.ts
 COPY server ./server
 COPY shared ./shared
 COPY src/types.ts ./src/types.ts
@@ -58,9 +59,10 @@ RUN find /app/server -name '*.test.ts' -delete \
     && test -x /app/node_modules/.bin/tsx \
     && /app/node_modules/.bin/tsx --version \
     && test -f /app/server/db/runMigrations.ts \
+    && test -f /app/scripts/create-admin.ts \
     && test -d /app/public/logos \
     && mkdir -p /app/skills /app/data/builtin-skills /app/data/sandboxes /app/data/artifacts \
-    && chown -R root:root /app/server /app/shared /app/skills /app/public /app/dist \
+    && chown -R root:root /app/server /app/shared /app/scripts /app/skills /app/public /app/dist \
     && chmod 755 /app/skills \
     && chmod -R u=rwX,go=rX /app/public/logos \
     && chown -R node:node /app/data \

@@ -310,3 +310,35 @@ test('server/db/runMigrations.ts bootstraps and migrates PostgreSQL idempotently
     await pgEnv.drop();
   }
 });
+
+test('Fase 7: scripts/create-admin.ts creates and promotes admin idempotently on PostgreSQL without logging password', async () => {
+  const pgEnv = await setupPostgresTestEnv('carmen_create_admin_cli');
+  try {
+    const adminEmail = 'installer-admin@example.com';
+    const adminPassword = 'StrongAdminPass_987654!';
+    const env = {
+      ...process.env,
+      CARMEN_DB_DRIVER: 'postgres',
+      DATABASE_URL: pgEnv.databaseUrl,
+      DIRECT_URL: '',
+      PGSSLMODE: 'disable',
+      ENCRYPTION_SECRET: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+      SESSION_SECRET: 'fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210',
+      ADMIN_EMAIL: adminEmail,
+      ADMIN_PASSWORD: adminPassword,
+      ADMIN_NAME: 'Installer Admin',
+    };
+    const tsxBin = path.join(REPO_ROOT, 'node_modules', '.bin', 'tsx');
+    const scriptPath = path.join(REPO_ROOT, 'scripts', 'create-admin.ts');
+
+    const run1 = execFileSync(tsxBin, [scriptPath], { cwd: REPO_ROOT, env, encoding: 'utf8' });
+    assert.match(run1, /Admin account ready for installer-admin@example\.com/);
+    assert.ok(!run1.includes(adminPassword), 'create-admin.ts must never print password');
+
+    const run2 = execFileSync(tsxBin, [scriptPath], { cwd: REPO_ROOT, env, encoding: 'utf8' });
+    assert.match(run2, /Admin account ready for installer-admin@example\.com/);
+    assert.ok(!run2.includes(adminPassword), 'create-admin.ts rerun must never print password');
+  } finally {
+    await pgEnv.drop();
+  }
+});

@@ -33,6 +33,14 @@ param(
   [switch]$WithRedis,
   [switch]$WithPgBouncer,
   [switch]$WithRemoteRunner,
+  [switch]$InstallPrereqs,
+  [string]$AdminEmail = "",
+  [string]$AdminPassword = "",
+  [string]$AdminName = "",
+  [switch]$SkipAdmin,
+  [switch]$NoBrowser,
+  [switch]$NonInteractive,
+  [switch]$Json,
   [switch]$SkipNetworkCheck,
   [switch]$SkipResourceCheck,
   [switch]$SkipPull,
@@ -124,6 +132,8 @@ Usage:
 
 Commands:
   install                     Full automated, idempotent installation (6-stage workflow)
+  doctor                      Inspect Windows/WSL2/arch, Docker Desktop, resources & capability report
+  admin                       Create or promote an administrator account idempotently
   start                       Start CARMEN services and wait until healthy
   stop                        Gracefully stop CARMEN services
   restart                     Gracefully restart CARMEN services and verify health
@@ -144,6 +154,14 @@ Options:
   -WithRedis                  Enable optional Redis profile
   -WithPgBouncer              Enable optional PgBouncer profile
   -WithRemoteRunner           Enable optional isolated RemoteRunner profile
+  -InstallPrereqs             Offer/run winget Docker Desktop or WSL 2 prerequisite installation
+  -AdminEmail <email>         Admin email for initial bootstrap or 'admin' command
+  -AdminPassword <pass>       Admin password (min 8 chars; prefer interactive hidden prompt)
+  -AdminName <name>           Admin display name (default: Administrator)
+  -SkipAdmin                  Skip interactive admin prompt during install
+  -NoBrowser                  Do not open browser automatically after install
+  -NonInteractive             Disable interactive prompts (for CI / headless automation)
+  -Json                       Print JSON report for 'doctor' command
   -SkipNetworkCheck           Skip outbound Docker Hub connectivity check
   -SkipResourceCheck          Skip minimum RAM/disk check
   -SkipPull                   Skip 'git pull' during update
@@ -158,7 +176,10 @@ Options:
 
 Examples:
   .\install.ps1
-  .\carmen.ps1 install -WithRedis
+  .\carmen.ps1 doctor
+  .\carmen.ps1 doctor -Json
+  .\carmen.ps1 admin -AdminEmail admin@example.com
+  .\carmen.ps1 install -WithRedis -NonInteractive -SkipAdmin -NoBrowser
   .\carmen.ps1 status
   .\carmen.ps1 backup
   .\carmen.ps1 restore .\backups\carmen-backup-20260101-120000 -ConfirmAction
@@ -275,11 +296,87 @@ function Find-FreePort([int[]]$Candidates) {
   return 0
 }
 
-# ── Docker & Compose Helpers ──────────────────────────────────────────────────
+# ── Docker, Windows Platform & WSL 2 Helpers ──────────────────────────────────
+function Get-WindowsPlatformInfo {
+  $caption = "Windows"
+  $build = [Environment]::OSVersion.Version.Build
+  $arch = $env:PROCESSOR_ARCHITECTURE
+  if ([string]::IsNullOrWhiteSpace($arch)) { $arch = "x64" }
+  try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    if ($os.Caption) { $caption = $os.Caption.Trim() }
+    if ($os.BuildNumber) { $build = [int]$os.BuildNumber }
+  } catch {
+    # Fallback to .NET OSVersion when CIM is unavailable
+  }
+  $minOk = ($build -ge 19041)
+  return [PSCustomObject]@{
+    Caption       = $caption
+    Build         = $build
+    Arch          = $arch
+    MinVersionOk  = $minOk
+    SupportedNote = "Minimum: Windows 10 Build 19041 (2004+) / Windows 11 (Home or Pro), Docker Desktop 4.25+ & WSL 2, PowerShell 5.1+"
+  }
+}
+
+function Test-Wsl2Status {
+  if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+    return [PSCustomObject]@{ Available = $false; Detail = "wsl.exe not found; install WSL 2 with 'wsl --install' in elevated PowerShell." }
+  }
+  $res = Invoke-NativeCapture "wsl.exe" @("--status")
+  if ($res.ExitCode -eq 0) {
+    $firstLine = ($res.Output -split "`n" | Select-Object -First 1).Trim()
+    if ([string]::IsNullOrWhiteSpace($firstLine)) { $firstLine = "WSL 2 available" }
+    return [PSCustomObject]@{ Available = $true; Detail = $firstLine }
+  }
+  return [PSCustomObject]@{ Available = $false; Detail = "WSL 2 not configured or disabled. Run 'wsl --install' in Administrator PowerShell and reboot." }
+}
+
+function Invoke-OfferInstallDockerDesktop([string]$Reason) {
+  $plat = Get-WindowsPlatformInfo
+  $wsl = Test-Wsl2Status
+  Write-Warn $Reason
+  Write-Info "Detected platform: $($plat.Caption) (Build $($plat.Build), $($plat.Arch))"
+  Write-Info $plat.SupportedNote
+  Write-Info "WSL 2 status: $($wsl.Detail)"
+
+  $shouldInstall = $false
+  if ($InstallPrereqs) {
+    $shouldInstall = $true
+  } elseif (-not $NonInteractive -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    $reply = Read-Host "Install missing Docker Desktop / WSL 2 prerequisites via winget now? [y/N]"
+    if ($reply -match "^(y|yes)$") { $shouldInstall = $true }
+  }
+
+  if ($shouldInstall) {
+    if (-not $wsl.Available -and (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+      Write-Step "Attempting WSL 2 setup (wsl --install --no-distribution)"
+      $wslRc = Invoke-NativeQuiet "wsl.exe" @("--install", "--no-distribution")
+      if ($wslRc -ne 0) {
+        Write-Warn "WSL 2 setup returned exit code $wslRc. You may need Administrator privileges ('wsl --install') and a reboot."
+      }
+    }
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+      Write-Step "Installing Docker Desktop via winget (Docker.DockerDesktop)"
+      $wgRc = Invoke-NativeQuiet "winget" @("install", "-e", "--id", "Docker.DockerDesktop", "--accept-package-agreements", "--accept-source-agreements")
+      if ($wgRc -eq 0) {
+        Write-Ok "Docker Desktop installed. Launch Docker Desktop from Start Menu, wait for 'Engine running', then re-run .\install.ps1."
+        exit 0
+      }
+      Stop-WithError "winget Docker Desktop install failed (exit $wgRc)." `
+        "Install manually from https://docs.docker.com/desktop/install/windows-install/ and enable WSL 2 backend."
+    }
+    Stop-WithError "winget is not available on this Windows host." `
+      "Install Docker Desktop manually from https://docs.docker.com/desktop/install/windows-install/ and ensure WSL 2 is enabled."
+  }
+
+  Stop-WithError $Reason `
+    "Run 'winget install -e --id Docker.DockerDesktop' (or pass -InstallPrereqs) and ensure WSL 2 is enabled ('wsl --install')."
+}
+
 function Test-DockerPrereqs {
   if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    Stop-WithError "Docker is not installed or not on PATH." `
-      "Install Docker Desktop for Windows (https://docs.docker.com/desktop/install/windows-install/), enable WSL 2, and re-run .\install.ps1."
+    Invoke-OfferInstallDockerDesktop "Docker Desktop is not installed or not on PATH."
   }
   if ((Invoke-NativeQuiet "docker" @("info")) -ne 0) {
     Stop-WithError "Docker Desktop daemon is not running." `
@@ -781,12 +878,218 @@ function Wait-OptionalProfiles {
   }
 }
 
+# ── Doctor, Capability Report, Admin & Browser Helpers ────────────────────────
+function Write-CapabilityReport {
+  $plat = Get-WindowsPlatformInfo
+  $wsl = Test-Wsl2Status
+  $ramMb = 0
+  try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    $ramMb = [int][math]::Floor($os.TotalVisibleMemorySize / 1024)
+  } catch {}
+  $freeMb = 0
+  try {
+    $driveName = (Split-Path -Qualifier $ScriptDir).TrimEnd(":")
+    $drive = Get-PSDrive -Name $driveName -ErrorAction Stop
+    $freeMb = [int][math]::Floor($drive.Free / 1MB)
+  } catch {}
+  $dockerOk = ((Get-Command docker -ErrorAction SilentlyContinue) -and ((Invoke-NativeQuiet "docker" @("info")) -eq 0))
+  $composeOk = ($dockerOk -and ((Invoke-NativeQuiet "docker" @("compose", "version")) -eq 0))
+
+  $sandboxStatus = if (-not $dockerOk) { "BLOCKED" } elseif (-not $wsl.Available) { "WARN_WSL2_MISSING" } else { "VM_ISOLATED" }
+  $sandboxReason = if (-not $dockerOk) {
+    "Docker Desktop daemon is not available or not running."
+  } elseif (-not $wsl.Available) {
+    "WSL 2 is not active. Solution: run 'wsl --install' in Administrator PowerShell and enable WSL 2 backend in Docker Desktop."
+  } else {
+    "On Windows ($($plat.Arch)), Linux namespace isolation (unshare/seccomp) runs inside Docker Desktop's WSL 2 Linux VM."
+  }
+
+  $chromiumStatus = if ($ramMb -gt 0 -and $ramMb -lt 1024) { "BLOCKED" } elseif ($ramMb -gt 0 -and $ramMb -lt 4096) { "WARN_LOW_RAM" } else { "FULL" }
+  $chromiumReason = if ($chromiumStatus -eq "BLOCKED") {
+    "RAM $ramMb MB is below the 1024 MB hard floor."
+  } elseif ($chromiumStatus -eq "WARN_LOW_RAM") {
+    "RAM $ramMb MB is below recommended 4096 MB; Chromium verifier stays enabled (no silent downgrade) but heavy builds may be slow."
+  } else {
+    "RAM $ramMb MB meets recommended 4 GB+ for Headless Chromium verification."
+  }
+
+  Write-Host "`n  Capability Report (no silent downgrade):" -ForegroundColor White
+  Write-Host "    Platform           : $($plat.Caption) (Build $($plat.Build), $($plat.Arch)) — $ramMb MB RAM, $freeMb MB disk free"
+  Write-Host "    Minimum Spec       : $($plat.SupportedNote)"
+  Write-Host "    WSL 2              : available=$($wsl.Available) ($($wsl.Detail))"
+  Write-Host "    Docker & Compose   : docker=$dockerOk, compose_v2=$composeOk"
+  Write-Host "    OS Sandbox         : [$sandboxStatus] $sandboxReason"
+  Write-Host "    Chromium Verifier  : [$chromiumStatus] $chromiumReason"
+}
+
+function Invoke-Doctor {
+  $plat = Get-WindowsPlatformInfo
+  $wsl = Test-Wsl2Status
+  $ramMb = 0
+  $cpuCores = [Environment]::ProcessorCount
+  try {
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    $ramMb = [int][math]::Floor($os.TotalVisibleMemorySize / 1024)
+  } catch {}
+  $freeMb = 0
+  try {
+    $driveName = (Split-Path -Qualifier $ScriptDir).TrimEnd(":")
+    $drive = Get-PSDrive -Name $driveName -ErrorAction Stop
+    $freeMb = [int][math]::Floor($drive.Free / 1MB)
+  } catch {}
+
+  $dockerInstalled = [bool](Get-Command docker -ErrorAction SilentlyContinue)
+  $dockerRunning = $false
+  $composeV2 = $false
+  $dockerVer = ""
+  $composeVer = ""
+  $issues = New-Object System.Collections.Generic.List[string]
+
+  if ($dockerInstalled) {
+    $dockerVer = ((Invoke-NativeCapture "docker" @("--version")).Output -split "`n" | Select-Object -First 1).Trim()
+    if ((Invoke-NativeQuiet "docker" @("info")) -eq 0) {
+      $dockerRunning = $true
+      if ((Invoke-NativeQuiet "docker" @("compose", "version")) -eq 0) {
+        $composeV2 = $true
+        $composeVer = ((Invoke-NativeCapture "docker" @("compose", "version")).Output -split "`n" | Select-Object -First 1).Trim()
+      } else {
+        $issues.Add("Docker Compose v2 plugin missing")
+      }
+    } else {
+      $issues.Add("Docker Desktop daemon not running")
+    }
+  } else {
+    $issues.Add("Docker Desktop not installed")
+  }
+
+  if (-not $plat.MinVersionOk) {
+    $issues.Add("Windows build $($plat.Build) is below minimum 19041 (Windows 10 2004+)")
+  }
+  if ($ramMb -gt 0 -and $ramMb -lt 1024) {
+    $issues.Add("RAM $ramMb MB below 1024 MB minimum")
+  }
+  if ($freeMb -gt 0 -and $freeMb -lt 2048) {
+    $issues.Add("Disk $freeMb MB below 2048 MB minimum")
+  }
+
+  $sandboxStatus = if (-not $dockerRunning) { "BLOCKED" } elseif (-not $wsl.Available) { "WARN_WSL2_MISSING" } else { "VM_ISOLATED" }
+  $chromiumStatus = if ($ramMb -gt 0 -and $ramMb -lt 1024) { "BLOCKED" } elseif ($ramMb -gt 0 -and $ramMb -lt 4096) { "WARN_LOW_RAM" } else { "FULL" }
+  $ok = ($issues.Count -eq 0)
+
+  if ($Json) {
+    $report = [ordered]@{
+      ok                = $ok
+      noSilentDowngrade = $true
+      platform          = [ordered]@{
+        os            = "windows"
+        caption       = $plat.Caption
+        build         = $plat.Build
+        arch          = $plat.Arch
+        minVersionOk  = $plat.MinVersionOk
+        supportedNote = $plat.SupportedNote
+        wsl2Available = $wsl.Available
+        wsl2Detail    = $wsl.Detail
+      }
+      resources         = [ordered]@{
+        cpuCores   = $cpuCores
+        ramMb      = $ramMb
+        diskFreeMb = $freeMb
+      }
+      docker            = [ordered]@{
+        installed      = $dockerInstalled
+        running        = $dockerRunning
+        composeV2      = $composeV2
+        version        = $dockerVer
+        composeVersion = $composeVer
+      }
+      env               = [ordered]@{
+        path   = $EnvFile
+        exists = (Test-Path $EnvFile)
+      }
+      capabilities      = [ordered]@{
+        osSandbox        = $sandboxStatus
+        chromiumVerifier = $chromiumStatus
+        postgres16       = $dockerRunning
+      }
+      issues            = ($issues -join "; ")
+    }
+    $report | ConvertTo-Json -Depth 4
+  } else {
+    Write-Step "CARMEN System Doctor (Windows)"
+    Write-CapabilityReport
+    Write-Host "    Env File           : exists=$(Test-Path $EnvFile) ($EnvFile)"
+    if ($issues.Count -gt 0) {
+      Write-Err "Doctor found $($issues.Count) blocking issue(s): $($issues -join '; ')"
+      Write-Info "Remediation: winget install -e --id Docker.DockerDesktop && wsl --install"
+    } else {
+      Write-Ok "All required prerequisites are satisfied (no silent downgrade)."
+    }
+  }
+
+  if (-not $ok) { exit 1 }
+}
+
+function Invoke-AdminBootstrap {
+  if ($SkipAdmin) {
+    Write-Info "Skipping admin bootstrap (-SkipAdmin)."
+    return
+  }
+  $email = if (-not [string]::IsNullOrWhiteSpace($AdminEmail)) { $AdminEmail.Trim() } else { [string]$env:ADMIN_EMAIL }
+  $pass = if (-not [string]::IsNullOrWhiteSpace($AdminPassword)) { $AdminPassword } else { [string]$env:ADMIN_PASSWORD }
+  $name = if (-not [string]::IsNullOrWhiteSpace($AdminName)) { $AdminName.Trim() } elseif ($env:ADMIN_NAME) { $env:ADMIN_NAME } else { "Administrator" }
+
+  if ([string]::IsNullOrWhiteSpace($email) -and -not $NonInteractive -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    $email = (Read-Host "`nCreate or promote an initial admin account now? Enter email (blank to skip)").Trim()
+  }
+  if ([string]::IsNullOrWhiteSpace($email)) {
+    Write-Info "No admin email provided. You can create an admin later with: .\carmen.ps1 admin -AdminEmail you@example.com"
+    return
+  }
+  if ([string]::IsNullOrWhiteSpace($pass) -and -not $NonInteractive -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    $sec = Read-Host "Admin password (min 8 chars, hidden input)" -AsSecureString
+    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { $pass = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr) } finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+  }
+  if ([string]::IsNullOrWhiteSpace($pass) -or $pass.Length -lt 8) {
+    Write-Warn "Admin password must be at least 8 characters. Skipping admin creation; run '.\carmen.ps1 admin' later."
+    return
+  }
+
+  Write-Step "Creating or promoting admin account for $email"
+  $rc = Invoke-NativeQuiet "docker" @("compose", "exec", "-T", "-e", "ADMIN_EMAIL=$email", "-e", "ADMIN_PASSWORD=$pass", "-e", "ADMIN_NAME=$name", "app", "./node_modules/.bin/tsx", "scripts/create-admin.ts")
+  $pass = ""
+  if ($rc -ne 0) {
+    Write-Warn "Admin bootstrap returned exit code $rc. Retry with: .\carmen.ps1 admin -AdminEmail $email"
+  } else {
+    Write-Ok "Admin account ready for $email (idempotent)."
+  }
+}
+
+function Invoke-AdminCommand {
+  Test-DockerPrereqs
+  Assert-ValidEnvFile
+  $SkipAdmin = $false
+  $NonInteractive = $false
+  Invoke-AdminBootstrap
+}
+
+function Open-CarmenBrowser([string]$Url) {
+  if ($NoBrowser -or $NonInteractive -or $env:CI -eq "true") { return }
+  try {
+    Start-Process $Url | Out-Null
+  } catch {
+    Write-Warn "Could not open browser automatically. Open $Url manually."
+  }
+}
+
 # ── Commands ──────────────────────────────────────────────────────────────────
 function Invoke-Install {
-  Write-Step "1/6 Checking prerequisites (Docker Desktop, Compose, RAM, disk, network)"
+  Write-Step "1/6 Checking prerequisites (Windows/WSL2/arch, Docker Desktop, Compose, RAM, disk, network)"
   Test-DockerPrereqs
   Test-SystemResources
   Test-NetworkConnectivity
+  Write-CapabilityReport
 
   Write-Step "2/6 Preparing and validating secure environment configuration"
   Initialize-EnvFile
@@ -824,6 +1127,7 @@ function Invoke-Install {
   if (-not (Wait-ServiceHealthy "caddy" 60)) { Stop-WithError "Caddy reverse proxy failed to start." "Check '.\carmen.ps1 logs caddy'." }
   Wait-OptionalProfiles
   Assert-HttpHealth
+  Invoke-AdminBootstrap
 
   $url = Get-AccessUrl
   Write-Host "`n======================================================================" -ForegroundColor Green
@@ -833,12 +1137,15 @@ function Invoke-Install {
   Write-Host "  Env File   : $EnvFile (owner-only ACL; secrets are never printed)"
   Write-Host ""
   Write-Host "  Useful commands:"
+  Write-Host "    .\carmen.ps1 doctor     Inspect platform & capability report"
+  Write-Host "    .\carmen.ps1 admin      Create or promote an admin account"
   Write-Host "    .\carmen.ps1 status     Check service health & URLs"
   Write-Host "    .\carmen.ps1 logs -Follow   Follow live logs"
   Write-Host "    .\carmen.ps1 backup     Create a verified backup"
   Write-Host "    .\carmen.ps1 update     Safely back up, rebuild, migrate & restart"
   Write-Host "    .\carmen.ps1 stop       Stop CARMEN safely"
   Write-Host "======================================================================`n" -ForegroundColor Green
+  Open-CarmenBrowser $url
 }
 
 function Invoke-Start {
@@ -1173,6 +1480,8 @@ function Invoke-Uninstall {
 # ── Dispatch ──────────────────────────────────────────────────────────────────
 switch ($Command.ToLowerInvariant()) {
   "install"   { Invoke-Install }
+  "doctor"    { Invoke-Doctor }
+  "admin"     { Invoke-AdminCommand }
   "start"     { Invoke-Start }
   "stop"      { Invoke-Stop }
   "restart"   { Invoke-Restart }

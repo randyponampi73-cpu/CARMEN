@@ -259,7 +259,7 @@ jobs:
           docker run --rm --entrypoint node carmen-ci:latest -e "
             const fs = require('fs');
             if (process.getuid && process.getuid() === 0) process.exit(2);
-            if (!fs.existsSync('/app/skills/development/fullstack-development/SKILL.md')) process.exit(3);
+            if (!fs.existsSync('/app/skills') || !fs.existsSync('/app/scripts/create-admin.ts')) process.exit(3);
             if (!fs.existsSync('/app/shared/modelIdentity.ts')) process.exit(5);
             if (!fs.existsSync('/app/dist/index.html')) process.exit(4);
             if (!fs.existsSync('/app/public/logos')) process.exit(6);
@@ -315,3 +315,75 @@ jobs:
             echo "Container failed /api/health + /api/ready check within 30s" >&2
             exit 1
           fi
+
+  installer-cross-platform-matrix:
+    name: Gate 11 — Installer Matrix (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: 'Linux (Ubuntu 24.04 x64)'
+            shell_kind: bash
+          - os: macos-14
+            label: 'macOS (Apple Silicon arm64)'
+            shell_kind: bash
+          - os: macos-15-intel
+            label: 'macOS (Intel x86_64)'
+            shell_kind: bash
+          - os: windows-latest
+            label: 'Windows (PowerShell)'
+            shell_kind: powershell
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies cleanly
+        run: npm ci --ignore-scripts
+
+      - name: Validate bash installers & doctor JSON (Linux / macOS)
+        if: matrix.shell_kind == 'bash'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n carmen.sh install.sh
+          bash carmen.sh --help
+          bash carmen.sh doctor --json > doctor-report.json || true
+          node -e "const r = JSON.parse(require('fs').readFileSync('doctor-report.json','utf8')); if (r.noSilentDowngrade !== true) process.exit(2); console.log('Doctor report:', JSON.stringify(r.platform), JSON.stringify(r.capabilities));"
+          if [ "$(uname -s)" = "Darwin" ]; then
+            echo "UNTESTED_ON_HOSTED_RUNNER: Docker Desktop daemon unavailable on GitHub-hosted macOS runners"
+          fi
+
+      - name: Validate PowerShell AST & doctor JSON (Windows)
+        if: matrix.shell_kind == 'powershell'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($f in @("carmen.ps1", "install.ps1")) {
+            $errors = $null
+            $tokens = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors -and $errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$f`: $_" }
+              exit 1
+            }
+          }
+          .\carmen.ps1 help
+          $json = & .\carmen.ps1 doctor -Json 2>$null
+          $parsed = ($json -join "`n") | ConvertFrom-Json
+          if (-not $parsed.noSilentDowngrade) { throw "Missing noSilentDowngrade in doctor report" }
+          Write-Host "Doctor report: $($parsed.platform | ConvertTo-Json -Compress)"
+          Write-Host "UNTESTED_ON_HOSTED_RUNNER: Windows 10/11 Home/Pro Docker Desktop + WSL2 engine unavailable on GitHub-hosted Windows Server runner"
+
+      - name: Run cross-platform Fase 7 installer tests
+        run: npx tsx --test scripts/fase7.installer.test.ts

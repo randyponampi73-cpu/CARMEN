@@ -46,6 +46,15 @@ PURGE_DATA=0
 CONFIRM_PURGE_DATA=0
 LOG_FOLLOW=0
 LOG_TAIL="100"
+DOCKER_BIN="${CARMEN_DOCKER_BIN:-docker}"
+INSTALL_PREREQS=0
+SKIP_ADMIN=0
+NO_BROWSER=0
+NON_INTERACTIVE=0
+DOCTOR_JSON=0
+ADMIN_EMAIL_ARG=""
+ADMIN_PASSWORD_ARG=""
+ADMIN_NAME_ARG=""
 EXTRA_ARGS=()
 
 # ── Formatting helpers ────────────────────────────────────────────────────────
@@ -84,6 +93,8 @@ Usage:
 
 Commands:
   install                     Full automated, idempotent installation (6-stage workflow)
+  doctor                      Inspect OS/distro/arch, Docker, resources & capability report (no silent downgrade)
+  admin                       Create or promote an administrator account idempotently
   start                       Start CARMEN services and wait until healthy
   stop                        Gracefully stop CARMEN services
   restart                     Gracefully restart CARMEN services and verify health
@@ -104,6 +115,14 @@ Options:
   --with-redis                Enable optional Redis profile (distributed rate limiting/quotas)
   --with-pgbouncer            Enable optional PgBouncer connection pooler profile
   --with-remote-runner        Enable optional isolated RemoteRunner profile
+  --install-prereqs           Attempt to install missing Docker prerequisites automatically
+  --admin-email <email>       Admin email for initial bootstrap or 'admin' command
+  --admin-password <pass>     Admin password (min 8 chars; prefer ADMIN_PASSWORD env var)
+  --admin-name <name>         Admin display name (default: Administrator)
+  --skip-admin                Skip interactive admin prompt during install
+  --no-browser                Do not open browser automatically after install
+  --non-interactive           Disable interactive prompts (for CI / headless servers)
+  --json                      Print JSON report for 'doctor' command
   --skip-network-check        Skip outbound registry connectivity check during install
   --skip-resource-check       Skip minimum RAM/disk check during install
   --skip-pull                 Skip 'git pull' during update (rebuild current checkout)
@@ -119,8 +138,10 @@ Options:
 
 Examples:
   ./install.sh
-  ./carmen.sh install --with-redis
-  ./carmen.sh install --domain carmen.example.com
+  ./carmen.sh doctor
+  ./carmen.sh doctor --json
+  ./carmen.sh admin --admin-email admin@example.com
+  ./carmen.sh install --with-redis --non-interactive --skip-admin --no-browser
   ./carmen.sh status
   ./carmen.sh backup
   ./carmen.sh restore ./backups/carmen-backup-20260101-120000 --confirm
@@ -170,6 +191,25 @@ while [ $# -gt 0 ]; do
       WITH_PGBOUNCER=1; shift ;;
     --with-remote-runner)
       WITH_REMOTE_RUNNER=1; shift ;;
+    --install-prereqs)
+      INSTALL_PREREQS=1; shift ;;
+    --admin-email)
+      [ $# -ge 2 ] || die "--admin-email requires an email address."
+      ADMIN_EMAIL_ARG="$2"; shift 2 ;;
+    --admin-password)
+      [ $# -ge 2 ] || die "--admin-password requires a password."
+      ADMIN_PASSWORD_ARG="$2"; shift 2 ;;
+    --admin-name)
+      [ $# -ge 2 ] || die "--admin-name requires a name."
+      ADMIN_NAME_ARG="$2"; shift 2 ;;
+    --skip-admin)
+      SKIP_ADMIN=1; shift ;;
+    --no-browser)
+      NO_BROWSER=1; shift ;;
+    --non-interactive)
+      NON_INTERACTIVE=1; shift ;;
+    --json)
+      DOCTOR_JSON=1; shift ;;
     --skip-network-check)
       SKIP_NETWORK_CHECK=1; shift ;;
     --skip-resource-check)
@@ -871,12 +911,456 @@ wait_for_optional_profiles() {
   fi
 }
 
+# ── Platform Detection, Doctor, Admin & Browser Helpers (Bash 3.2 safe) ───────
+HOST_OS=""
+HOST_DISTRO=""
+HOST_VERSION=""
+HOST_ARCH=""
+HOST_MIN_VERSION_OK="unknown"
+HOST_SUPPORTED_NOTE=""
+HOST_INSTALL_DOCKER_CMD=""
+
+to_lower_ascii() {
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+json_escape() {
+  printf '%s' "$1" | tr '\t\n\r' '   ' | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+detect_host_platform() {
+  local raw_os raw_arch os_release_file raw_id raw_id_like raw_ver major minor
+  raw_os="${CARMEN_UNAME_S:-$(uname -s 2>/dev/null || echo unknown)}"
+  raw_arch="${CARMEN_UNAME_M:-$(uname -m 2>/dev/null || echo unknown)}"
+  os_release_file="${CARMEN_OS_RELEASE_FILE:-/etc/os-release}"
+
+  case "$(to_lower_ascii "$raw_arch")" in
+    x86_64|amd64) HOST_ARCH="x86_64" ;;
+    arm64|aarch64) HOST_ARCH="arm64" ;;
+    *) HOST_ARCH="$raw_arch" ;;
+  esac
+
+  case "$(to_lower_ascii "$raw_os")" in
+    darwin)
+      HOST_OS="macos"
+      HOST_DISTRO="macos"
+      HOST_VERSION="${CARMEN_MACOS_VERSION:-$(sw_vers -productVersion 2>/dev/null || echo unknown)}"
+      HOST_INSTALL_DOCKER_CMD="brew install --cask docker"
+      HOST_SUPPORTED_NOTE="Minimum: macOS 13 (Ventura)+ (${HOST_ARCH}), Docker Desktop 4.25+, Docker Compose v2.20+"
+      major="${HOST_VERSION%%.*}"
+      if printf '%s' "$major" | grep -Eq '^[0-9]+$'; then
+        if [ "$major" -ge 13 ]; then HOST_MIN_VERSION_OK="true"; else HOST_MIN_VERSION_OK="false"; fi
+      else
+        HOST_MIN_VERSION_OK="unknown"
+      fi
+      ;;
+    linux)
+      HOST_OS="linux"
+      raw_id=""
+      raw_id_like=""
+      raw_ver=""
+      if [ -r "$os_release_file" ]; then
+        raw_id="$(grep -E '^ID=' "$os_release_file" | head -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+        raw_id_like="$(grep -E '^ID_LIKE=' "$os_release_file" | head -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+        raw_ver="$(grep -E '^VERSION_ID=' "$os_release_file" | head -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+      fi
+      raw_id="$(to_lower_ascii "$raw_id")"
+      raw_id_like="$(to_lower_ascii "$raw_id_like")"
+      HOST_VERSION="${raw_ver:-rolling}"
+      major="${raw_ver%%.*}"
+      minor=""
+      case "$raw_ver" in
+        *.*) minor="${raw_ver#*.}"; minor="${minor%%.*}" ;;
+      esac
+
+      case "$raw_id" in
+        ubuntu)
+          HOST_DISTRO="ubuntu"
+          HOST_INSTALL_DOCKER_CMD='sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg && curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker "$USER"'
+          HOST_SUPPORTED_NOTE="Minimum: Ubuntu 20.04 LTS+, Docker Engine 24+, Docker Compose v2.20+"
+          if printf '%s' "$major" | grep -Eq '^[0-9]+$' && [ "$major" -ge 20 ]; then
+            HOST_MIN_VERSION_OK="true"
+          elif printf '%s' "$major" | grep -Eq '^[0-9]+$'; then
+            HOST_MIN_VERSION_OK="false"
+          fi
+          ;;
+        debian)
+          HOST_DISTRO="debian"
+          HOST_INSTALL_DOCKER_CMD='sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg && curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker "$USER"'
+          HOST_SUPPORTED_NOTE="Minimum: Debian 11 (Bullseye)+, Docker Engine 24+, Docker Compose v2.20+"
+          if printf '%s' "$major" | grep -Eq '^[0-9]+$' && [ "$major" -ge 11 ]; then
+            HOST_MIN_VERSION_OK="true"
+          elif printf '%s' "$major" | grep -Eq '^[0-9]+$'; then
+            HOST_MIN_VERSION_OK="false"
+          fi
+          ;;
+        fedora)
+          HOST_DISTRO="fedora"
+          HOST_INSTALL_DOCKER_CMD='sudo dnf -y install dnf-plugins-core && sudo dnf config-manager --add-repo https://download.docker.com/linux/fedora/docker-ce.repo && sudo dnf -y install docker-ce docker-ce-cli containerd.io docker-compose-plugin && sudo systemctl enable --now docker && sudo usermod -aG docker "$USER"'
+          HOST_SUPPORTED_NOTE="Minimum: Fedora 39+, Docker Engine 24+, Docker Compose v2.20+"
+          if printf '%s' "$major" | grep -Eq '^[0-9]+$' && [ "$major" -ge 39 ]; then
+            HOST_MIN_VERSION_OK="true"
+          elif printf '%s' "$major" | grep -Eq '^[0-9]+$'; then
+            HOST_MIN_VERSION_OK="false"
+          fi
+          ;;
+        arch|archarm|manjaro|endeavouros)
+          HOST_DISTRO="arch"
+          HOST_INSTALL_DOCKER_CMD='sudo pacman -Sy --noconfirm docker docker-compose && sudo systemctl enable --now docker && sudo usermod -aG docker "$USER"'
+          HOST_SUPPORTED_NOTE="Minimum: Arch Linux (rolling), Docker Engine 24+, Docker Compose v2.20+"
+          HOST_MIN_VERSION_OK="true"
+          ;;
+        *)
+          case " $raw_id_like " in
+            *" debian "*|*" ubuntu "*)
+              HOST_DISTRO="debian"
+              HOST_INSTALL_DOCKER_CMD='sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg && curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker "$USER"'
+              HOST_SUPPORTED_NOTE="Debian/Ubuntu derivative; minimum equivalent Debian 11+ / Ubuntu 20.04+"
+              ;;
+            *" fedora "*|*" rhel "*)
+              HOST_DISTRO="fedora"
+              HOST_INSTALL_DOCKER_CMD='sudo dnf -y install dnf-plugins-core && sudo dnf config-manager --add-repo https://download.docker.com/linux/fedora/docker-ce.repo && sudo dnf -y install docker-ce docker-ce-cli containerd.io docker-compose-plugin && sudo systemctl enable --now docker && sudo usermod -aG docker "$USER"'
+              HOST_SUPPORTED_NOTE="Fedora/RHEL derivative; minimum equivalent Fedora 39+"
+              ;;
+            *" arch "*)
+              HOST_DISTRO="arch"
+              HOST_INSTALL_DOCKER_CMD='sudo pacman -Sy --noconfirm docker docker-compose && sudo systemctl enable --now docker && sudo usermod -aG docker "$USER"'
+              HOST_SUPPORTED_NOTE="Arch derivative; Docker Engine 24+, Docker Compose v2.20+"
+              ;;
+            *)
+              HOST_DISTRO="linux-other"
+              HOST_INSTALL_DOCKER_CMD="curl -fsSL https://get.docker.com | sh"
+              HOST_SUPPORTED_NOTE="Generic Linux (${raw_id:-unknown}); Docker Engine 24+, Docker Compose v2.20+ required"
+              ;;
+          esac
+          ;;
+      esac
+      ;;
+    *)
+      HOST_OS="unknown"
+      HOST_DISTRO="unknown"
+      HOST_VERSION="unknown"
+      HOST_INSTALL_DOCKER_CMD="https://docs.docker.com/get-docker/"
+      HOST_SUPPORTED_NOTE="Supported: Ubuntu 20.04+, Debian 11+, Fedora 39+, Arch Linux, macOS 13+ (Intel/Apple Silicon), Windows 10/11 (use install.ps1)"
+      ;;
+  esac
+}
+
+get_cpu_cores() {
+  if command -v nproc >/dev/null 2>&1; then
+    nproc 2>/dev/null || echo 0
+  elif command -v sysctl >/dev/null 2>&1; then
+    sysctl -n hw.ncpu 2>/dev/null || echo 0
+  else
+    echo 0
+  fi
+}
+
+get_system_ram_mb() {
+  if [ -r /proc/meminfo ]; then
+    local mem_kb
+    mem_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
+    echo $(( ${mem_kb:-0} / 1024 ))
+  elif command -v sysctl >/dev/null 2>&1; then
+    local mem_bytes
+    mem_bytes="$(sysctl -n hw.memsize 2>/dev/null || echo 0)"
+    echo $(( ${mem_bytes:-0} / 1024 / 1024 ))
+  else
+    echo 0
+  fi
+}
+
+get_free_disk_mb() {
+  df -Pm "$SCRIPT_DIR" 2>/dev/null | awk 'NR==2 {print $4}' || echo 0
+}
+
+offer_install_missing_prereq() {
+  local reason="$1"
+  detect_host_platform
+  warn "$reason"
+  info "Detected platform: ${HOST_OS} / ${HOST_DISTRO} ${HOST_VERSION} (${HOST_ARCH})"
+  info "$HOST_SUPPORTED_NOTE"
+  info "Recommended install command:"
+  info "  $HOST_INSTALL_DOCKER_CMD"
+
+  local should_install=0
+  if [ "$INSTALL_PREREQS" -eq 1 ]; then
+    should_install=1
+  elif [ -t 0 ] && [ "$NON_INTERACTIVE" -eq 0 ]; then
+    local reply=""
+    printf "Install missing Docker prerequisites now using the command above? [y/N]: "
+    read -r reply || true
+    case "$(to_lower_ascii "$reply")" in
+      y|yes) should_install=1 ;;
+    esac
+  fi
+
+  if [ "$should_install" -eq 1 ]; then
+    step "Installing missing prerequisites for ${HOST_DISTRO} (${HOST_ARCH})"
+    if [ "$HOST_OS" = "macos" ]; then
+      if command -v brew >/dev/null 2>&1; then
+        brew install --cask docker || die "Homebrew Docker Desktop installation failed." "Download Docker Desktop from https://docs.docker.com/desktop/install/mac-install/ and launch it."
+        ok "Docker Desktop installed. Launch Docker Desktop from Applications, wait until running, then re-run ./install.sh."
+        exit 0
+      else
+        die "Homebrew is not installed on macOS." "Install Homebrew (https://brew.sh) or download Docker Desktop for macOS (${HOST_ARCH}): https://docs.docker.com/desktop/install/mac-install/"
+      fi
+    elif [ "$HOST_DISTRO" = "ubuntu" ] || [ "$HOST_DISTRO" = "debian" ] || [ "$HOST_DISTRO" = "fedora" ] || [ "$HOST_DISTRO" = "arch" ]; then
+      sh -c "$HOST_INSTALL_DOCKER_CMD" || die "Automatic Docker installation failed on ${HOST_DISTRO}." "Run manually: $HOST_INSTALL_DOCKER_CMD"
+    else
+      die "Unsupported automatic installer distro: ${HOST_DISTRO}." "Install Docker manually from https://docs.docker.com/get-docker/ and re-run ./install.sh."
+    fi
+  else
+    die "$reason" "Run: $HOST_INSTALL_DOCKER_CMD (or re-run with --install-prereqs)."
+  fi
+}
+
+print_capability_report() {
+  detect_host_platform
+  local ram_mb cpu_cores disk_mb docker_ok compose_ok sandbox_status sandbox_reason chromium_status chromium_reason skills_status skills_reason
+  ram_mb="$(get_system_ram_mb)"
+  cpu_cores="$(get_cpu_cores)"
+  disk_mb="$(get_free_disk_mb)"
+  docker_ok="no"
+  compose_ok="no"
+  if command -v "$DOCKER_BIN" >/dev/null 2>&1 && "$DOCKER_BIN" info >/dev/null 2>&1; then docker_ok="yes"; fi
+  if [ "$docker_ok" = "yes" ] && "$DOCKER_BIN" compose version >/dev/null 2>&1; then compose_ok="yes"; fi
+
+  if [ "$HOST_OS" = "macos" ]; then
+    sandbox_status="VM_ISOLATED"
+    sandbox_reason="On macOS (${HOST_ARCH}), Linux namespace isolation (unshare/seccomp) runs inside Docker Desktop's Linux VM rather than directly on the host kernel."
+  elif [ "$docker_ok" = "yes" ]; then
+    sandbox_status="FULL"
+    sandbox_reason="Linux Docker Engine supports unshare/seccomp namespace isolation directly."
+  else
+    sandbox_status="BLOCKED"
+    sandbox_reason="Docker Engine/daemon is not available or not running."
+  fi
+
+  if [ "${ram_mb:-0}" -ge 4096 ]; then
+    chromium_status="FULL"
+    chromium_reason="RAM ${ram_mb} MB meets recommended 4 GB+ for Headless Chromium verification."
+  elif [ "${ram_mb:-0}" -ge 1024 ]; then
+    chromium_status="WARN_LOW_RAM"
+    chromium_reason="RAM ${ram_mb} MB is below the recommended 4096 MB; Chromium verifier stays enabled (no silent downgrade) but heavy builds may be slow. Solution: allocate 4 GB+ RAM."
+  else
+    chromium_status="BLOCKED"
+    chromium_reason="RAM ${ram_mb} MB is below the 1024 MB hard floor."
+  fi
+
+  local bdir="" brepo=""
+  if [ -f "$ENV_FILE" ]; then
+    bdir="$(read_env_value CARMEN_BUILTIN_SKILLS_DIR "$ENV_FILE")"
+    brepo="$(read_env_value CARMEN_BUILTIN_SKILLS_REPO_URL "$ENV_FILE")"
+  fi
+  if [ -n "$bdir" ] || [ -n "$brepo" ]; then
+    skills_status="CONFIGURED"
+    skills_reason="Private built-in skills source configured."
+  else
+    skills_status="OPTIONAL_NOT_CONFIGURED"
+    skills_reason="Private CARMEN-skills repo is optional and not configured. Solution: set CARMEN_BUILTIN_SKILLS_DIR or CARMEN_BUILTIN_SKILLS_REPO_URL in .env if you have access."
+  fi
+
+  printf "\n  Capability Report (no silent downgrade):\n"
+  printf "    Platform           : %s / %s %s (%s) — %s CPU, %s MB RAM, %s MB disk free\n" \
+    "$HOST_OS" "$HOST_DISTRO" "$HOST_VERSION" "$HOST_ARCH" "$cpu_cores" "$ram_mb" "$disk_mb"
+  printf "    Minimum Spec       : %s\n" "$HOST_SUPPORTED_NOTE"
+  printf "    Docker & Compose   : docker=%s, compose_v2=%s\n" "$docker_ok" "$compose_ok"
+  printf "    OS Sandbox         : [%s] %s\n" "$sandbox_status" "$sandbox_reason"
+  printf "    Chromium Verifier  : [%s] %s\n" "$chromium_status" "$chromium_reason"
+  printf "    Built-in Skills    : [%s] %s\n" "$skills_status" "$skills_reason"
+}
+
+cmd_doctor() {
+  detect_host_platform
+  local ram_mb cpu_cores disk_mb docker_installed docker_running compose_v2 docker_ver compose_ver env_exists env_perm
+  local issues=0
+  local reasons=""
+
+  ram_mb="$(get_system_ram_mb)"
+  cpu_cores="$(get_cpu_cores)"
+  disk_mb="$(get_free_disk_mb)"
+  docker_installed="false"
+  docker_running="false"
+  compose_v2="false"
+  docker_ver=""
+  compose_ver=""
+
+  if command -v "$DOCKER_BIN" >/dev/null 2>&1; then
+    docker_installed="true"
+    docker_ver="$("$DOCKER_BIN" --version 2>/dev/null | head -n 1 || true)"
+    if "$DOCKER_BIN" info >/dev/null 2>&1; then
+      docker_running="true"
+      if "$DOCKER_BIN" compose version >/dev/null 2>&1; then
+        compose_v2="true"
+        compose_ver="$("$DOCKER_BIN" compose version 2>/dev/null | head -n 1 || true)"
+      else
+        issues=$((issues + 1))
+        reasons="${reasons}Docker Compose v2 plugin missing; "
+      fi
+    else
+      issues=$((issues + 1))
+      reasons="${reasons}Docker daemon not running or permission denied; "
+    fi
+  else
+    issues=$((issues + 1))
+    reasons="${reasons}Docker not installed; "
+  fi
+
+  if [ "${ram_mb:-0}" -gt 0 ] && [ "$ram_mb" -lt 1024 ]; then
+    issues=$((issues + 1))
+    reasons="${reasons}RAM ${ram_mb} MB below 1024 MB minimum; "
+  fi
+  if [ "${disk_mb:-0}" -gt 0 ] && [ "$disk_mb" -lt 2048 ]; then
+    issues=$((issues + 1))
+    reasons="${reasons}Disk ${disk_mb} MB below 2048 MB minimum; "
+  fi
+
+  env_exists="false"
+  env_perm="none"
+  if [ -f "$ENV_FILE" ]; then
+    env_exists="true"
+    if stat -c '%a' "$ENV_FILE" >/dev/null 2>&1; then
+      env_perm="$(stat -c '%a' "$ENV_FILE" 2>/dev/null || echo unknown)"
+    else
+      env_perm="$(stat -f '%Lp' "$ENV_FILE" 2>/dev/null || echo unknown)"
+    fi
+  fi
+
+  local sandbox_status="FULL"
+  local chromium_status="FULL"
+  if [ "$docker_running" != "true" ]; then
+    sandbox_status="BLOCKED"
+  elif [ "$HOST_OS" = "macos" ]; then
+    sandbox_status="VM_ISOLATED"
+  fi
+  if [ "${ram_mb:-0}" -gt 0 ] && [ "$ram_mb" -lt 1024 ]; then
+    chromium_status="BLOCKED"
+  elif [ "${ram_mb:-0}" -gt 0 ] && [ "$ram_mb" -lt 4096 ]; then
+    chromium_status="WARN_LOW_RAM"
+  fi
+
+  local ok_bool="true"
+  if [ "$issues" -gt 0 ]; then ok_bool="false"; fi
+
+  if [ "$DOCTOR_JSON" -eq 1 ]; then
+    printf '{\n'
+    printf '  "ok": %s,\n' "$ok_bool"
+    printf '  "noSilentDowngrade": true,\n'
+    printf '  "platform": {\n'
+    printf '    "os": "%s",\n' "$(json_escape "$HOST_OS")"
+    printf '    "distro": "%s",\n' "$(json_escape "$HOST_DISTRO")"
+    printf '    "version": "%s",\n' "$(json_escape "$HOST_VERSION")"
+    printf '    "arch": "%s",\n' "$(json_escape "$HOST_ARCH")"
+    printf '    "minVersionOk": "%s",\n' "$(json_escape "$HOST_MIN_VERSION_OK")"
+    printf '    "supportedNote": "%s",\n' "$(json_escape "$HOST_SUPPORTED_NOTE")"
+    printf '    "installCommand": "%s"\n' "$(json_escape "$HOST_INSTALL_DOCKER_CMD")"
+    printf '  },\n'
+    printf '  "resources": { "cpuCores": %s, "ramMb": %s, "diskFreeMb": %s },\n' "${cpu_cores:-0}" "${ram_mb:-0}" "${disk_mb:-0}"
+    printf '  "docker": { "installed": %s, "running": %s, "composeV2": %s, "version": "%s", "composeVersion": "%s" },\n' \
+      "$docker_installed" "$docker_running" "$compose_v2" "$(json_escape "$docker_ver")" "$(json_escape "$compose_ver")"
+    printf '  "env": { "path": "%s", "exists": %s, "mode": "%s" },\n' \
+      "$(json_escape "$ENV_FILE")" "$env_exists" "$(json_escape "$env_perm")"
+    printf '  "capabilities": { "osSandbox": "%s", "chromiumVerifier": "%s", "postgres16": %s },\n' \
+      "$sandbox_status" "$chromium_status" "$docker_running"
+    printf '  "issues": "%s"\n' "$(json_escape "$reasons")"
+    printf '}\n'
+  else
+    step "CARMEN System Doctor"
+    print_capability_report
+    printf "    Env File           : exists=%s, mode=%s (%s)\n" "$env_exists" "$env_perm" "$ENV_FILE"
+    if [ "$issues" -gt 0 ]; then
+      err "Doctor found ${issues} blocking issue(s): ${reasons}"
+      info "Remediation: $HOST_INSTALL_DOCKER_CMD"
+    else
+      ok "All required prerequisites are satisfied (no silent downgrade)."
+    fi
+  fi
+
+  if [ "$issues" -gt 0 ]; then
+    exit 1
+  fi
+}
+
+bootstrap_admin_account() {
+  if [ "$SKIP_ADMIN" -eq 1 ]; then
+    info "Skipping admin bootstrap (--skip-admin)."
+    return 0
+  fi
+
+  local email="${ADMIN_EMAIL_ARG:-${ADMIN_EMAIL:-}}"
+  local pass="${ADMIN_PASSWORD_ARG:-${ADMIN_PASSWORD:-}}"
+  local name="${ADMIN_NAME_ARG:-${ADMIN_NAME:-Administrator}}"
+
+  if [ -z "$email" ] && [ -t 0 ] && [ "$NON_INTERACTIVE" -eq 0 ]; then
+    printf "\nCreate or promote an initial admin account now? Enter email (or leave blank to skip): "
+    read -r email || true
+  fi
+  if [ -z "$email" ]; then
+    info "No admin email provided. You can create an admin later with: ./carmen.sh admin --admin-email you@example.com"
+    return 0
+  fi
+  if [ -z "$pass" ] && [ -t 0 ] && [ "$NON_INTERACTIVE" -eq 0 ]; then
+    printf "Admin password (min 8 chars, hidden input): "
+    read -rs pass || true
+    printf "\n"
+  fi
+  if [ "${#pass}" -lt 8 ]; then
+    warn "Admin password must be at least 8 characters. Skipping admin creation; run './carmen.sh admin' later."
+    return 0
+  fi
+
+  step "Creating or promoting admin account for ${email}"
+  compose_cmd exec -T \
+    -e "ADMIN_EMAIL=$email" \
+    -e "ADMIN_PASSWORD=$pass" \
+    -e "ADMIN_NAME=$name" \
+    app ./node_modules/.bin/tsx scripts/create-admin.ts \
+    || warn "Admin bootstrap command failed. You can retry with: ./carmen.sh admin --admin-email ${email}"
+  unset pass
+}
+
+cmd_admin() {
+  check_docker_prereqs
+  validate_env_file
+  SKIP_ADMIN=0
+  NON_INTERACTIVE=0
+  if [ -n "$ADMIN_EMAIL_ARG" ] || [ -n "${ADMIN_EMAIL:-}" ]; then
+    bootstrap_admin_account
+    return 0
+  fi
+  if [ ! -t 0 ]; then
+    die "ADMIN_EMAIL and ADMIN_PASSWORD are required in non-interactive mode." \
+        "Usage: ADMIN_PASSWORD='...' ./carmen.sh admin --admin-email admin@example.com"
+  fi
+  bootstrap_admin_account
+}
+
+open_browser_if_possible() {
+  local url="$1"
+  if [ "$NO_BROWSER" -eq 1 ] || [ "$NON_INTERACTIVE" -eq 1 ] || [ "${CI:-}" = "true" ] || [ -n "${SSH_CONNECTION:-}" ]; then
+    return 0
+  fi
+  detect_host_platform
+  if [ "$HOST_OS" = "macos" ] && command -v open >/dev/null 2>&1; then
+    open "$url" >/dev/null 2>&1 || true
+  elif [ "$HOST_OS" = "linux" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } && command -v xdg-open >/dev/null 2>&1; then
+    xdg-open "$url" >/dev/null 2>&1 &
+  fi
+}
+
 # ── Commands ──────────────────────────────────────────────────────────────────
 cmd_install() {
-  step "1/6 Checking prerequisites (Docker, Compose, RAM, disk, network)"
+  step "1/6 Checking prerequisites (OS/distro/arch, Docker, Compose, RAM, disk, network)"
+  detect_host_platform
+  info "Platform: ${HOST_OS} / ${HOST_DISTRO} ${HOST_VERSION} (${HOST_ARCH})"
+  if ! command -v "$DOCKER_BIN" >/dev/null 2>&1; then
+    offer_install_missing_prereq "Docker is not installed or not on PATH."
+  fi
   check_docker_prereqs
   check_system_resources
   check_network_connectivity
+  print_capability_report
 
   step "2/6 Preparing and validating secure environment configuration"
   prepare_env_file
@@ -908,6 +1392,7 @@ cmd_install() {
   wait_for_service_healthy caddy 60 || die "Caddy reverse proxy failed to start." "Check './carmen.sh logs caddy'."
   wait_for_optional_profiles
   verify_http_health
+  bootstrap_admin_account
 
   local access_url
   access_url="$(get_access_url)"
@@ -917,12 +1402,15 @@ cmd_install() {
   printf "  Access URL : %s%s%s\n" "$C_BOLD" "$access_url" "$C_RESET"
   printf "  Env File   : %s (permissions 0600; secrets are never printed)\n" "$ENV_FILE"
   printf "\n  Useful commands:\n"
+  printf "    ./carmen.sh doctor     Inspect platform & capability report\n"
+  printf "    ./carmen.sh admin      Create or promote an admin account\n"
   printf "    ./carmen.sh status     Check service health & URLs\n"
   printf "    ./carmen.sh logs -f    Follow live logs\n"
   printf "    ./carmen.sh backup     Create a verified backup\n"
   printf "    ./carmen.sh update     Safely back up, rebuild, migrate & restart\n"
   printf "    ./carmen.sh stop       Stop CARMEN safely\n"
   printf "%s======================================================================%s\n\n" "$C_GREEN" "$C_RESET"
+  open_browser_if_possible "$access_url"
 }
 
 cmd_start() {
@@ -1258,6 +1746,8 @@ cmd_uninstall() {
 # ── Dispatch ──────────────────────────────────────────────────────────────────
 case "$COMMAND" in
   install)   cmd_install ;;
+  doctor)    cmd_doctor ;;
+  admin)     cmd_admin ;;
   start)     cmd_start ;;
   stop)      cmd_stop ;;
   restart)   cmd_restart ;;
