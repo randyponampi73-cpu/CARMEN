@@ -651,6 +651,17 @@ export const POSTGRES_MIGRATIONS: DbMigration[] = [
       ALTER TABLE projects DROP COLUMN IF EXISTS max_turn_cost_usd;
     `,
   },
+  {
+    version: '023_dark_only_theme_migration',
+    name: 'Migrate all users to dark-only theme',
+    upSql: `
+      UPDATE users SET theme = 'dark' WHERE theme IS DISTINCT FROM 'dark';
+      ALTER TABLE users ALTER COLUMN theme SET DEFAULT 'dark';
+    `,
+    downSql: `
+      SELECT 1;
+    `,
+  },
 ];
 
 export async function runPostgresMigrations(

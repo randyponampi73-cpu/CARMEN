@@ -2,52 +2,52 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   CARMEN Design System Tokens — Dark Glass, Silver Glass & Maroon
+   CARMEN Design System Tokens — Solid Dark-Only Surfaces & Default Palette
    ============================================================================ */
 :root {
-  /* Surface Hierarchy (Light Silver Glass) */
-  --bg: #F4F5F8;
-  --surface: rgba(255, 255, 255, 0.86);
-  --surface-2: rgba(224, 230, 240, 0.62);
-  --surface-elevated: rgba(255, 255, 255, 0.94);
-  --surface-hover: rgba(212, 220, 234, 0.72);
-  --glass-silver: rgba(218, 225, 238, 0.56);
-  --glass-highlight: rgba(255, 255, 255, 0.78);
-  --glass-blur: 12px;
-  --glass-blur-sm: 8px;
+  /* Surface Hierarchy (Solid Dark, Zero Glassmorphism) */
+  --bg: #0A0B0F;
+  --surface: #13151C;
+  --surface-2: #1A1E28;
+  --surface-elevated: #171A23;
+  --surface-hover: #232836;
 
-  /* Borders */
-  --border: rgba(15, 23, 42, 0.11);
-  --border-strong: rgba(15, 23, 42, 0.22);
+  /* Crisp Thin Hairline Borders */
+  --border: #252A36;
+  --border-strong: #343B4D;
 
-  /* Typography */
-  --text: #10131A;
-  --text-muted: #4A5366;
+  /* Typography (WCAG 2.2 AA verified on solid dark surfaces) */
+  --text: #F2F4F8;
+  --text-muted: #A4AEBF;
 
-  /* Brand Accent — Deep Architectural Maroon */
-  --color-maroon: #7F1A30;
-  --color-maroon-dim: #681326;
-  --color-maroon-glow: rgba(127, 26, 48, 0.14);
-  --accent: #7F1A30;
-  --accent-text: #78182D;
-  --accent-hover: #681326;
-  --accent-soft: color-mix(in oklab, var(--accent) 11%, transparent);
-  --accent-border: color-mix(in oklab, var(--accent) 30%, transparent);
+  /* Brand Accent — Deep Architectural Maroon (default preserved) */
+  --color-maroon: #8F1D36;
+  --color-maroon-dim: #73162B;
+  --accent: #8F1D36;
+  --accent-text: #F07D95;
+  --accent-hover: #A52440;
+  --accent-soft: #2A141C;
+  --accent-border: #5E1A2A;
 
-  /* Semantic Status Tokens */
-  --success: #1B7447;
-  --success-text: #145D38;
-  --success-soft: rgba(27, 116, 71, 0.10);
-  --warning: #A66E10;
-  --warning-text: #7D5208;
-  --warning-soft: rgba(166, 110, 16, 0.11);
-  --error: #C5282D;
-  --error-text: #A81F24;
-  --error-fill: #A81F24;
-  --error-soft: rgba(197, 40, 45, 0.10);
-  --info: #2563EB;
-  --info-text: #1D4ED8;
-  --info-soft: rgba(37, 99, 235, 0.10);
+  /* Semantic Status Tokens (Solid Dark Soft Backgrounds) */
+  --success: #34A466;
+  --success-text: #56CF8B;
+  --success-soft: #10261C;
+  --warning: #D89E36;
+  --warning-text: #F0C065;
+  --warning-soft: #292011;
+  --error: #E5484D;
+  --error-text: #F98589;
+  --error-fill: #B92831;
+  --error-soft: #2C1417;
+  --info: #3B82F6;
+  --info-text: #79B4FF;
+  --info-soft: #122038;
+
+  /* Scrollbar Tokens (WCAG 1.4.11 >= 3:1 non-text contrast vs #0A0B0F & #13151C) */
+  --scrollbar-thumb: #596378;
+  --scrollbar-thumb-hover: #6E7A94;
+  --scrollbar-track: #0A0B0F;
 
   /* Radius Scale */
   --radius-xs: 4px;
@@ -56,65 +56,11 @@
   --radius-lg: 12px;
   --radius-xl: 16px;
 
-  /* Elevation Shadows */
-  --shadow-xs: 0 1px 2px rgba(15, 19, 26, 0.05), inset 0 1px 0 var(--glass-highlight);
-  --shadow-sm: 0 4px 12px rgba(15, 19, 26, 0.07), inset 0 1px 0 var(--glass-highlight);
-  --shadow-md: 0 10px 24px rgba(15, 19, 26, 0.09), inset 0 1px 0 var(--glass-highlight);
-  --shadow-float: 0 18px 40px rgba(15, 19, 26, 0.14), inset 0 1px 0 var(--glass-highlight);
-
-  color-scheme: light;
-}
-
-.dark {
-  /* Surface Hierarchy — Dominant Dark Glass & Silver Glass */
-  --bg: #0A0B0F;
-  --surface: rgba(19, 21, 28, 0.78);
-  --surface-2: rgba(196, 206, 222, 0.09);
-  --surface-elevated: rgba(24, 27, 36, 0.88);
-  --surface-hover: rgba(206, 216, 234, 0.14);
-  --glass-silver: rgba(208, 218, 234, 0.10);
-  --glass-highlight: rgba(235, 242, 255, 0.10);
-  --glass-blur: 12px;
-  --glass-blur-sm: 8px;
-
-  /* Crisp Metallic Silver Borders */
-  --border: rgba(216, 224, 238, 0.12);
-  --border-strong: rgba(216, 226, 240, 0.22);
-
-  /* Typography (WCAG AA verified over composited dark glass & silver glass) */
-  --text: #F2F4F8;
-  --text-muted: #A4AEBF;
-
-  /* Brand Accent — Deep Architectural Maroon */
-  --color-maroon: #8F1D36;
-  --color-maroon-dim: #73162B;
-  --color-maroon-glow: rgba(143, 29, 54, 0.24);
-  --accent: #8F1D36;
-  --accent-text: #F07D95;
-  --accent-hover: #A52440;
-  --accent-soft: color-mix(in oklab, var(--accent) 22%, transparent);
-  --accent-border: color-mix(in oklab, var(--accent) 44%, transparent);
-
-  /* Semantic Status Tokens */
-  --success: #34A466;
-  --success-text: #56CF8B;
-  --success-soft: rgba(52, 164, 102, 0.15);
-  --warning: #D89E36;
-  --warning-text: #F0C065;
-  --warning-soft: rgba(216, 158, 54, 0.15);
-  --error: #E5484D;
-  --error-text: #F98589;
-  --error-fill: #B92831;
-  --error-soft: rgba(229, 72, 77, 0.16);
-  --info: #3B82F6;
-  --info-text: #79B4FF;
-  --info-soft: rgba(59, 130, 246, 0.15);
-
-  /* Elevation Shadows with Specular Top Edge */
-  --shadow-xs: 0 2px 6px rgba(0, 0, 0, 0.34), inset 0 1px 0 var(--glass-highlight);
-  --shadow-sm: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--glass-highlight);
-  --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.50), inset 0 1px 0 var(--glass-highlight);
-  --shadow-float: 0 22px 48px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(235, 242, 255, 0.14);
+  /* Elevation Shadows (Clean Dark Depth, No Glass Highlight) */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.44);
+  --shadow-md: 0 10px 24px rgba(0, 0, 0, 0.52);
+  --shadow-float: 0 18px 40px rgba(0, 0, 0, 0.62);
 
   color-scheme: dark;
 }
@@ -123,6 +69,8 @@
   html {
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+    background-color: var(--bg);
+    color: var(--text);
   }
 
   html, body {
@@ -133,14 +81,6 @@
     color: var(--text);
     overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
-  }
-
-  .dark body {
-    background-image:
-      radial-gradient(ellipse 68% 42% at 50% -6%, var(--color-maroon-glow), transparent 68%),
-      radial-gradient(ellipse 46% 34% at 88% 12%, rgba(208, 218, 234, 0.06), transparent 65%),
-      radial-gradient(ellipse 42% 32% at 12% 88%, color-mix(in oklab, var(--color-maroon) 10%, transparent), transparent 68%);
-    background-attachment: fixed;
   }
 
   code, pre, kbd, .font-mono {
@@ -157,56 +97,59 @@
     touch-action: manipulation;
   }
 
+  button:not(.monaco-editor button), [role="tab"] {
+    min-height: 32px;
+  }
+
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 }
 
-/* Performance-bounded glass surfaces (max 12px blur on panels, 8px on secondary silver controls) */
-.carmen-glass {
-  background-color: var(--surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(125%);
-  backdrop-filter: blur(var(--glass-blur)) saturate(125%);
-  box-shadow: var(--shadow-xs);
+/* Consistent Thin Scrollbars (Standard CSS + @supports fallback for legacy WebKit) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-.carmen-glass-bar {
-  background-color: var(--surface-elevated);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(130%);
-  backdrop-filter: blur(var(--glass-blur)) saturate(130%);
-  box-shadow: inset 0 -1px 0 var(--border), inset 0 1px 0 var(--glass-highlight);
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 3px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
 }
 
-.carmen-glass-silver {
-  background-color: var(--glass-silver);
-  border-color: var(--border-strong);
-  -webkit-backdrop-filter: blur(var(--glass-blur-sm)) saturate(118%);
-  backdrop-filter: blur(var(--glass-blur-sm)) saturate(118%);
-  box-shadow: inset 0 1px 0 var(--glass-highlight);
+/* Subtle no-scrollbar utility for horizontal filter rails */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root {
-    --surface: #FFFFFF;
-    --surface-2: #ECEFF5;
-    --surface-elevated: #FFFFFF;
-    --glass-silver: #E6EAF2;
-  }
-
-  .dark {
-    --surface: #13151C;
-    --surface-2: #222630;
-    --surface-elevated: #181B24;
-    --glass-silver: #252A36;
-  }
-
-  .carmen-glass,
-  .carmen-glass-bar,
-  .carmen-glass-silver {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+/* Defer layout/paint for off-fold list items */
+.carmen-deferred-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 120px;
 }
 
 @keyframes carmenFadeIn {
@@ -229,6 +172,7 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -246,72 +190,8 @@
   padding-right: env(safe-area-inset-right, 0px);
 }
 
-/* Scrollbar refinement matching hairline aesthetic */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--border-strong);
-}
-
 .tabular-nums {
   font-variant-numeric: tabular-nums;
-}
-
-/* Subtle no-scrollbar utility for horizontal filter rails */
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
-/* Subtle architectural maroon + silver ambient header accent */
-.carmen-hero-glow {
-  background-image:
-    radial-gradient(ellipse 72% 46% at 50% -4%, var(--color-maroon-glow), transparent 72%),
-    radial-gradient(ellipse 42% 32% at 84% 10%, var(--glass-silver), transparent 70%);
-}
-
-/* Lightweight inline SVG fractal-noise grain overlay strictly on the background layer */
-.carmen-grain {
-  position: relative;
-  isolation: isolate;
-}
-
-.carmen-grain::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0.026;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 180px 180px;
-}
-
-.dark .carmen-grain::before {
-  opacity: 0.042;
-  mix-blend-mode: overlay;
-}
-
-@media (forced-colors: active) {
-  .carmen-grain::before {
-    display: none;
-  }
 }
 
 /* Bento dashboard layout — single column on mobile, asymmetric multi-span Bento on tablet & desktop */
@@ -436,5 +316,3 @@
     color: var(--accent-text) !important;
   }
 }
-
-

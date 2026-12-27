@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="id">
+<html lang="id" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -16,21 +16,20 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('carmen_theme');
-          var useDark = saved !== 'light';
-          document.documentElement.classList.toggle('dark', Boolean(useDark));
+          localStorage.removeItem('carmen_theme');
+          document.documentElement.classList.add('dark');
           var themeMeta = document.querySelector('meta[name="theme-color"]');
-          if (themeMeta) themeMeta.setAttribute('content', useDark ? '#0A0B0F' : '#F4F5F8');
+          if (themeMeta) themeMeta.setAttribute('content', '#0A0B0F');
           var accentId = localStorage.getItem('carmen_accent');
           var accents = {
-            crimson: { light: ['#7F1A30', '#78182D', '#681326'], dark: ['#8F1D36', '#F07D95', '#A52440'] },
-            cobalt: { light: ['#1D4ED8', '#1D4ED8', '#1E40AF'], dark: ['#2563EB', '#60A5FA', '#1D4ED8'] },
-            emerald: { light: ['#15803D', '#166534', '#166534'], dark: ['#15803D', '#4ADE80', '#166534'] },
-            amber: { light: ['#B45309', '#92400E', '#92400E'], dark: ['#B45309', '#FBBF24', '#92400E'] },
-            indigo: { light: ['#4338CA', '#4338CA', '#3730A3'], dark: ['#4F46E5', '#818CF8', '#4338CA'] }
+            crimson: ['#8F1D36', '#F07D95', '#A52440'],
+            cobalt: ['#2563EB', '#60A5FA', '#1D4ED8'],
+            emerald: ['#15803D', '#4ADE80', '#166534'],
+            amber: ['#B45309', '#FBBF24', '#92400E'],
+            indigo: ['#4F46E5', '#818CF8', '#4338CA']
           };
           if (accentId && accents[accentId]) {
-            var pal = useDark ? accents[accentId].dark : accents[accentId].light;
+            var pal = accents[accentId];
             document.documentElement.style.setProperty('--accent', pal[0]);
             document.documentElement.style.setProperty('--accent-text', pal[1]);
             document.documentElement.style.setProperty('--accent-hover', pal[2]);
@@ -41,7 +40,7 @@
       })();
     </script>
   </head>
-  <body class="carmen-grain bg-[var(--bg)] text-[var(--text)] antialiased selection:bg-[var(--accent)] selection:text-white">
+  <body class="bg-[var(--bg)] text-[var(--text)] antialiased selection:bg-[var(--accent)] selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

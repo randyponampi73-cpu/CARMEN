@@ -549,7 +549,7 @@ function ProviderKeyModalContent({
                   className={`h-7 px-2.5 rounded-[var(--radius-sm)] border text-[12px] font-medium cursor-pointer ${
                     selected
                       ? 'border-[var(--accent)] bg-[var(--surface)] text-[var(--text)]'
-                      : 'border-[var(--border-strong)] bg-[var(--surface)]/60 text-[var(--text-muted)] hover:text-[var(--text)]'
+                      : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   {preset.name}
@@ -562,7 +562,7 @@ function ProviderKeyModalContent({
               className={`h-7 px-2.5 rounded-[var(--radius-sm)] border text-[12px] font-medium cursor-pointer ${
                 activePresetId === null
                   ? 'border-[var(--accent)] bg-[var(--surface)] text-[var(--text)]'
-                  : 'border-[var(--border-strong)] bg-[var(--surface)]/60 text-[var(--text-muted)] hover:text-[var(--text)]'
+                  : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
               }`}
             >
               {locale === 'id' ? 'Kustom Lainnya' : 'Other Custom'}
@@ -671,7 +671,7 @@ function ProviderKeyModalContent({
             />
             <p className="mt-1 text-[11px] text-[var(--text-muted)]">{t.localCorsHint}</p>
             {formProvider === 'ollama' && (
-              <details className="mt-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)]/60 px-3 py-2">
+              <details className="mt-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
                 <summary className="cursor-pointer text-[12px] font-medium text-[var(--text)] select-none">
                   {locale === 'id'
                     ? 'Parameter Model Ollama (Opsional — Tanpa Batas CARMEN)'

@@ -158,7 +158,7 @@ export function SettingsView({
   }
 
   return (
-    <main className="flex-1 overflow-y-auto carmen-hero-glow px-4 sm:px-8 pt-6 pb-24 sm:py-8">
+    <main className="flex-1 overflow-y-auto px-4 sm:px-8 pt-6 pb-24 sm:py-8">
       <div className="mx-auto max-w-[1080px] space-y-6 carmen-fade-in">
         <HostSandboxBanner freeSandbox={freeSandboxStatus} />
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -166,7 +166,7 @@ export function SettingsView({
           <div
             role="tablist"
             aria-label={t.settingsTabsAria}
-            className="flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] carmen-glass-silver p-1 shadow-[var(--shadow-xs)] overflow-x-auto max-w-full"
+            className="flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-1 shadow-[var(--shadow-xs)] overflow-x-auto max-w-full"
           >
             {tabs.map(([id, label], idx) => (
               <button

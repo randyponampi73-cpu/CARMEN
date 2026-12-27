@@ -23,7 +23,7 @@ export function WorkspaceMobileNav({ locale, activeTab, onSelectTab }: Workspace
   return (
     <nav
       aria-label={t.mobileNavAria}
-      className="border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-sm grid grid-cols-5 shrink-0 pb-safe"
+      className="border-t border-[var(--border)] bg-[var(--surface)] grid grid-cols-5 shrink-0 pb-safe"
     >
       {items.map(([id, Icon, label]) => {
         const active = activeTab === id;

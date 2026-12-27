@@ -1280,7 +1280,7 @@ test('Auth register preserves locale/theme, skills/projects reject type confusio
   assert.equal(goodReg.status, 201);
   const regUser = goodReg.json.user as { locale: string; theme: string };
   assert.equal(regUser.locale, 'en');
-  assert.equal(regUser.theme, 'light');
+  assert.equal(regUser.theme, 'dark');
   const token = goodReg.cookieToken;
 
   // JSON array body should be normalized to {} -> 400 validation error (never 500 TypeError)

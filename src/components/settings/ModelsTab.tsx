@@ -207,7 +207,7 @@ export function ModelsTab({
       <Card padding="none" className="hidden sm:block overflow-x-auto">
         <table aria-label={t.modelCatalogAria} className="w-full text-left border-collapse text-[13px]">
           <thead>
-            <tr className="border-b border-[var(--border)] bg-[var(--surface-2)]/50 text-[12px] text-[var(--text-muted)]">
+            <tr className="border-b border-[var(--border)] bg-[var(--surface-2)] text-[12px] text-[var(--text-muted)]">
               <th scope="col" className="py-2.5 px-4 font-medium">Model</th>
               <th scope="col" className="py-2.5 px-3 font-medium">Creator</th>
               <th scope="col" className="py-2.5 px-3 font-medium">Provider</th>
@@ -234,7 +234,7 @@ export function ModelsTab({
                     modelName: m.name,
                   });
                 return (
-                  <tr key={`${m.providerKeyId}::${m.id}`} className="hover:bg-[var(--surface-2)]/70 transition-colors">
+                  <tr key={`${m.providerKeyId}::${m.id}`} className="hover:bg-[var(--surface-2)] transition-colors">
                     <td className="py-2.5 px-4">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span className="w-7 h-7 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-center shrink-0">

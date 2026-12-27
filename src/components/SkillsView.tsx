@@ -483,7 +483,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
   }
 
   return (
-    <main className="flex-1 w-full carmen-hero-glow overflow-y-auto">
+    <main className="flex-1 w-full overflow-y-auto">
       <div className="w-full max-w-[1160px] mx-auto px-4 sm:px-6 pt-6 pb-24 sm:py-6 space-y-5 carmen-fade-in">
       {/* Top Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-[var(--border)] pb-4">
@@ -507,7 +507,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="h-10 sm:h-8 px-3 rounded-[6px] border border-[var(--border-strong)] carmen-glass-silver hover:bg-[var(--surface-hover)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="h-10 sm:h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
             <span>{t.skillsImportZip}</span>
@@ -525,15 +525,15 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
 
       {/* Concise Metric Strip */}
       <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-        <div className="rounded-[var(--radius-lg)] border border-[var(--border)] carmen-glass px-3 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-0.5 sm:gap-2 min-w-0">
+        <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] px-3 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-0.5 sm:gap-2 min-w-0">
           <span className="text-[11px] sm:text-[12px] text-[var(--text-muted)] capitalize truncate">{t.skillsRegisteredCount}</span>
           <span className="text-[18px] sm:text-[20px] font-semibold font-mono tabular-nums text-[var(--text)]">{skills.length}</span>
         </div>
-        <div className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] carmen-glass-silver px-3 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-0.5 sm:gap-2 min-w-0">
+        <div className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-0.5 sm:gap-2 min-w-0">
           <span className="text-[11px] sm:text-[12px] text-[var(--text-muted)] capitalize truncate">{t.skillsEnabledCount}</span>
           <span className="text-[18px] sm:text-[20px] font-semibold font-mono tabular-nums text-[var(--success-text)]">{enabledCount}</span>
         </div>
-        <div className="rounded-[var(--radius-lg)] border border-[var(--border)] carmen-glass px-3 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-0.5 sm:gap-2 min-w-0">
+        <div className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] px-3 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-baseline justify-between gap-0.5 sm:gap-2 min-w-0">
           <span className="text-[11px] sm:text-[12px] text-[var(--text-muted)] capitalize truncate">{t.skillsToolsCount}</span>
           <span className="text-[18px] sm:text-[20px] font-semibold font-mono tabular-nums text-[var(--accent-text)]">{tools.length}</span>
         </div>
@@ -572,7 +572,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
       {error && (
         <div
           role="alert"
-          className="rounded-[var(--radius-lg)] border border-[var(--error)] carmen-glass px-3.5 py-2.5 text-[13px] text-[var(--error-text)] flex items-start gap-2"
+          className="rounded-[var(--radius-lg)] border border-[var(--error)] bg-[var(--surface)] px-3.5 py-2.5 text-[13px] text-[var(--error-text)] flex items-start gap-2"
         >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
           <span>{error}</span>
@@ -580,7 +580,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
       )}
 
       {notice && (
-        <div className="rounded-[var(--radius-lg)] border border-[var(--success)] carmen-glass px-3.5 py-2.5 text-[13px] text-[var(--success-text)] flex items-start gap-2">
+        <div className="rounded-[var(--radius-lg)] border border-[var(--success)] bg-[var(--surface)] px-3.5 py-2.5 text-[13px] text-[var(--success-text)] flex items-start gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
           <span>{notice}</span>
         </div>
@@ -599,7 +599,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={t.skillsSearchPlaceholder}
                   aria-label={t.skillsSearchPlaceholder}
-                  className="w-full h-10 sm:h-9 pl-8 pr-3 rounded-[6px] border border-[var(--border-strong)] carmen-glass-silver text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  className="w-full h-10 sm:h-9 pl-8 pr-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
               </div>
 
@@ -638,10 +638,10 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
               <button
                 type="button"
                 onClick={() => setCategoryFilter('all')}
-                className={`h-8 sm:h-7 px-2.5 rounded-[6px] text-[12px] font-medium whitespace-nowrap cursor-pointer border ${
+                className={`h-8 sm:h-8 px-2.5 rounded-[6px] text-[12px] font-medium whitespace-nowrap cursor-pointer border ${
                   categoryFilter === 'all'
                     ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                    : 'border-[var(--border)] carmen-glass-silver text-[var(--text-muted)] hover:text-[var(--text)]'
+                    : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
                 {t.skillsCategoryAll}
@@ -651,10 +651,10 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className={`h-8 sm:h-7 px-2.5 rounded-[6px] text-[12px] font-medium capitalize whitespace-nowrap cursor-pointer border ${
+                  className={`h-8 sm:h-8 px-2.5 rounded-[6px] text-[12px] font-medium capitalize whitespace-nowrap cursor-pointer border ${
                     categoryFilter === cat
                       ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                      : 'border-[var(--border)] carmen-glass-silver text-[var(--text-muted)] hover:text-[var(--text)]'
+                      : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   {cat}
@@ -669,19 +669,19 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
           </div>
 
           {loading ? (
-            <div className="rounded-[var(--radius-xl)] border border-[var(--border)] carmen-glass divide-y divide-[var(--border)] animate-pulse">
+            <div className="rounded-[var(--radius-xl)] border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)] animate-pulse">
               {[1, 2, 3, 4].map((row) => (
                 <div key={row} className="p-4 flex items-center justify-between gap-4">
                   <div className="space-y-2 flex-1">
                     <div className="h-4 w-44 rounded bg-[var(--surface-2)]" />
                     <div className="h-3 w-3/4 rounded bg-[var(--surface-2)]" />
                   </div>
-                  <div className="h-7 w-24 rounded bg-[var(--surface-2)]" />
+                  <div className="h-8 w-24 rounded bg-[var(--surface-2)]" />
                 </div>
               ))}
             </div>
           ) : filteredSkills.length === 0 ? (
-            <div className="rounded-[var(--radius-xl)] border border-[var(--border)] carmen-glass p-8 text-center space-y-2">
+            <div className="rounded-[var(--radius-xl)] border border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-2">
               <div className="text-[14px] font-medium text-[var(--text)]">
                 {!isAdmin && skills.length === 0 ? t.skillsUserEmptyTitle : t.skillsEmptyTitle}
               </div>
@@ -690,15 +690,15 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
               </div>
             </div>
           ) : (
-            <div className="rounded-[var(--radius-xl)] border border-[var(--border)] carmen-glass divide-y divide-[var(--border)]">
-              {filteredSkills.map((skill) => {
+            <div className="rounded-[var(--radius-xl)] border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)]">
+              {filteredSkills.map((skill, idx) => {
                 const needsApproval = skill.trustLevel === 'UNTRUSTED' || skill.trustLevel === 'DRAFT';
                 const quality = skill.manifest.quality;
                 const frameworks = skill.manifest.frameworks || [];
                 return (
                   <div
                     key={skill.id}
-                    className="p-3.5 sm:px-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[var(--surface-hover)]"
+                    className={`p-3.5 sm:px-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[var(--surface-hover)] ${idx >= 8 ? 'carmen-deferred-item' : ''}`}
                   >
                     <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -741,7 +741,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                         <button
                           type="button"
                           onClick={() => openPermissionModal(skill)}
-                          className="h-7 px-2.5 rounded-[6px] border border-[var(--warning)] bg-[var(--surface-2)] text-[12px] font-medium text-[var(--warning-text)] flex items-center gap-1 cursor-pointer"
+                          className="h-8 px-2.5 rounded-[6px] border border-[var(--warning)] bg-[var(--surface-2)] text-[12px] font-medium text-[var(--warning-text)] flex items-center gap-1 cursor-pointer"
                         >
                           <ShieldAlert className="w-3.5 h-3.5" strokeWidth={1.5} />
                           <span>{t.skillsApproveBtn}</span>
@@ -750,7 +750,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                       <button
                         type="button"
                         onClick={() => void handleInspect(skill.id)}
-                        className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[12px] text-[var(--text)] flex items-center gap-1 cursor-pointer"
+                        className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[12px] text-[var(--text)] flex items-center gap-1 cursor-pointer"
                       >
                         <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
                         <span>{t.skillsInspectBtn}</span>
@@ -767,7 +767,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                         }}
                         aria-label={`${t.skillsExportBtn} ${skill.slug}`}
                         title={t.skillsExportBtn}
-                        className="h-7 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center cursor-pointer"
+                        className="h-8 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </button>
@@ -777,7 +777,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                           onClick={() => setDeleteTarget(skill)}
                           aria-label={`${t.delete} ${skill.slug}`}
                           title={t.delete}
-                          className="h-7 px-2 rounded-[6px] border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--error-text)] hover:border-[var(--error)] flex items-center cursor-pointer"
+                          className="h-8 px-2 rounded-[6px] border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--error-text)] hover:border-[var(--error)] flex items-center cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                         </button>
@@ -787,7 +787,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                         disabled={busySkillId === skill.id}
                         title={isAdmin && skill.source === 'builtin' ? t.skillsGlobalToggleHint : undefined}
                         onClick={() => void handleToggleEnabled(skill)}
-                        className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium min-w-[84px] flex items-center justify-center cursor-pointer border ${
+                        className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium min-w-[84px] flex items-center justify-center cursor-pointer border ${
                           skill.enabled
                             ? 'border-[var(--success)] bg-[var(--surface-2)] text-[var(--success-text)]'
                             : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -966,7 +966,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                       setError(err instanceof Error ? err.message : 'Gagal memuat katalog marketplace skill.')
                     );
                 }}
-                className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)] flex items-center gap-1 cursor-pointer shrink-0"
+                className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)] flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>{t.refreshModels}</span>
@@ -1033,7 +1033,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
                 {filteredMarketplaceItems.map((item) => (
-                  <tr key={item.slug} className="hover:bg-[var(--surface-2)]/50">
+                  <tr key={item.slug} className="hover:bg-[var(--surface-2)]">
                     <td className="py-2.5 px-3.5">
                       <div className="font-mono text-[12px] font-semibold text-[var(--text)]">{item.slug}</div>
                       <div className="text-[12px] text-[var(--text-muted)] line-clamp-1">{item.description}</div>
@@ -1056,7 +1056,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                         <button
                           type="button"
                           onClick={() => void handleInspect(item.slug)}
-                          className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] text-[var(--text)] cursor-pointer"
+                          className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] text-[var(--text)] cursor-pointer"
                         >
                           {t.skillsInspectBtn}
                         </button>
@@ -1183,7 +1183,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                   <button
                     type="button"
                     onClick={() => setEditingMd((e) => !e)}
-                    className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] text-[var(--text)] cursor-pointer"
+                    className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] text-[var(--text)] cursor-pointer"
                   >
                     {editingMd ? t.cancel : 'Edit SKILL.md'}
                   </button>
@@ -1192,7 +1192,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                   type="button"
                   disabled={savingMd || inspectLoading}
                   onClick={() => setInspectOpen(false)}
-                  className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] text-[var(--text)] disabled:opacity-50 cursor-pointer"
+                  className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] text-[var(--text)] disabled:opacity-50 cursor-pointer"
                 >
                   {t.close}
                 </button>
@@ -1210,7 +1210,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
             )}
 
             {/* Deterministic Quality, Provenance, Frameworks & Relations */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[12px] rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)]/60 p-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[12px] rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] p-3">
               <div>
                 <span className="text-[var(--text-muted)]">Quality: </span>
                 <span className="font-mono text-[var(--text)]">

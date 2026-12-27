@@ -1,9 +1,9 @@
-import { AlertCircle, CheckCircle2, ExternalLink, Globe, KeyRound, Loader2, LogOut, Moon, Sun } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, Globe, KeyRound, Loader2, LogOut } from 'lucide-react';
 import { useId, useState } from 'react';
 import { COPY, getVisibleProviderCatalogMeta, PROVIDER_KEY_PLACEHOLDERS } from '../i18n';
 import { ApiError, api } from '../lib/api';
 import { isLoginChallengePayload, solveLoginChallenge } from '../lib/loginChallenge';
-import type { Locale, ModelTier, ProviderType, ThemeMode, UserProfile } from '../types';
+import type { Locale, ModelTier, ProviderType, UserProfile } from '../types';
 import { CarmenBrandMark } from './AppHeader';
 import { CustomSelect } from './CustomSelect';
 
@@ -27,13 +27,11 @@ function saveRememberedEmail(email: string): void {
 
 interface AuthViewProps {
   locale: Locale;
-  theme: ThemeMode;
   demoEnabled: boolean;
   emailEnabled: boolean;
   passwordResetEmailEnabled?: boolean;
   initialNotice?: string | null;
   onToggleLocale: () => void;
-  onToggleTheme: () => void;
   onAuthenticated: (user: UserProfile, showOnboarding: boolean) => void | Promise<void>;
 }
 
@@ -61,13 +59,11 @@ function readInitialResetToken(): string {
 
 export function AuthView({
   locale,
-  theme,
   demoEnabled,
   emailEnabled,
   passwordResetEmailEnabled = false,
   initialNotice,
   onToggleLocale,
-  onToggleTheme,
   onAuthenticated,
 }: AuthViewProps) {
   const t = COPY[locale];
@@ -247,8 +243,8 @@ export function AuthView({
   }
 
   return (
-    <div className="min-h-dvh bg-transparent text-[var(--text)] flex flex-col items-center justify-center px-3 sm:px-4 py-6 sm:py-8 pt-safe pb-safe carmen-hero-glow">
-      <div className="w-full max-w-[408px] rounded-[var(--radius-lg)] border border-[var(--border-strong)] carmen-glass p-5 sm:p-6">
+    <div className="min-h-dvh bg-transparent text-[var(--text)] flex flex-col items-center justify-center px-3 sm:px-4 py-6 sm:py-8 pt-safe pb-safe">
+      <div className="w-full max-w-[408px] rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-5 sm:p-6">
         <div className="flex items-center justify-between gap-2 mb-6">
           <div className="flex items-center gap-2.5">
             <CarmenBrandMark size="md" />
@@ -263,19 +259,6 @@ export function AuthView({
             >
               <Globe className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
               <span>{locale.toUpperCase()}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={theme === 'dark' ? t.switchThemeToLight : t.switchThemeToDark}
-              title={theme === 'dark' ? t.themeLightTitle : t.themeDarkTitle}
-              className="h-9 w-9 sm:h-8 sm:w-8 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[var(--text)] flex items-center justify-center cursor-pointer"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4" strokeWidth={1.6} />
-              ) : (
-                <Moon className="w-4 h-4" strokeWidth={1.6} />
-              )}
             </button>
           </div>
         </div>
@@ -316,7 +299,7 @@ export function AuthView({
                 tabIndex={effectiveMode === item.id ? 0 : -1}
                 onClick={() => switchAuthMode(item.id)}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={`h-9 sm:h-7 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+                className={`h-9 sm:h-8 rounded-[6px] text-[12px] font-medium cursor-pointer ${
                   effectiveMode === item.id
                     ? 'bg-[var(--surface)] text-[var(--text)] border border-[var(--border)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'

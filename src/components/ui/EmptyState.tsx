@@ -19,7 +19,7 @@ export function EmptyState({
 }: EmptyStateProps) {
   return (
     <div
-      className={`flex flex-col items-center justify-center text-center rounded-[var(--radius-lg)] border border-dashed border-[var(--border-strong)] bg-[var(--surface)]/60 ${
+      className={`flex flex-col items-center justify-center text-center rounded-[var(--radius-lg)] border border-dashed border-[var(--border-strong)] bg-[var(--surface)] ${
         compact ? 'px-4 py-6 gap-2' : 'px-6 py-10 gap-3'
       } ${className}`}
     >

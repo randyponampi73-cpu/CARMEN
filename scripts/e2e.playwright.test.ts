@@ -700,6 +700,326 @@ describe('Playwright + Chromium Real Browser E2E Verification', () => {
       await context.close();
     }
   });
+
+  it('Scenario 8 (Fase 5 Dark-Only UI, Performance & A11y): Zero glassmorphism, legacy light migration, 375/768/1366/1920px zero overflow, >=32px touch targets, 5k-token stream <=200ms long task, scroll-to-bottom, and a11y audit', async () => {
+    assert.ok(browser);
+    const { context, page, pageErrors, fatalConsoleErrors } = await openTrackedPage(browser);
+    try {
+      await registerAndSkipOnboarding(page, baseUrl, 'e2e-fase5@example.com', 'Fase 5 UI Tester');
+
+      // 1. Legacy localStorage carmen_theme='light' must migrate/clear to dark-only on reload
+      await page.evaluate(() => localStorage.setItem('carmen_theme', 'light'));
+      await page.reload({ waitUntil: 'networkidle' });
+      const themeState = await page.evaluate(() => ({
+        hasDarkClass: document.documentElement.classList.contains('dark'),
+        storedTheme: localStorage.getItem('carmen_theme'),
+        themeToggleButtons: Array.from(document.querySelectorAll('button')).filter((b) =>
+          /tema terang|light theme|tema gelap|dark theme/i.test(
+            `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${b.textContent || ''}`
+          )
+        ).length,
+      }));
+      assert.equal(themeState.hasDarkClass, true, 'App must remain strictly dark-only');
+      assert.equal(themeState.storedTheme, null, 'Legacy carmen_theme key must be migrated/removed');
+      assert.equal(themeState.themeToggleButtons, 0, 'No light/dark theme toggle button may exist');
+
+      // Helper: audit zero backdropFilter, zero overflow, >=32px buttons, and basic a11y
+      const auditCurrentView = async (label: string, viewport: { width: number; height: number }) => {
+        const report = await page.evaluate(() => {
+          const overflow = document.documentElement.scrollWidth > window.innerWidth;
+          const backdropOffenders: string[] = [];
+          const smallButtons: string[] = [];
+          const a11yIssues: string[] = [];
+
+          const els = Array.from(document.querySelectorAll('*'));
+          for (let i = 0; i < els.length; i += 1) {
+            const el = els[i];
+            if (!(el instanceof HTMLElement)) continue;
+            const st = getComputedStyle(el);
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            const bf = st.backdropFilter || '';
+            if (bf && bf !== 'none') {
+              backdropOffenders.push(`${el.tagName}:${bf}`);
+            }
+          }
+
+          const btns = Array.from(document.querySelectorAll('button, [role="tab"]'));
+          for (let i = 0; i < btns.length; i += 1) {
+            const btn = btns[i];
+            if (!(btn instanceof HTMLElement)) continue;
+            const st = getComputedStyle(btn);
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+            const rect = btn.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            if (rect.height < 31.5) {
+              smallButtons.push(`${(btn.getAttribute('aria-label') || btn.textContent || btn.tagName).trim().slice(0, 40)} (${rect.height.toFixed(1)}px)`);
+            }
+            const name = (btn.getAttribute('aria-label') || btn.getAttribute('title') || btn.textContent || '').trim();
+            if (!name) a11yIssues.push(`Unlabeled button/tab: ${btn.outerHTML.slice(0, 80)}`);
+          }
+
+          const inps = Array.from(document.querySelectorAll('input, textarea, select'));
+          for (let i = 0; i < inps.length; i += 1) {
+            const inp = inps[i];
+            if (!(inp instanceof HTMLElement)) continue;
+            const st = getComputedStyle(inp);
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+            const rect = inp.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            if ((inp as HTMLInputElement).type === 'hidden') continue;
+            const id = inp.getAttribute('id');
+            const hasLabelFor = id ? Boolean(document.querySelector(`label[for="${CSS.escape(id)}"]`)) : false;
+            const name = (
+              inp.getAttribute('aria-label') ||
+              inp.getAttribute('aria-labelledby') ||
+              inp.getAttribute('placeholder') ||
+              (hasLabelFor ? 'label' : '')
+            ).trim();
+            if (!name) a11yIssues.push(`Unlabeled form control: ${inp.outerHTML.slice(0, 80)}`);
+          }
+
+          const imgs = Array.from(document.querySelectorAll('img'));
+          for (let i = 0; i < imgs.length; i += 1) {
+            const img = imgs[i];
+            const st = getComputedStyle(img);
+            if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+            const rect = img.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            if (!img.hasAttribute('alt')) a11yIssues.push(`Image missing alt: ${img.src}`);
+          }
+
+          for (const el of Array.from(document.querySelectorAll('[tabindex]'))) {
+            const ti = Number(el.getAttribute('tabindex'));
+            if (Number.isFinite(ti) && ti > 0) a11yIssues.push(`Positive tabindex=${ti}: ${el.tagName}`);
+          }
+
+          const seenIds = new Set<string>();
+          for (const el of Array.from(document.querySelectorAll('[id]'))) {
+            const id = el.id;
+            if (!id) continue;
+            if (seenIds.has(id)) a11yIssues.push(`Duplicate id: ${id}`);
+            seenIds.add(id);
+          }
+
+          const htmlLang = (document.documentElement.lang || '').trim();
+          if (!htmlLang) a11yIssues.push('Missing <html lang>');
+
+          return { overflow, backdropOffenders, smallButtons, a11yIssues };
+        });
+
+        assert.equal(report.overflow, false, `${label} @ ${viewport.width}x${viewport.height}: horizontal overflow detected`);
+        assert.deepEqual(report.backdropOffenders, [], `${label} @ ${viewport.width}x${viewport.height}: computed backdropFilter must be none`);
+        assert.deepEqual(report.smallButtons, [], `${label} @ ${viewport.width}x${viewport.height}: touch targets < 32px: ${report.smallButtons.join(', ')}`);
+        assert.deepEqual(report.a11yIssues, [], `${label} @ ${viewport.width}x${viewport.height}: a11y issues: ${report.a11yIssues.join(' | ')}`);
+      };
+
+      // 2. Check main views across all 4 required viewports (375, 768, 1366, 1920)
+      const viewports = [
+        { width: 375, height: 812 },
+        { width: 768, height: 1024 },
+        { width: 1366, height: 768 },
+        { width: 1920, height: 1080 },
+      ];
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        await page.waitForTimeout(120);
+        await auditCurrentView('Home', vp);
+      }
+
+      // Navigate through Projects, Skills, Settings at 375px and 1366px
+      await page.setViewportSize({ width: 1366, height: 768 });
+      const navButtons = [
+        { label: 'Projects', re: /Proyek|Projects/i },
+        { label: 'Skills', re: /Skill/i },
+        { label: 'Settings', re: /Pengaturan|Settings/i },
+      ];
+      for (const nav of navButtons) {
+        await page.locator('header nav').getByRole('button', { name: nav.re }).click();
+        await page.waitForTimeout(200);
+        await auditCurrentView(nav.label, { width: 1366, height: 768 });
+        await page.setViewportSize({ width: 375, height: 812 });
+        await page.waitForTimeout(150);
+        await auditCurrentView(nav.label, { width: 375, height: 812 });
+        await page.setViewportSize({ width: 1366, height: 768 });
+      }
+
+      // 3. Open Workspace with a mocked model + 5,000-token SSE chat stream
+      await page.route('**/api/providers/models*', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            models: [
+              {
+                providerKeyId: 'k_e2e_stream',
+                provider: 'gemini',
+                providerLabel: 'E2E Stream',
+                id: 'gemini-2.5-flash',
+                name: 'Gemini 2.5 Flash',
+                tier: 'free',
+                toolCalling: 'yes',
+                vision: 'no',
+                maxContext: 128000,
+                maxOutput: 8192,
+                supportsTools: true,
+                supportsVision: false,
+                availability: 'available',
+              },
+            ],
+            warnings: [],
+          }),
+        });
+      });
+
+      const projectId = await page.evaluate(async () => {
+        const res = await fetch('/api/projects', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Fase 5 Stream Lab', type: 'web', stack: 'HTML/CSS/JS' }),
+        });
+        const data = (await res.json()) as { project: { id: string } };
+        return data.project.id;
+      });
+      assert.ok(projectId);
+
+      // Build realistic 5,000-token markdown response streamed via SSE
+      const tokenChunks: string[] = [];
+      for (let i = 0; i < 50; i += 1) {
+        tokenChunks.push(`Paragraph ${i + 1}: ` + 'word '.repeat(98) + '\n\n');
+      }
+      const fullStreamText = tokenChunks.join('');
+      let streamCompleted = false;
+      await page.route(`**/api/projects/${projectId}/workspace`, async (route) => {
+        const res = await route.fetch();
+        if (!streamCompleted) {
+          await route.fulfill({ response: res });
+          return;
+        }
+        const json = (await res.json()) as { messages?: unknown[] };
+        const streamedMsg = {
+          id: 'msg_stream_e2e',
+          projectId,
+          role: 'assistant',
+          content: fullStreamText,
+          mode: 'discuss',
+          toolEvents: [],
+          provider: 'gemini',
+          model: 'gemini-2.5-flash',
+          tokensIn: 120,
+          tokensOut: 5000,
+          estimatedCostUsd: 0,
+          createdAt: new Date().toISOString(),
+        };
+        await route.fulfill({
+          status: res.status(),
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ...json,
+            messages: [...(json.messages || []), streamedMsg],
+          }),
+        });
+      });
+
+      await page.route(`**/api/projects/${projectId}/chat`, async (route) => {
+        streamCompleted = true;
+        const bodyLines: string[] = [];
+        for (const chunk of tokenChunks) {
+          bodyLines.push(`event: text_delta\ndata: ${JSON.stringify({ text: chunk })}\n\n`);
+        }
+        bodyLines.push(
+          `event: done\ndata: ${JSON.stringify({
+            message: {
+              id: 'msg_stream_e2e',
+              projectId,
+              role: 'assistant',
+              content: fullStreamText,
+              mode: 'discuss',
+              toolEvents: [],
+              provider: 'gemini',
+              model: 'gemini-2.5-flash',
+              tokensIn: 120,
+              tokensOut: 5000,
+              estimatedCostUsd: 0,
+              createdAt: new Date().toISOString(),
+            },
+            filesMutated: false,
+            incomplete: false,
+            canContinue: false,
+            stopReason: 'completed',
+          })}\n\n`
+        );
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/event-stream; charset=utf-8',
+          headers: { 'Cache-Control': 'no-cache' },
+          body: bodyLines.join(''),
+        });
+      });
+
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.locator('header nav').getByRole('button', { name: /Proyek|Projects/i }).click();
+      await page.locator('table').getByRole('button', { name: 'Fase 5 Stream Lab' }).first().click();
+      await page.locator('[role="log"]').waitFor({ state: 'visible', timeout: 10_000 });
+      await auditCurrentView('Workspace', { width: 1366, height: 768 });
+
+      // Install Long Task PerformanceObserver
+      await page.evaluate(() => {
+        (window as unknown as { __carmenLongTasks: number[] }).__carmenLongTasks = [];
+        try {
+          const obs = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              (window as unknown as { __carmenLongTasks: number[] }).__carmenLongTasks.push(entry.duration);
+            }
+          });
+          obs.observe({ entryTypes: ['longtask'] });
+        } catch {
+          // Ignore if browser build disables longtask
+        }
+      });
+
+      const chatInput = page.locator('#workspace-chat-input');
+      await chatInput.fill('Stream 5000 tokens test');
+      await chatInput.press('Control+Enter');
+      await page.getByText('Paragraph 50:').first().waitFor({ state: 'visible', timeout: 15_000 });
+      await page.waitForTimeout(200);
+
+      const longTaskReport = await page.evaluate(() => {
+        const durations = (window as unknown as { __carmenLongTasks?: number[] }).__carmenLongTasks || [];
+        return { count: durations.length, max: durations.length ? Math.max(...durations) : 0 };
+      });
+      assert.ok(
+        longTaskReport.max <= 200,
+        `Expected max long task <= 200ms during 5,000-token stream, got ${longTaskReport.max.toFixed(1)}ms`
+      );
+
+      // Scroll up inside chat log and verify pause + scroll-to-bottom button works
+      await page.evaluate(() => {
+        const log = document.querySelector('[role="log"]');
+        if (log) {
+          log.scrollTop = 0;
+          log.dispatchEvent(new Event('scroll'));
+        }
+      });
+      const scrollBtn = page.getByTestId('chat-scroll-to-bottom');
+      await scrollBtn.waitFor({ state: 'visible', timeout: 5_000 });
+      await scrollBtn.click();
+      await page.waitForTimeout(200);
+      const backAtBottom = await page.evaluate(() => {
+        const log = document.querySelector('[role="log"]');
+        if (!log) return false;
+        return log.scrollHeight - log.scrollTop - log.clientHeight <= 80;
+      });
+      assert.equal(backAtBottom, true, 'Clicking scroll-to-bottom must return chat log to bottom');
+
+      assert.deepEqual(pageErrors, [], `Unexpected pageerror(s): ${pageErrors.join(' | ')}`);
+      assert.deepEqual(fatalConsoleErrors, [], `Unexpected console.error(s): ${fatalConsoleErrors.join(' | ')}`);
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

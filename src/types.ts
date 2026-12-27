@@ -3,7 +3,7 @@ import type { ModelAvailability, ModelCreatorId, ModelIdentity } from '../shared
 export type { ModelAvailability, ModelCreatorId, ModelIdentity };
 
 export type Locale = 'id' | 'en';
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark';
 export type AccentColorId = 'crimson' | 'cobalt' | 'emerald' | 'amber' | 'indigo';
 export type ProjectType = 'web';
 

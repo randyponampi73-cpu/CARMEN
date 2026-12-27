@@ -40,7 +40,7 @@ export function mapUserRow(row: Record<string, unknown>): UserProfile {
     role,
     isActive: row.is_active !== false && row.is_active !== 0,
     locale: (row.locale === 'en' ? 'en' : 'id') as UserProfile['locale'],
-    theme: (row.theme === 'light' ? 'light' : 'dark') as UserProfile['theme'],
+    theme: 'dark' as UserProfile['theme'],
     defaultProviderKeyId: defaultRef.keyId,
     defaultModelId: defaultRef.modelId,
     fallbackProviderKeyId: fallbackRef.keyId,

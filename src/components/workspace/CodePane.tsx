@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useViewportBreakpoints } from '../../hooks/useMediaQuery';
 import { COPY } from '../../i18n';
 import { monaco } from '../../lib/monacoSetup';
-import type { Locale, ProjectFile, ThemeMode } from '../../types';
+import type { Locale, ProjectFile } from '../../types';
 import { ConfirmDialog } from '../ConfirmDialog';
 
 loader.config({ monaco });
@@ -38,7 +38,6 @@ loader.config({ monaco });
 interface CodePaneProps {
   projectId: string;
   locale: Locale;
-  theme: ThemeMode;
   files: ProjectFile[];
   lockedPaths?: string[];
   onSaveFile: (path: string, content: string) => Promise<void>;
@@ -196,7 +195,6 @@ function CursorStatusBadge({
 export function CodePane({
   projectId,
   locale,
-  theme,
   files,
   lockedPaths = [],
   onSaveFile,
@@ -207,7 +205,6 @@ export function CodePane({
   requestedFile,
 }: CodePaneProps) {
   const t = COPY[locale];
-  const isDark = theme === 'dark';
   const { isMobile } = useViewportBreakpoints();
 
   const [openTabs, setOpenTabs] = useState<string[]>(() => (files[0]?.path ? [files[0].path] : []));
@@ -726,23 +723,6 @@ export function CodePane({
         'editorIndentGuide.activeBackground1': '#656B75',
       },
     });
-    monacoInstance.editor.defineTheme('carmen-vs-light', {
-      base: 'vs',
-      inherit: true,
-      rules: [],
-      colors: {
-        'editor.background': '#FFFFFF',
-        'editor.foreground': '#1A1A1A',
-        'editorLineNumber.foreground': '#6B6F76',
-        'editorLineNumber.activeForeground': '#1A1A1A',
-        'editor.lineHighlightBackground': '#F3F3F1',
-        'editor.selectionBackground': '#F3D5DB',
-        'editor.inactiveSelectionBackground': '#E4E4E1',
-        'editorCursor.foreground': '#1A1A1A',
-        'editorIndentGuide.background1': '#E4E4E1',
-        'editorIndentGuide.activeBackground1': '#858991',
-      },
-    });
   }, []);
 
   const handleEditorMount: OnMount = useCallback(
@@ -1079,7 +1059,7 @@ export function CodePane({
   return (
     <div
       data-testid="vscode-code-pane"
-      data-theme={theme}
+      data-theme="dark"
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
@@ -1234,7 +1214,7 @@ export function CodePane({
           {currentFile && (
             <nav
               aria-label={locale === 'id' ? 'Lokasi file' : 'File breadcrumb'}
-              className="h-7 px-3 border-b border-[var(--border)] bg-[var(--surface)]/80 flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)] shrink-0 overflow-hidden"
+              className="h-7 px-3 border-b border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)] shrink-0 overflow-hidden"
             >
               <div className="flex items-center gap-1 min-w-0 truncate">
                 {currentFile.path.split('/').map((segment, idx, arr) => {
@@ -1278,7 +1258,7 @@ export function CodePane({
                 path={getModelUri(currentFile.path)}
                 language={langInfo.id}
                 value={activeContent}
-                theme={isDark ? 'carmen-vs-dark' : 'carmen-vs-light'}
+                theme="carmen-vs-dark"
                 beforeMount={handleBeforeMount}
                 onMount={handleEditorMount}
                 onChange={(val) => {

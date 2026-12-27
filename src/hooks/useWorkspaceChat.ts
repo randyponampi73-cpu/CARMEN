@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRe
 import { COPY } from '../i18n';
 import { api, getAuthHeaders, loadLocalOnlyKeys, notifyUnauthorized, type WorkspacePayload } from '../lib/api';
 import { streamBrowserLocalChat } from '../lib/browserLocalOllama';
+import { createStreamChunkCoalescer } from '../lib/streamThrottle';
 import type {
   AgentPlanSummary,
   AgentTaskState,
@@ -201,6 +202,12 @@ export function useWorkspaceChat({
       activeStreamIdRef.current = myStreamId;
       let usedBrowserDirectFallback = false;
       const instantReplyBox: { value: { id: string; text: string; clearLocal: boolean } | null } = { value: null };
+
+      const streamCoalescer = createStreamChunkCoalescer((nextText) => {
+        if (isMountedRef.current && activeStreamIdRef.current === myStreamId) {
+          setStreamingText(nextText);
+        }
+      }, 48);
 
       setLastPrompt({ prompt: promptText, imageBase64: img?.base64, imageMimeType: img?.mimeType });
       setStreaming(true);
@@ -417,7 +424,7 @@ export function useWorkspaceChat({
               if (chunk.text) {
                 setStreamingTaskState('executing');
                 directAcc += chunk.text;
-                setStreamingText(directAcc);
+                streamCoalescer.push(chunk.text);
               }
               if (chunk.tokensIn || chunk.tokensOut) {
                 directIn = chunk.tokensIn || directIn;
@@ -425,6 +432,7 @@ export function useWorkspaceChat({
                 setStreamingUsage({ tokensIn: directIn, tokensOut: directOut, estimatedCostUsd: 0 });
               }
             }
+            streamCoalescer.flushNow();
             if (isMountedRef.current && directAcc.trim()) {
               setData((prev) =>
                 prev
@@ -474,9 +482,9 @@ export function useWorkspaceChat({
             if (eventName === 'thinking_delta' && payload.text) {
               setStreamingTaskState('planning');
             } else if (eventName === 'text_delta' && payload.text) {
-              setStreamingText((prev) => prev + payload.text);
+              streamCoalescer.push(payload.text);
             } else if (eventName === 'text_reset') {
-              setStreamingText(typeof payload.text === 'string' ? payload.text : '');
+              streamCoalescer.reset(typeof payload.text === 'string' ? payload.text : '');
             } else if (eventName === 'plan' && payload.steps) {
               setStreamingPlan(payload as AgentPlanSummary);
             } else if (eventName === 'usage') {
@@ -487,7 +495,7 @@ export function useWorkspaceChat({
                   typeof payload.estimatedCostUsd === 'number' ? payload.estimatedCostUsd : undefined,
               });
             } else if (eventName === 'fallback' && payload.toModel) {
-              setStreamingText('');
+              streamCoalescer.reset('');
               setFallbackNotice(payload as FallbackEvent);
             } else if (eventName === 'tool_event') {
               const act = payload as ToolActionEvent;
@@ -771,8 +779,10 @@ export function useWorkspaceChat({
                   : [];
               setLoadedInstructions(rawList.map(String).filter(Boolean));
             } else if (eventName === 'error' && payload.message) {
+              streamCoalescer.flushNow();
               setStreamError(payload.message);
             } else if (eventName === 'done') {
+              streamCoalescer.flushNow();
               if (payload.filesMutated) {
                 pendingFilesMutated = true;
               }
@@ -859,6 +869,7 @@ export function useWorkspaceChat({
           );
         }
       } finally {
+        streamCoalescer.cancel();
         if (idleTimeoutId !== null) window.clearTimeout(idleTimeoutId);
         if (chatAbortRef.current === abortController) {
           chatAbortRef.current = null;

@@ -18,7 +18,7 @@ import {
   setUnauthorizedHandler,
 } from './lib/api';
 import { listBrowserLocalModels, showBrowserLocalModel } from './lib/browserLocalOllama';
-import { applyAccentCssVariables, getStoredAccentId, saveStoredAccentId } from './lib/theme';
+import { applyAccentCssVariables, getStoredAccentId, saveStoredAccentId } from './lib/accent';
 import type {
   AccentColorId,
   ActivityLogEntry,
@@ -29,7 +29,6 @@ import type {
   ProjectType,
   ProviderKeyRecord,
   ProviderModel,
-  ThemeMode,
   ToastNotification,
   UserProfile,
 } from './types';
@@ -60,16 +59,6 @@ interface TemplateItem {
   stack: string;
 }
 
-function getInitialGuestTheme(): ThemeMode {
-  try {
-    const saved = localStorage.getItem('carmen_theme');
-    if (saved === 'light' || saved === 'dark') return saved;
-  } catch {
-    // Ignore storage access restrictions
-  }
-  return 'dark';
-}
-
 function getInitialGuestLocale(): Locale {
   try {
     const saved = localStorage.getItem('carmen_locale');
@@ -91,7 +80,6 @@ export default function App() {
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [passwordResetEmailEnabled, setPasswordResetEmailEnabled] = useState(false);
-  const [guestTheme, setGuestTheme] = useState<ThemeMode>(getInitialGuestTheme);
   const [guestLocale, setGuestLocale] = useState<Locale>(getInitialGuestLocale);
   const [accentColor, setAccentColor] = useState<AccentColorId>(getStoredAccentId);
 
@@ -126,26 +114,25 @@ export default function App() {
     userRef.current = user;
   }, [user]);
 
-  const effectiveTheme: ThemeMode = user?.theme ?? guestTheme;
   const effectiveLocale: Locale = user?.locale ?? guestLocale;
 
-  // Apply dark/light theme class + lang attribute and persist theme for pre-paint script
+  // Enforce dark-only theme, clear legacy carmen_theme storage key, and sync lang attribute
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', effectiveTheme === 'dark');
+    document.documentElement.classList.add('dark');
     document.documentElement.lang = effectiveLocale;
     try {
-      localStorage.setItem('carmen_theme', effectiveTheme);
+      localStorage.removeItem('carmen_theme');
       localStorage.setItem('carmen_locale', effectiveLocale);
     } catch {
       // Ignore storage access restrictions
     }
-  }, [effectiveTheme, effectiveLocale]);
+  }, [effectiveLocale]);
 
-  // Apply dynamic --accent CSS variables whenever accent preset or theme mode changes
+  // Apply dynamic dark-only --accent CSS variables whenever accent preset changes
   useEffect(() => {
-    applyAccentCssVariables(accentColor, effectiveTheme);
+    applyAccentCssVariables(accentColor);
     saveStoredAccentId(accentColor);
-  }, [accentColor, effectiveTheme]);
+  }, [accentColor]);
 
   const clearAllToasts = useCallback(() => {
     for (const timerId of toastTimersRef.current.values()) {
@@ -579,13 +566,11 @@ export default function App() {
     return (
       <AuthView
         locale={guestLocale}
-        theme={guestTheme}
         demoEnabled={demoEnabled}
         emailEnabled={emailEnabled}
         passwordResetEmailEnabled={passwordResetEmailEnabled}
         initialNotice={authNotice}
         onToggleLocale={() => setGuestLocale((l) => (l === 'id' ? 'en' : 'id'))}
-        onToggleTheme={() => setGuestTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onAuthenticated={async (u, isNew) => {
           setAuthNotice(null);
           await hydrateAuthed(u);
@@ -641,7 +626,6 @@ export default function App() {
               key={activeProjectId}
               projectId={activeProjectId}
               locale={user.locale}
-              theme={user.theme}
               models={models}
               selectedModelKey={selectedModelKey}
               onSelectModelKey={setSelectedModelKey}
@@ -670,16 +654,6 @@ export default function App() {
         user={user}
         route={route}
         onNavigate={(next) => setRoute(next)}
-        onToggleTheme={() => {
-          void handleUpdateProfile({ theme: user.theme === 'dark' ? 'light' : 'dark' }).catch((err) => {
-            pushToast({
-              id: 'toast_theme_err',
-              type: 'error',
-              title: COPY[effectiveLocale].appearanceThemeLabel,
-              message: err instanceof Error ? err.message : COPY[effectiveLocale].profileUpdateFail,
-            });
-          });
-        }}
         onToggleLocale={() => {
           void handleUpdateProfile({ locale: user.locale === 'id' ? 'en' : 'id' }).catch((err) => {
             pushToast({

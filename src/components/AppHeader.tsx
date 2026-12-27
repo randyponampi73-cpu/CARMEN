@@ -1,4 +1,4 @@
-import { FolderKanban, Globe, Home, LogOut, Moon, Settings, Shield, Sparkles, Sun } from 'lucide-react';
+import { FolderKanban, Globe, Home, LogOut, Settings, Shield, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { COPY } from '../i18n';
 import { useViewportBreakpoints } from '../hooks/useMediaQuery';
@@ -10,7 +10,6 @@ interface AppHeaderProps {
   user: UserProfile;
   route: MainRoute;
   onNavigate: (route: MainRoute) => void;
-  onToggleTheme: () => void;
   onToggleLocale: () => void;
   onLogout: () => void;
 }
@@ -40,7 +39,6 @@ export function AppHeader({
   user,
   route,
   onNavigate,
-  onToggleTheme,
   onToggleLocale,
   onLogout,
 }: AppHeaderProps) {
@@ -75,13 +73,13 @@ export function AppHeader({
   }, [mobileMenuOpen]);
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] carmen-glass-bar pt-safe shrink-0">
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--surface-elevated)] pt-safe shrink-0">
       <div className="h-12 max-w-[1440px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
         {/* Zone 1: Brand wordmark + Carmen Diamond */}
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex items-center gap-2.5 text-[14px] sm:text-[15px] font-bold tracking-[0.04em] text-[var(--text)] whitespace-nowrap shrink-0 hover:opacity-85 cursor-pointer min-h-[40px] sm:min-h-0"
+          className="flex items-center gap-2.5 text-[14px] sm:text-[15px] font-bold tracking-[0.04em] text-[var(--text)] whitespace-nowrap shrink-0 hover:opacity-85 cursor-pointer min-h-[40px] sm:min-h-[32px]"
         >
           <CarmenBrandMark />
           <span>CARMEN</span>
@@ -139,20 +137,6 @@ export function AppHeader({
           >
             <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] hidden sm:block" strokeWidth={1.6} />
             <span>{user.locale.toUpperCase()}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={user.theme === 'dark' ? t.switchThemeToLight : t.switchThemeToDark}
-            title={user.theme === 'dark' ? t.themeLightTitle : t.themeDarkTitle}
-            className="h-9 w-9 sm:h-8 sm:w-8 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:border-[var(--border-strong)] flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            {user.theme === 'dark' ? (
-              <Sun className="w-4 h-4" strokeWidth={1.6} />
-            ) : (
-              <Moon className="w-4 h-4" strokeWidth={1.6} />
-            )}
           </button>
 
           {/* Desktop & Tablet account controls */}
@@ -252,7 +236,7 @@ export function MobileBottomNav({ locale, route, isAdmin = false, onNavigate }: 
   return (
     <nav
       aria-label={t.navMainAria}
-      className="sm:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border)] carmen-glass-bar pb-safe"
+      className="sm:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--surface-elevated)] pb-safe"
     >
       <div className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} h-[54px] px-1`}>
         {items.map((item) => {

@@ -20,7 +20,6 @@ import type {
   RuntimeOverviewSummary,
   SandboxIsolationStatus,
   SkillMetadataItem,
-  ThemeMode,
   VisualSelectedElement,
 } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -50,7 +49,6 @@ const WorkflowModal = lazy(() =>
 interface WorkspaceViewProps {
   projectId: string;
   locale: Locale;
-  theme: ThemeMode;
   models: ProviderModel[];
   selectedModelKey: string;
   onSelectModelKey: (k: string) => void;
@@ -66,7 +64,6 @@ type MobileTab = 'chat' | 'preview' | 'code' | 'database' | 'activity';
 export function WorkspaceView({
   projectId,
   locale,
-  theme,
   models,
   selectedModelKey,
   onSelectModelKey,
@@ -1038,7 +1035,6 @@ export function WorkspaceView({
       <CodePane
         projectId={projectId}
         locale={locale}
-        theme={theme}
         files={data.files}
         lockedPaths={data.project.lockedPaths || []}
         onToggleLockPath={handleToggleLockPath}
@@ -1244,7 +1240,7 @@ export function WorkspaceView({
             type="button"
             onClick={() => setActionError(null)}
             aria-label={t.close}
-            className="h-7 w-7 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer shrink-0"
+            className="h-8 w-8 rounded-[6px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
@@ -1299,7 +1295,7 @@ export function WorkspaceView({
           )}
 
           {tabletChatOpen && (
-            <div className="lg:hidden absolute inset-y-0 left-0 z-30 w-[340px] max-w-[85vw] border-r border-[var(--border-strong)] carmen-glass">
+            <div className="lg:hidden absolute inset-y-0 left-0 z-30 w-[340px] max-w-[85vw] border-r border-[var(--border-strong)] bg-[var(--surface)]">
               {chatPanelElement}
             </div>
           )}
@@ -1308,7 +1304,7 @@ export function WorkspaceView({
             <div
               role="tablist"
               aria-label={t.workspaceTabsAria}
-              className="h-9 px-3 border-b border-[var(--border)] carmen-glass-bar flex items-center gap-1 shrink-0"
+              className="h-9 px-3 border-b border-[var(--border)] bg-[var(--surface-elevated)] flex items-center gap-1 shrink-0"
             >
               {(
                 [
@@ -1325,7 +1321,7 @@ export function WorkspaceView({
                   type="button"
                   aria-selected={activeTab === id}
                   onClick={() => setActiveTab(id)}
-                  className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                     activeTab === id
                       ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
                       : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
@@ -1375,14 +1371,14 @@ export function WorkspaceView({
             <div
               role="tablist"
               aria-label={t.workspaceTabsAria}
-              className="h-9 px-2.5 border-b border-[var(--border)] carmen-glass-bar flex items-center gap-1.5 shrink-0"
+              className="h-9 px-2.5 border-b border-[var(--border)] bg-[var(--surface-elevated)] flex items-center gap-1.5 shrink-0"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={mobileCodeSubtab === 'code'}
                 onClick={() => setMobileCodeSubtab('code')}
-                className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer ${
+                className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer ${
                   mobileCodeSubtab === 'code'
                     ? 'bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -1396,7 +1392,7 @@ export function WorkspaceView({
                 role="tab"
                 aria-selected={mobileCodeSubtab === 'terminal'}
                 onClick={() => setMobileCodeSubtab('terminal')}
-                className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer ${
+                className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer ${
                   mobileCodeSubtab === 'terminal'
                     ? 'bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'

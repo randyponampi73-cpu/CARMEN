@@ -202,7 +202,7 @@ export function ProvidersTab({
                 )}
 
                 {slotKeys.length > 0 && (
-                  <div className="mt-3 divide-y divide-[var(--border)] border border-[var(--border)] rounded-[var(--radius-md)] bg-[var(--surface-2)]/70">
+                  <div className="mt-3 divide-y divide-[var(--border)] border border-[var(--border)] rounded-[var(--radius-md)] bg-[var(--surface-2)]">
                     {slotKeys.map((k) => (
                       <div key={k.id} className="p-2.5 space-y-2">
                         <div className="flex items-center justify-between gap-2">

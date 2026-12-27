@@ -141,11 +141,11 @@ export function AccountTab({
           <h2 className="text-[15px] font-semibold text-[var(--text)]">{t.accountInfoTitle}</h2>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px]">
-          <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)]/60 px-3 py-2.5">
+          <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
             <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">Email</div>
             <div className="mt-0.5 text-[var(--text)] font-mono truncate">{user.email}</div>
           </div>
-          <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)]/60 px-3 py-2.5">
+          <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2.5">
             <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
               {t.accountNameLabel}
             </div>

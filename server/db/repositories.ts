@@ -41,7 +41,7 @@ function mapUser(row: Record<string, unknown>): UserProfile {
     role,
     isActive: row.is_active !== false && row.is_active !== 0,
     locale: row.locale === 'en' ? 'en' : 'id',
-    theme: row.theme === 'light' ? 'light' : 'dark',
+    theme: 'dark',
     defaultProviderKeyId: defaultRef.keyId,
     defaultModelId: defaultRef.modelId,
     fallbackProviderKeyId: fallbackRef.keyId,
@@ -98,7 +98,7 @@ export function createRepositories(client: AsyncDbClient) {
         const id = input.id || `usr_${crypto.randomUUID().slice(0, 12)}`;
         const cleanEmail = input.email.trim().toLowerCase();
         const safeLocale = input.locale === 'en' ? 'en' : 'id';
-        const safeTheme = input.theme === 'light' ? 'light' : 'dark';
+        const safeTheme = 'dark';
         const atIdx = cleanEmail.lastIndexOf('@');
         const emailCanonical =
           atIdx > 0 && (cleanEmail.slice(atIdx + 1) === 'gmail.com' || cleanEmail.slice(atIdx + 1) === 'googlemail.com')

@@ -84,7 +84,7 @@ export function DatabasePane({ projectId, locale, reloadKey }: DatabasePaneProps
                 key={tbl.name}
                 type="button"
                 onClick={() => setSelectedTable(tbl.name)}
-                className={`w-full min-h-[36px] sm:min-h-0 sm:h-8 px-3 flex items-center justify-between text-[12px] font-mono cursor-pointer ${
+                className={`w-full min-h-[36px] sm:min-h-[32px] px-3 flex items-center justify-between text-[12px] font-mono cursor-pointer ${
                   active?.name === tbl.name
                     ? 'bg-[var(--surface-2)] text-[var(--text)] font-medium'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)]'

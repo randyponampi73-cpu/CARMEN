@@ -223,7 +223,7 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
   }
 
   return (
-    <main className="flex-1 w-full carmen-hero-glow overflow-y-auto">
+    <main className="flex-1 w-full overflow-y-auto">
       <div className="mx-auto w-full max-w-[1160px] px-4 sm:px-6 py-6 pb-20 sm:pb-10 space-y-6 carmen-fade-in">
       <HostSandboxBanner freeSandbox={freeSandboxStatus} />
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -300,7 +300,7 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
             return (
               <div
                 key={item.provider}
-                className="rounded-[var(--radius-md)] border border-[var(--border-strong)] carmen-glass-silver p-3.5 space-y-2.5"
+                className="rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3.5 space-y-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div>

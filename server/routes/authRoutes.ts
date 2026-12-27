@@ -104,10 +104,10 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
       return res.status(400).json({ error: 'Bahasa (locale) harus "id" atau "en".' });
     }
     if (theme !== undefined && theme !== 'dark' && theme !== 'light') {
-      return res.status(400).json({ error: 'Tema (theme) harus "dark" atau "light".' });
+      return res.status(400).json({ error: 'Tema (theme) tidak didukung.' });
     }
     const safeLocale = locale === 'en' ? 'en' : 'id';
-    const safeTheme = theme === 'light' ? 'light' : 'dark';
+    const safeTheme = 'dark';
     const existing = await findUserByAuthEmail(cleanEmail);
     if (existing) {
       return res.status(409).json({
@@ -582,7 +582,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
   });
 
   app.patch('/api/auth/profile', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
-    const { name, locale, theme, defaultProviderKeyId, defaultModelId, fallbackProviderKeyId, fallbackModelId } =
+    const { name, locale, defaultProviderKeyId, defaultModelId, fallbackProviderKeyId, fallbackModelId } =
       req.body as Partial<UserProfile>;
     const u = req.user!;
 
@@ -673,7 +673,7 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
        WHERE id = ?`,
       safeName,
       locale === 'en' || locale === 'id' ? locale : u.locale,
-      theme === 'light' || theme === 'dark' ? theme : u.theme,
+      'dark',
       safeDefaultKeyId,
       safeDefaultModelId,
       safeFallbackKeyId,

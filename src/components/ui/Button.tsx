@@ -15,7 +15,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
     'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white border border-[var(--accent-border)] shadow-[var(--shadow-xs)]',
   secondary:
-    'carmen-glass-silver hover:bg-[var(--surface-hover)] text-[var(--text)] border border-[var(--border-strong)]',
+    'bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[var(--text)] border border-[var(--border-strong)]',
   outline:
     'bg-transparent hover:bg-[var(--surface-2)] text-[var(--text)] border border-[var(--border-strong)] hover:border-[var(--text-muted)]',
   ghost:
@@ -25,7 +25,7 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  xs: 'h-7 px-2 text-[11px] rounded-[var(--radius-sm)] gap-1',
+  xs: 'h-8 px-2 text-[11px] rounded-[var(--radius-sm)] gap-1',
   sm: 'h-9 sm:h-8 px-3 text-[12px] rounded-[var(--radius-sm)] gap-1.5',
   md: 'h-10 sm:h-9 px-3.5 text-[13px] rounded-[var(--radius-md)] gap-2',
   lg: 'h-11 sm:h-10 px-4.5 text-[14px] rounded-[var(--radius-md)] gap-2',

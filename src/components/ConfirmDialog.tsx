@@ -127,7 +127,7 @@ export function ModalShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4 pb-safe overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/70] flex items-center justify-center p-3 sm:p-4 pb-safe overflow-y-auto"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) {
           onClose();
@@ -141,7 +141,7 @@ export function ModalShell({
         aria-labelledby={ariaLabelledBy}
         aria-label={ariaLabel}
         tabIndex={-1}
-        className={`w-full ${maxWidthClass} max-h-[90dvh] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--border-strong)] carmen-glass text-[var(--text)] my-auto outline-none ${className}`}
+        className={`w-full ${maxWidthClass} max-h-[90dvh] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] my-auto outline-none ${className}`}
         style={{ boxShadow: 'var(--shadow-float)' }}
       >
         {children}

@@ -25,7 +25,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { COPY, formatActionVerb } from '../../i18n';
 import {
   getAgentToolCategory,
@@ -33,6 +33,7 @@ import {
   summarizeAgentSteps,
 } from '../../lib/agentStepsFormat';
 import { extractPlanSection, parseMarkdownSegments } from '../../lib/chatMarkdown';
+import { computeVirtualWindow } from '../../lib/virtualList';
 import type {
   AgentPlanSummary,
   AgentTaskState,
@@ -46,6 +47,7 @@ import type {
   PermissionRiskCategory,
   PlanApprovalRequestEvent,
   ProviderModel,
+  ProviderType,
   RequirementChecklistItem,
   SkillMetadataItem,
   SkillTurnTraceItem,
@@ -196,7 +198,7 @@ function CodeBlockWithCopy({
           type="button"
           onClick={handleCopy}
           aria-label={copied ? t.copiedCode : t.copyCode}
-          className="inline-flex items-center gap-1 min-h-[28px] sm:min-h-[26px] px-2 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[11px] text-[var(--text)] cursor-pointer transition-colors"
+          className="inline-flex items-center gap-1 min-h-[32px] px-2 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[11px] text-[var(--text)] cursor-pointer transition-colors"
         >
           {copied ? (
             <>
@@ -397,7 +399,7 @@ function ActionRow({ action, locale }: { action: ToolActionEvent; locale: Locale
     : action.target;
 
   return (
-    <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)]/80 text-[12px] overflow-hidden">
+    <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] text-[12px] overflow-hidden">
       <button
         type="button"
         onClick={() => canExpand && setExpanded((e) => !e)}
@@ -438,7 +440,7 @@ function ActionRow({ action, locale }: { action: ToolActionEvent; locale: Locale
           ))}
       </button>
       {expanded && cmdInfo && (
-        <div className="border-t border-[var(--border)] bg-[var(--bg)]/60 p-2 space-y-2">
+        <div className="border-t border-[var(--border)] bg-[var(--bg)] p-2 space-y-2">
           <div className="space-y-1">
             <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
               {t.cmdRequestLabel}
@@ -471,7 +473,7 @@ function ActionRow({ action, locale }: { action: ToolActionEvent; locale: Locale
         </div>
       )}
       {expanded && !cmdInfo && action.detail && (
-        <div className="border-t border-[var(--border)] bg-[var(--bg)]/60 px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-muted)] whitespace-pre-wrap break-all max-h-44 overflow-auto">
+        <div className="border-t border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--text-muted)] whitespace-pre-wrap break-all max-h-44 overflow-auto">
           {action.detail}
         </div>
       )}
@@ -503,7 +505,7 @@ function AgentStepsCard({
   return (
     <div
       data-testid="chat-activity-card"
-      className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-2)]/75 overflow-hidden"
+      className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-2)] overflow-hidden"
     >
       <button
         type="button"
@@ -564,7 +566,7 @@ function AgentStepsCard({
       {((expanded && hasPlan) || visibleActions.length > 0) && (
         <div className="border-t border-[var(--border)] px-2 py-2 space-y-2 max-h-72 overflow-y-auto">
           {expanded && hasPlan && (
-            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)]/60 px-2.5 py-2 space-y-1">
+            <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-2 space-y-1">
               <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                 {t.activityPlanLabel}
               </div>
@@ -590,6 +592,109 @@ function AgentStepsCard({
     </div>
   );
 }
+
+const ChatMessageRow = memo(function ChatMessageRow({
+  msg,
+  locale,
+  fallbackProvider,
+  deferred,
+  onRestoreVersion,
+  onOpenDiff,
+}: {
+  msg: ChatMessage;
+  locale: Locale;
+  fallbackProvider: ProviderType;
+  deferred?: boolean;
+  onRestoreVersion: (versionId: string) => void;
+  onOpenDiff: (versionId: string) => void;
+}) {
+  const t = COPY[locale];
+  const isAssistant = msg.role === 'assistant';
+  const extracted = useMemo(
+    () => (isAssistant ? extractPlanSection(msg.content) : { planMarkdown: null, answerMarkdown: msg.content }),
+    [isAssistant, msg.content]
+  );
+  const combinedPlan = useMemo(
+    () =>
+      isAssistant
+        ? [msg.plan, extracted.planMarkdown].filter((s): s is string => Boolean(s && s.trim())).join('\n\n') || null
+        : msg.plan || null,
+    [isAssistant, msg.plan, extracted.planMarkdown]
+  );
+  const toolEvents = msg.toolEvents || [];
+  const showActivityCard = toolEvents.length > 0 || Boolean(combinedPlan);
+
+  return (
+    <div className={`space-y-2 ${deferred ? 'carmen-deferred-item' : ''}`}>
+      <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
+        {msg.role === 'user' ? (
+          <span className="font-medium text-[var(--text)]">{t.chatRoleYou}</span>
+        ) : (
+          <ModelIdentityInline
+            provider={msg.provider || fallbackProvider}
+            modelId={msg.model || 'Model'}
+            modelName={msg.model || 'Model'}
+            size={14}
+          />
+        )}
+        {msg.mode === 'discuss' && msg.role === 'assistant' && <span>{t.modeDiscuss}</span>}
+      </div>
+
+      {showActivityCard && (
+        <AgentStepsCard actions={toolEvents} planMarkdown={combinedPlan} locale={locale} isWorking={false} />
+      )}
+
+      {msg.role === 'user' ? (
+        <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words rounded-[14px] border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2.5 text-[var(--text)]">
+          {msg.content}
+        </div>
+      ) : (
+        extracted.answerMarkdown && (
+          <SafeMarkdownContent content={extracted.answerMarkdown} locale={locale} />
+        )
+      )}
+
+      {msg.role === 'assistant' &&
+        ((msg.tokensIn ?? 0) > 0 || (msg.tokensOut ?? 0) > 0 || (msg.estimatedCostUsd ?? 0) > 0) && (
+          <div data-testid="message-usage" className="text-[11px] text-[var(--text-muted)] font-mono">
+            {(msg.tokensIn ?? 0) > 0 && <span>in {msg.tokensIn} tok</span>}
+            {(msg.tokensOut ?? 0) > 0 && (
+              <span>
+                {(msg.tokensIn ?? 0) > 0 ? ' · ' : ''}out {msg.tokensOut} tok
+              </span>
+            )}
+            {(msg.estimatedCostUsd ?? 0) > 0 && (
+              <span>
+                {(msg.tokensIn ?? 0) > 0 || (msg.tokensOut ?? 0) > 0 ? ' · ' : ''}~$
+                {(msg.estimatedCostUsd as number).toFixed(4)}
+              </span>
+            )}
+          </div>
+        )}
+
+      {msg.versionId && (
+        <div className="flex items-center gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() => onRestoreVersion(msg.versionId!)}
+            className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
+          >
+            <History className="w-3 h-3" strokeWidth={1.5} />
+            <span>{t.restoreToVersion}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDiff(msg.versionId!)}
+            className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
+          >
+            <GitCompare className="w-3 h-3" strokeWidth={1.5} />
+            <span>Diff</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
 
 export function ChatPanel({
   locale,
@@ -655,6 +760,13 @@ export function ChatPanel({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const wasStreamingRef = useRef(streaming);
   const [isNearBottom, setIsNearBottom] = useState(true);
+  const [scrollMetrics, setScrollMetrics] = useState<{
+    top: number;
+    height: number;
+    heights: Record<number, number>;
+  }>({ top: 0, height: 600, heights: {} });
+  const measuredHeightsRef = useRef<Record<number, number>>({});
+  const scrollRafRef = useRef<number | null>(null);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [activeSlashIdx, setActiveSlashIdx] = useState(0);
   const [liveStripOpen, setLiveStripOpen] = useState(false);
@@ -664,6 +776,8 @@ export function ChatPanel({
   const [extraStepsById, setExtraStepsById] = useState<Record<string, number>>({});
 
   const activeModel = models.find((m) => `${m.providerKeyId}::${m.id}` === selectedModelKey) ?? models[0] ?? null;
+  const fallbackProvider: ProviderType = activeModel?.provider || 'custom';
+  const useVirtualMessages = messages.length > 40;
 
   const isMac = useMemo(
     () => typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent),
@@ -671,9 +785,12 @@ export function ChatPanel({
   );
 
   // Session token estimate (KEY-7), including live streaming step usage
-  const sessionTokens =
-    messages.reduce((acc, m) => acc + (m.tokensIn || 0) + (m.tokensOut || 0), 0) +
-    (streaming && streamingUsage ? (streamingUsage.tokensIn || 0) + (streamingUsage.tokensOut || 0) : 0);
+  const sessionTokens = useMemo(
+    () =>
+      messages.reduce((acc, m) => acc + (m.tokensIn || 0) + (m.tokensOut || 0), 0) +
+      (streaming && streamingUsage ? (streamingUsage.tokensIn || 0) + (streamingUsage.tokensOut || 0) : 0),
+    [messages, streaming, streamingUsage]
+  );
 
   // Smart auto-scroll only while user stays near bottom
   useEffect(() => {
@@ -681,6 +798,32 @@ export function ChatPanel({
       bottomRef.current?.scrollIntoView({ behavior: 'auto' });
     }
   }, [messages.length, streamingText, streamingActions.length, isNearBottom]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, []);
+
+  const virtualWindow = useMemo(() => {
+    if (!useVirtualMessages) return null;
+    return computeVirtualWindow({
+      itemCount: messages.length,
+      scrollTop: scrollMetrics.top,
+      viewportHeight: scrollMetrics.height,
+      estimatedItemHeight: 140,
+      overscan: 6,
+      measuredHeights: scrollMetrics.heights,
+    });
+  }, [useVirtualMessages, messages.length, scrollMetrics]);
+
+  const measureVirtualRow = useCallback((index: number, node: HTMLDivElement | null) => {
+    if (!node) return;
+    const h = node.getBoundingClientRect().height;
+    if (h > 0 && Math.abs((measuredHeightsRef.current[index] || 0) - h) > 4) {
+      measuredHeightsRef.current[index] = h;
+    }
+  }, []);
 
   // Refocus textarea automatically once streaming finishes
   useEffect(() => {
@@ -705,12 +848,28 @@ export function ChatPanel({
     const el = scrollContainerRef.current;
     if (!el) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setIsNearBottom(distance <= 80);
+    setIsNearBottom(distance <= 48);
+    if (useVirtualMessages && scrollRafRef.current === null) {
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        const cur = scrollContainerRef.current;
+        if (!cur) return;
+        setScrollMetrics({
+          top: cur.scrollTop,
+          height: cur.clientHeight || 600,
+          heights: { ...measuredHeightsRef.current },
+        });
+      });
+    }
   }
 
   function scrollToBottom() {
     setIsNearBottom(true);
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    bottomRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth' });
   }
 
   const lastMessage = messages[messages.length - 1];
@@ -808,20 +967,20 @@ export function ChatPanel({
   }
 
   return (
-    <section aria-label={t.chatPanelAria} className="h-full flex flex-col carmen-glass min-w-0 relative">
+    <section aria-label={t.chatPanelAria} className="h-full flex flex-col bg-[var(--surface)] min-w-0 relative">
       {/* Mode bar (Build vs Discuss — WS-10) + Skill Mode */}
-      <div className="h-9 px-3 border-b border-[var(--border)] carmen-glass-bar flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
+      <div className="h-10 px-3 border-b border-[var(--border)] bg-[var(--surface-elevated)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
         <div className="flex items-center gap-2 shrink-0">
           <div
             role="group"
             aria-label={t.agentModeAria}
-            className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] carmen-glass-silver p-0.5"
+            className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] p-0.5"
           >
             <button
               type="button"
               onClick={() => onModeChange('build')}
               aria-pressed={mode === 'build'}
-              className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+              className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium cursor-pointer ${
                 mode === 'build'
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
@@ -833,7 +992,7 @@ export function ChatPanel({
               type="button"
               onClick={() => onModeChange('discuss')}
               aria-pressed={mode === 'discuss'}
-              className={`h-7 px-2.5 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+              className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium cursor-pointer ${
                 mode === 'discuss'
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
@@ -849,7 +1008,7 @@ export function ChatPanel({
               aria-pressed={requirePlanApproval}
               onClick={() => onRequirePlanApprovalChange(!requirePlanApproval)}
               title={t.planGateToggleLabel}
-              className={`h-7 px-2 rounded-[6px] border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
+              className={`h-8 px-2 rounded-[6px] border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                 requirePlanApproval
                   ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                   : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -869,7 +1028,7 @@ export function ChatPanel({
                 const v = e.target.value;
                 onSkillModeOptionChange(v === 'manual' ? 'manual' : v === 'builtin' ? 'builtin' : 'auto');
               }}
-              className="h-7 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)] cursor-pointer"
+              className="h-8 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)] cursor-pointer"
             >
               <option value="auto">{t.skillsModeLabel}: {t.skillsModeAuto}</option>
               <option value="manual">{t.skillsModeLabel}: {t.skillsModeManual}</option>
@@ -901,86 +1060,49 @@ export function ChatPanel({
           <div className="py-6 text-[13px] text-[var(--text-muted)]">{t.chatEmptyState}</div>
         )}
 
-        {messages.map((msg) => {
-          const isAssistant = msg.role === 'assistant';
-          const extracted = isAssistant ? extractPlanSection(msg.content) : { planMarkdown: null, answerMarkdown: msg.content };
-          const combinedPlan = isAssistant
-            ? [msg.plan, extracted.planMarkdown].filter((s): s is string => Boolean(s && s.trim())).join('\n\n') || null
-            : msg.plan || null;
-          const toolEvents = msg.toolEvents || [];
-          const showActivityCard = toolEvents.length > 0 || Boolean(combinedPlan);
-
-          return (
-          <div key={msg.id} className="space-y-2">
-            <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
-              {msg.role === 'user' ? (
-                <span className="font-medium text-[var(--text)]">{t.chatRoleYou}</span>
-              ) : (
-                <ModelIdentityInline
-                  provider={msg.provider || activeModel?.provider || 'custom'}
-                  modelId={msg.model || 'Model'}
-                  modelName={msg.model || 'Model'}
-                  size={14}
-                />
-              )}
-              {msg.mode === 'discuss' && msg.role === 'assistant' && <span>{t.modeDiscuss}</span>}
-            </div>
-
-            {showActivityCard && (
-              <AgentStepsCard actions={toolEvents} planMarkdown={combinedPlan} locale={locale} isWorking={false} />
+        {virtualWindow ? (
+          <>
+            {virtualWindow.topSpacerPx > 0 && (
+              <div style={{ height: virtualWindow.topSpacerPx }} aria-hidden="true" />
             )}
-
-            {msg.role === 'user' ? (
-              <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words rounded-[14px] border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2.5 text-[var(--text)]">
-                {msg.content}
-              </div>
-            ) : (
-              extracted.answerMarkdown && (
-                <SafeMarkdownContent content={extracted.answerMarkdown} locale={locale} />
-              )
-            )}
-
-            {msg.role === 'assistant' &&
-              ((msg.tokensIn ?? 0) > 0 || (msg.tokensOut ?? 0) > 0 || (msg.estimatedCostUsd ?? 0) > 0) && (
-                <div data-testid="message-usage" className="text-[11px] text-[var(--text-muted)] font-mono">
-                  {(msg.tokensIn ?? 0) > 0 && <span>in {msg.tokensIn} tok</span>}
-                  {(msg.tokensOut ?? 0) > 0 && <span>{(msg.tokensIn ?? 0) > 0 ? ' · ' : ''}out {msg.tokensOut} tok</span>}
-                  {(msg.estimatedCostUsd ?? 0) > 0 && (
-                    <span>{(msg.tokensIn ?? 0) > 0 || (msg.tokensOut ?? 0) > 0 ? ' · ' : ''}~${(msg.estimatedCostUsd as number).toFixed(4)}</span>
-                  )}
+            {messages.slice(virtualWindow.startIndex, virtualWindow.endIndex).map((msg, localIdx) => {
+              const idx = virtualWindow.startIndex + localIdx;
+              return (
+                <div key={msg.id} ref={(el) => measureVirtualRow(idx, el)}>
+                  <ChatMessageRow
+                    msg={msg}
+                    locale={locale}
+                    fallbackProvider={fallbackProvider}
+                    onRestoreVersion={onRestoreVersion}
+                    onOpenDiff={onOpenDiff}
+                  />
                 </div>
-              )}
-
-            {msg.versionId && (
-              <div className="flex items-center gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => onRestoreVersion(msg.versionId!)}
-                  className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <History className="w-3 h-3" strokeWidth={1.5} />
-                  <span>{t.restoreToVersion}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenDiff(msg.versionId!)}
-                  className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <GitCompare className="w-3 h-3" strokeWidth={1.5} />
-                  <span>Diff</span>
-                </button>
-              </div>
+              );
+            })}
+            {virtualWindow.bottomSpacerPx > 0 && (
+              <div style={{ height: virtualWindow.bottomSpacerPx }} aria-hidden="true" />
             )}
-          </div>
-          );
-        })}
+          </>
+        ) : (
+          messages.map((msg, idx) => (
+            <ChatMessageRow
+              key={msg.id}
+              msg={msg}
+              locale={locale}
+              fallbackProvider={fallbackProvider}
+              deferred={messages.length > 15 && idx < messages.length - 8}
+              onRestoreVersion={onRestoreVersion}
+              onOpenDiff={onOpenDiff}
+            />
+          ))
+        )}
 
         {showContinue && (
           <div className="flex justify-start">
             <button
               type="button"
               onClick={() => (onContinue ? onContinue() : onSend(locale === 'id' ? 'lanjutkan' : 'continue'))}
-              className="h-7 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12px] font-medium text-white cursor-pointer"
+              className="h-8 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[12px] font-medium text-white cursor-pointer"
             >
               {resumableCheckpointId ? t.resumeFromCheckpoint : t.continueWork}
             </button>
@@ -1053,7 +1175,7 @@ export function ChatPanel({
             <button
               type="button"
               onClick={onStop}
-              className="h-7 px-2 rounded-[6px] border border-[var(--error)] text-[var(--error-text)] text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+              className="h-8 px-2 rounded-[6px] border border-[var(--error)] text-[var(--error-text)] text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
             >
               <Square className="w-3 h-3 fill-current" />
               <span>{t.stop}</span>
@@ -1411,7 +1533,7 @@ export function ChatPanel({
                               [req.requestId]: editedSteps.map((x, i) => (i === idx ? { ...x, title: val } : x)),
                             }));
                           }}
-                          className="flex-1 h-7 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                          className="flex-1 h-8 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
                         />
                       </div>
                     ))}
@@ -1429,7 +1551,7 @@ export function ChatPanel({
                       type="button"
                       disabled={busy || !onPlanDecision}
                       onClick={() => onPlanDecision?.(req.requestId, 'reject', feedback || undefined)}
-                      className="h-7 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                      className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
                     >
                       {t.planReject}
                     </button>
@@ -1437,7 +1559,7 @@ export function ChatPanel({
                       type="button"
                       disabled={busy || !onPlanDecision}
                       onClick={() => onPlanDecision?.(req.requestId, 'revise', feedback || undefined, editedSteps)}
-                      className="h-7 px-3 rounded-[6px] border border-[var(--warning)] bg-[var(--surface)] text-[var(--warning-text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                      className="h-8 px-3 rounded-[6px] border border-[var(--warning)] bg-[var(--surface)] text-[var(--warning-text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
                     >
                       {t.planRevise}
                     </button>
@@ -1445,7 +1567,7 @@ export function ChatPanel({
                       type="button"
                       disabled={busy || !onPlanDecision}
                       onClick={() => onPlanDecision?.(req.requestId, 'approve', feedback || undefined, editedSteps)}
-                      className="h-7 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                      className="h-8 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
                     >
                       {t.planApprove}
                     </button>
@@ -1483,7 +1605,7 @@ export function ChatPanel({
                           type="button"
                           disabled={busy || !onAnswerQuestion}
                           onClick={() => onAnswerQuestion?.(q.questionId, opt, opt)}
-                          className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)] hover:text-[var(--accent-text)] text-[12px] text-[var(--text)] cursor-pointer disabled:opacity-50"
+                          className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)] hover:text-[var(--accent-text)] text-[12px] text-[var(--text)] cursor-pointer disabled:opacity-50"
                         >
                           {opt}
                         </button>
@@ -1548,7 +1670,7 @@ export function ChatPanel({
                           key={n}
                           type="button"
                           onClick={() => setExtraStepsById((prev) => ({ ...prev, [cp.checkpointId]: n }))}
-                          className={`h-6 px-2 rounded border text-[11px] font-mono cursor-pointer ${
+                          className={`h-8 px-2.5 rounded border text-[11px] font-mono cursor-pointer ${
                             selectedExtra === n
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                               : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)]'
@@ -1563,7 +1685,7 @@ export function ChatPanel({
                         type="button"
                         disabled={busy || !onCheckpointDecision}
                         onClick={() => onCheckpointDecision?.(cp.checkpointId, 'stop')}
-                        className="h-7 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                        className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] text-[12px] font-medium cursor-pointer disabled:opacity-50"
                       >
                         {t.checkpointStop}
                       </button>
@@ -1571,7 +1693,7 @@ export function ChatPanel({
                         type="button"
                         disabled={busy || !onCheckpointDecision}
                         onClick={() => onCheckpointDecision?.(cp.checkpointId, 'extend', selectedExtra)}
-                        className="h-7 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                        className="h-8 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
                       >
                         {t.checkpointExtend} (+{selectedExtra})
                       </button>
@@ -1631,7 +1753,7 @@ export function ChatPanel({
                       type="button"
                       disabled={busy || !onRespondApproval}
                       onClick={() => onRespondApproval?.(req.approvalId, 'deny')}
-                      className="h-7 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text)] text-[12px] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text)] text-[12px] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {t.permissionDeny}
                     </button>
@@ -1639,7 +1761,7 @@ export function ChatPanel({
                       type="button"
                       disabled={busy || !onRespondApproval}
                       onClick={() => onRespondApproval?.(req.approvalId, 'allow')}
-                      className="h-7 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="h-8 px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {t.permissionAllow}
                     </button>
@@ -1661,7 +1783,7 @@ export function ChatPanel({
                 <button
                   type="button"
                   onClick={onRetry}
-                  className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <RefreshCw className="w-3 h-3" strokeWidth={1.5} />
                   <span>{t.retry}</span>
@@ -1671,7 +1793,7 @@ export function ChatPanel({
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] text-[12px] font-medium cursor-pointer"
+                  className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] text-[12px] font-medium cursor-pointer"
                 >
                   {t.openSettingsProvider}
                 </button>
@@ -1686,9 +1808,10 @@ export function ChatPanel({
       {!isNearBottom && (
         <button
           type="button"
+          data-testid="chat-scroll-to-bottom"
           onClick={scrollToBottom}
           aria-label={t.scrollToBottom}
-          className="absolute right-3 bottom-3 z-10 h-7 px-2.5 rounded-[6px] border border-[var(--border-strong)] carmen-glass hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text)] flex items-center gap-1 cursor-pointer"
+          className="absolute right-3 bottom-3 z-10 h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text)] flex items-center gap-1 cursor-pointer"
           style={{ boxShadow: 'var(--shadow-float)' }}
         >
           <ArrowDown className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -1698,9 +1821,9 @@ export function ChatPanel({
       </div>
 
       {/* Bottom prompt box */}
-      <div className="p-2.5 border-t border-[var(--border)] carmen-glass-bar space-y-1.5 shrink-0 relative">
+      <div className="p-2.5 border-t border-[var(--border)] bg-[var(--surface-elevated)] space-y-1.5 shrink-0 relative">
         {!streaming && lastTurnSkillTrace.length > 0 && (
-          <div className="rounded-[6px] border border-[var(--border)] carmen-glass-silver px-2.5 py-1.5 text-[11px] flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1.5 text-[11px] flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-medium text-[var(--text-muted)]">{t.skillsActiveTraceTitle}:</span>
             {lastTurnSkillTrace.map((item) => (
               <span
@@ -1721,7 +1844,7 @@ export function ChatPanel({
           <div
             role="listbox"
             aria-label={t.slashCommandsAria}
-            className="absolute left-2.5 right-2.5 bottom-full mb-1 z-30 rounded-[var(--radius-md)] border border-[var(--border-strong)] carmen-glass p-1 divide-y divide-[var(--border)] max-h-64 overflow-y-auto"
+            className="absolute left-2.5 right-2.5 bottom-full mb-1 z-30 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface)] p-1 divide-y divide-[var(--border)] max-h-64 overflow-y-auto"
             style={{ boxShadow: 'var(--shadow-float)' }}
           >
             {slashSuggestions.map((item, idx) => (
@@ -1749,7 +1872,7 @@ export function ChatPanel({
           <div className="text-[12px] text-[var(--text-muted)] px-0.5">{t.promptDiscussHint}</div>
         )}
         {attachedImage && (
-          <div className="rounded-[6px] border border-[var(--border)] carmen-glass-silver px-2 py-1.5 space-y-1">
+          <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 space-y-1">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <img
@@ -1767,7 +1890,7 @@ export function ChatPanel({
                   onClick={onClearAttachedImage}
                   aria-label={t.removeAttachedImage}
                   title={t.removeAttachedImage}
-                  className="h-6 w-6 rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] flex items-center justify-center shrink-0 cursor-pointer"
+                  className="h-8 w-8 rounded-[4px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={1.6} />
                 </button>
@@ -1784,7 +1907,7 @@ export function ChatPanel({
             )}
           </div>
         )}
-        <div className="rounded-[16px] border border-[var(--border-strong)] carmen-glass-silver focus-within:ring-2 focus-within:ring-[var(--accent)] focus-within:border-[var(--accent)] px-1 pt-0.5">
+        <div className="rounded-[16px] border border-[var(--border-strong)] bg-[var(--surface-2)] focus-within:ring-2 focus-within:ring-[var(--accent)] focus-within:border-[var(--accent)] px-1 pt-0.5">
           <label htmlFor="workspace-chat-input" className="sr-only">
             {t.promptForAiAria}
           </label>
@@ -1868,7 +1991,7 @@ export function ChatPanel({
               <button
                 type="button"
                 onClick={onStop}
-                className="h-9 sm:h-7 px-2.5 rounded-[6px] border border-[var(--error)] text-[var(--error-text)] text-[12px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                className="h-9 sm:h-8 px-2.5 rounded-[6px] border border-[var(--error)] text-[var(--error-text)] text-[12px] font-medium flex items-center gap-1 shrink-0 cursor-pointer"
               >
                 <Square className="w-3 h-3 fill-current" />
                 <span>{t.stop}</span>
@@ -1880,7 +2003,7 @@ export function ChatPanel({
                 onClick={submit}
                 aria-label={t.send}
                 title={isMac ? 'Cmd+Enter' : 'Ctrl+Enter'}
-                className="h-9 w-9 sm:h-7 sm:w-7 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+                className="h-9 w-9 sm:h-8 sm:w-8 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
               >
                 <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
               </button>

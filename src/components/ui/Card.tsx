@@ -23,7 +23,7 @@ export function Card({
 }: CardProps) {
   return (
     <div
-      className={`carmen-glass rounded-[var(--radius-lg)] border border-[var(--border)] ${
+      className={`bg-[var(--surface)] rounded-[var(--radius-lg)] border border-[var(--border)] ${
         elevated ? 'shadow-[var(--shadow-sm)]' : 'shadow-[var(--shadow-xs)]'
       } ${
         interactive

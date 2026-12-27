@@ -506,7 +506,8 @@ VALUES
   ('019_sandbox_free_network', 'Add projects.sandbox_network_enabled toggle for free container mode network access'),
   ('020_permission_mode', 'Add projects.permission_mode for per-project agent permission mode (ask/auto/default)'),
   ('021_admin_only_coarena_and_builtin_skills', 'Disable pre-existing non-admin Coarena provider keys and remove non-admin built-in skill preferences'),
-  ('022_fase2_agent_core', 'Add project budgets/hooks columns, agent_turn_checkpoints, project_todos, and project_requirement_checklists tables')
+  ('022_fase2_agent_core', 'Add project budgets/hooks columns, agent_turn_checkpoints, project_todos, and project_requirement_checklists tables'),
+  ('023_dark_only_theme_migration', 'Migrate all users to dark-only theme')
 ON CONFLICT (version) DO NOTHING;
 
 -- Core platform tables remain strictly in the platform schema (`users`, `sessions`, `projects`, `provider_keys`).
