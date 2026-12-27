@@ -20,6 +20,7 @@ import {
   type SandboxIsolationDriver,
 } from './isolation';
 import { runtimeManager } from './runtimeAdapter';
+import { detectProjectRuntimeAdapter, type ProjectRuntimeAdapterId } from './projectRuntimeAdapters';
 import {
   buildSanitizedChildEnvAsync,
   ensureProjectDependenciesInstalled,
@@ -670,6 +671,31 @@ export class BackendRuntimeManager {
     if (!entryRel) return false;
     const entryRow = files.find((f) => f.path === entryRel);
     return Boolean(entryRow && entryRow.content.trim() && isBackendSourceRunnableServer(entryRow.content));
+  }
+
+  async getRuntimeBackendInfo(projectId: string): Promise<{
+    adapterId: ProjectRuntimeAdapterId;
+    displayName: string;
+    supportsHttpHealthPreview: boolean;
+    supportsNodeUnixSocket: boolean;
+    defaultPort: number;
+    optionalServices: readonly ('postgres' | 'redis')[];
+    status: BackendRuntimeStatus;
+  }> {
+    const project = await asyncDb.get<{ stack: string }>('SELECT stack FROM projects WHERE id = ?', projectId);
+    const files = await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ?', projectId);
+    const adapter = detectProjectRuntimeAdapter(files.map((f) => f.path), project?.stack || '');
+    const supportsNodeUnixSocket =
+      (adapter.id === 'node-web' || adapter.id === 'node-api-worker') && (await this.hasRunnableBackend(projectId));
+    return {
+      adapterId: adapter.id,
+      displayName: adapter.displayName,
+      supportsHttpHealthPreview: adapter.supportsHttpHealthPreview,
+      supportsNodeUnixSocket,
+      defaultPort: adapter.defaultPort,
+      optionalServices: adapter.optionalServices,
+      status: this.getStatus(projectId),
+    };
   }
 
   async checkHealth(projectId: string): Promise<BackendRuntimeStatus> {

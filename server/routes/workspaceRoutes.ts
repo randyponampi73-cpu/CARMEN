@@ -27,6 +27,8 @@ import { mcpRateLimiter } from '../middleware/rateLimiter';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { verifyProjectInBrowserAsync } from '../runtime/browserVerifier';
 import { resolveEffectiveFreeSandboxStatusAsync } from '../runtime/freeContainer';
+import { detectProjectRuntimeAdapter, probeApkBuildCapability } from '../runtime/projectRuntimeAdapters';
+import { provisionProjectServicesAsync } from '../runtime/serviceProvisioner';
 import {
   detectProjectArchitectureAsync,
   getPreviewIdleTimeoutMs,
@@ -546,6 +548,38 @@ export function registerWorkspaceRoutes(app: Express, deps: WorkspaceRoutesDeps)
     const cur = backendRuntimeManager.getStatus(req.params.id);
     const backend = cur.status === 'running' ? await backendRuntimeManager.checkHealth(req.params.id) : cur;
     return res.json({ backend, logs: backendRuntimeManager.getLogs(req.params.id) });
+  }));
+
+  app.get('/api/projects/:id/runtime/services', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
+    const project = await asyncDb.get<{ stack: string; sandbox_network_enabled: boolean | number; permission_mode: string | null }>(
+      'SELECT stack, sandbox_network_enabled, permission_mode FROM projects WHERE id = ?',
+      req.params.id
+    );
+    const paths = (await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ?', req.params.id)).map(
+      (r) => r.path
+    );
+    const adapter = detectProjectRuntimeAdapter(paths, project?.stack || '');
+    const services = await provisionProjectServicesAsync({
+      projectId: req.params.id,
+      adapterId: adapter.id,
+      preferredPort: adapter.defaultPort || 4100,
+      optionalServices: adapter.optionalServices,
+      sandboxNetworkEnabled: Boolean(project?.sandbox_network_enabled),
+      permissionMode: project?.permission_mode || null,
+    });
+    return res.json({
+      adapter: {
+        id: adapter.id,
+        displayName: adapter.displayName,
+        category: adapter.category,
+        language: adapter.language,
+        supportsWebPreview: adapter.supportsWebPreview,
+        supportsHttpHealthPreview: adapter.supportsHttpHealthPreview,
+        commands: adapter.getCommands(paths),
+      },
+      services,
+      ...(adapter.category === 'mobile' ? { apkBuild: probeApkBuildCapability() } : {}),
+    });
   }));
 
   app.post('/api/projects/:id/backend/start', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {

@@ -16,9 +16,50 @@ const BUILD_ACTION_RE =
  * When a user explicitly asks for one of these, do not silently coerce to an unrelated starter.
  */
 const UNSUPPORTED_FRAMEWORK_RE =
-  /\b(?:next\.?js|nuxt(?:\.?js)?|vue(?:\.?js)?|svelte(?:kit)?|astro|angular|solid(?:js)?|qwik|remix|expo|react\s+native|flutter|django|laravel|rails|flask|fastapi|spring\s+boot)\b/i;
+  /\b(?:next\.?js|nuxt(?:\.?js)?|vue(?:\.?js)?|svelte(?:kit)?|astro|angular|solid(?:js)?|qwik|remix|flutter|rails|flask)\b/i;
 
 const KEYWORD_RULES: ReadonlyArray<{ pattern: RegExp; templateId: string }> = [
+  // Fase 3 Multi-Runtime Templates (specific frameworks first)
+  {
+    pattern: /\b(?:expo|react\s+native)\b/i,
+    templateId: 'mobile-expo-web',
+  },
+  {
+    pattern: /\bdjango\b/i,
+    templateId: 'python-django-service',
+  },
+  {
+    pattern: /\bfastapi\b/i,
+    templateId: 'python-fastapi-service',
+  },
+  {
+    pattern: /\b(?:laravel|php\s+api|php\s+backend)\b/i,
+    templateId: 'php-laravel-service',
+  },
+  {
+    pattern: /\b(?:golang|\bgo\b\s+(?:http|api|backend|service|microservice))\b/i,
+    templateId: 'go-http-service',
+  },
+  {
+    pattern: /\b(?:spring\s*boot|java\s+(?:http|api|backend|service))\b/i,
+    templateId: 'java-http-service',
+  },
+  {
+    pattern: /\brust\s+(?:http|api|backend|service|cargo)\b/i,
+    templateId: 'rust-http-service',
+  },
+  {
+    pattern: /\b(?:dotnet|\.net|asp\.net|c#\s+(?:api|backend|service))\b/i,
+    templateId: 'dotnet-web-service',
+  },
+  {
+    pattern: /\b(?:cli\s+tool|command[- ]line\s+tool|library\s+package|reusable\s+library|npm\s+library)\b/i,
+    templateId: 'cli-library-ts',
+  },
+  {
+    pattern: /\b(?:worker|cron\s+job|job\s+queue|websocket\s+server|api\s*\+\s*worker|headless\s+api)\b/i,
+    templateId: 'node-api-worker-queue',
+  },
   // Express backend explicitly requested
   {
     pattern: /\bexpress(?:\.?js)?\b/i,

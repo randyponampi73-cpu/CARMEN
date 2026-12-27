@@ -2,7 +2,13 @@ import { asyncDb } from '../db';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { formatBrowserVerificationReportForAgent, verifyProjectInBrowserAsync } from '../runtime/browserVerifier';
 import { inspectPreviewEntryHealth } from '../runtime/preview';
+import {
+  detectProjectRuntimeAdapter,
+  probeApkBuildCapability,
+  probeBinaryToolchain,
+} from '../runtime/projectRuntimeAdapters';
 import { runtimeManager } from '../runtime/runtimeAdapter';
+import { provisionProjectServicesAsync } from '../runtime/serviceProvisioner';
 import {
   ensureProjectDependenciesInstalled,
   formatDependenciesMissingError,
@@ -770,8 +776,22 @@ export async function executeTool(
   }
 
   if (name === 'run_tests' || name === 'build_project') {
+    const projectRow = await asyncDb.get<{ stack: string }>('SELECT stack FROM projects WHERE id = ?', projectId);
+    const projectPaths = (await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ?', projectId)).map(
+      (r) => r.path
+    );
+    const runtimeAdapter = detectProjectRuntimeAdapter(projectPaths, projectRow?.stack || '');
+    const adapterCmds = runtimeAdapter.getCommands(projectPaths);
+    const isNodeAdapter =
+      runtimeAdapter.id === 'node-web' ||
+      runtimeAdapter.id === 'node-api-worker' ||
+      runtimeAdapter.id === 'cli-library' ||
+      runtimeAdapter.id === 'mobile-expo';
+
     let targetCmd = name === 'run_tests' ? 'npm test' : 'npm run build';
-    if (name === 'run_tests') {
+    if (!isNodeAdapter) {
+      targetCmd = (name === 'run_tests' ? adapterCmds.test : adapterCmds.build) || targetCmd;
+    } else if (name === 'run_tests') {
       const rawScript = typeof safeArgs.script === 'string' ? safeArgs.script.trim() : '';
       const rawTarget = typeof safeArgs.target === 'string' ? safeArgs.target.trim() : '';
       if (rawScript && /^[a-zA-Z0-9:_-]{1,64}$/.test(rawScript)) {
@@ -792,7 +812,9 @@ export async function executeTool(
       }
     }
     const workspaceDir = await projectRuntime.syncWorkspaceToDiskAsync(projectId);
-    const depCheck = inspectMissingBuildDependencies(workspaceDir);
+    const depCheck = isNodeAdapter
+      ? inspectMissingBuildDependencies(workspaceDir)
+      : { missing: false, missingPackages: [], installCommand: '' };
     let installedDeps = false;
     if (depCheck.missing) {
       const roleAllowsInstall =
@@ -897,29 +919,38 @@ export async function executeTool(
   }
 
   if (name === 'validate_project') {
+    const projectRow = await asyncDb.get<{ stack: string }>('SELECT stack FROM projects WHERE id = ?', projectId);
     const files = await asyncDb.all<{ path: string; content: string }>(
       'SELECT path, content FROM project_files WHERE project_id = ? ORDER BY path',
       projectId
     );
     const issues: string[] = [];
     const checks: string[] = [];
+    const adapter = detectProjectRuntimeAdapter(files.map((f) => f.path), projectRow?.stack || '');
 
-    const indexFile =
-      files.find((f) => f.path === 'index.html') ||
-      files.find((f) =>
-        /^(?:client|frontend|web|public|apps\/[^/]+|packages\/[^/]+)\/index\.html$/i.test(f.path)
-      );
-    const hasBackendEntry = files.some((f) =>
-      /^(?:server|api|backend)\/(?:index|app|server|main)\.[tj]s$/i.test(f.path)
-    );
-    if (!indexFile && !hasBackendEntry) {
-      issues.push('Entry point index.html (atau client/index.html / server entrypoint) tidak ditemukan.');
-    } else if (indexFile && indexFile.content.includes('<!-- carmen:blank-starter -->')) {
-      issues.push(`${indexFile.path} masih berupa template kosong.`);
-    } else if (indexFile) {
-      checks.push(`${indexFile.path} OK (${indexFile.content.length} byte)`);
+    if (adapter.id !== 'node-web') {
+      const adapterVal = adapter.validateFiles(files);
+      checks.push(`Adapter runtime: ${adapter.displayName}`);
+      checks.push(...adapterVal.checks);
+      issues.push(...adapterVal.issues);
     } else {
-      checks.push('Backend-only entrypoint terdeteksi');
+      const indexFile =
+        files.find((f) => f.path === 'index.html') ||
+        files.find((f) =>
+          /^(?:client|frontend|web|public|apps\/[^/]+|packages\/[^/]+)\/index\.html$/i.test(f.path)
+        );
+      const hasBackendEntry = files.some((f) =>
+        /^(?:server|api|backend)\/(?:index|app|server|main)\.[tj]s$/i.test(f.path)
+      );
+      if (!indexFile && !hasBackendEntry) {
+        issues.push('Entry point index.html (atau client/index.html / server entrypoint) tidak ditemukan.');
+      } else if (indexFile && indexFile.content.includes('<!-- carmen:blank-starter -->')) {
+        issues.push(`${indexFile.path} masih berupa template kosong.`);
+      } else if (indexFile) {
+        checks.push(`${indexFile.path} OK (${indexFile.content.length} byte)`);
+      } else {
+        checks.push('Backend-only entrypoint terdeteksi');
+      }
     }
 
     const pkgFile = files.find((f) => f.path === 'package.json');
@@ -1101,6 +1132,23 @@ export async function executeTool(
 
   if (name === 'inspect_runtime') {
     await projectRuntime.ensureReadyAsync(projectId);
+    const projectRow = await asyncDb.get<{ stack: string; sandbox_network_enabled: boolean | number; permission_mode: string | null }>(
+      'SELECT stack, sandbox_network_enabled, permission_mode FROM projects WHERE id = ?',
+      projectId
+    );
+    const projectPaths = (await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ?', projectId)).map(
+      (r) => r.path
+    );
+    const adapter = detectProjectRuntimeAdapter(projectPaths, projectRow?.stack || '');
+    const toolchains = adapter.requiredBinaries.map((bin) => probeBinaryToolchain(bin));
+    const serviceAlloc = await provisionProjectServicesAsync({
+      projectId,
+      adapterId: adapter.id,
+      preferredPort: adapter.defaultPort || 4100,
+      optionalServices: adapter.optionalServices,
+      sandboxNetworkEnabled: Boolean(projectRow?.sandbox_network_enabled),
+      permissionMode: projectRow?.permission_mode || null,
+    });
     const entryHealth = await inspectPreviewEntryHealth(projectId).catch((err) => ({
       ok: false,
       installing: false,
@@ -1117,13 +1165,23 @@ export async function executeTool(
     const previewDetail = entryHealth.ok
       ? 'OK'
       : `ERROR (${entryHealth.error || (entryHealth.installing ? 'installing dependencies' : 'unhealthy')})`;
-    const report = [
+    const toolchainSummary = toolchains
+      .map((t) => `${t.binary}=${t.available ? (t.version || 'ok') : 'MISSING'}`)
+      .join(', ');
+    const reportLines = [
+      `Runtime adapter: ${adapter.displayName} (${adapter.id})`,
+      `Toolchain: ${toolchainSummary}`,
+      `Layanan sandbox: port=${serviceAlloc.host}:${serviceAlloc.port}, schema=${serviceAlloc.postgresSchema}, redis=${serviceAlloc.redisStatus}, net=${serviceAlloc.networkPolicy}, mem=${serviceAlloc.resourceBudget.sandboxMemoryPerProcessMb}MB, cpu=${serviceAlloc.resourceBudget.sandboxCpuPerProcess}`,
       `Preview entry: ${previewDetail}`,
-      `Backend kustom: ${hasBackend ? `${backendStatus.status} (healthy=${backendStatus.healthy}, entry=${backendStatus.entryPoint || 'n/a'})` : 'tidak ada'}`,
+      `Backend kustom: ${hasBackend ? `${backendStatus.status} (healthy=${backendStatus.healthy}, entry=${backendStatus.entryPoint || 'n/a'})` : adapter.supportsHttpHealthPreview ? `adapter HTTP (${adapter.id})` : 'tidak ada'}`,
       `Tabel PostgreSQL aktif (${tables.length}): ${tables.length > 0 ? tables.map((t) => `${t.name}(${t.rows.length})`).join(', ') : '(kosong)'}`,
       `Error runtime terakhir: ${lastError ? scrubSecrets(lastError, activeSecrets) : 'tidak ada'}`,
-    ].join('\n');
-    return { ok: Boolean(entryHealth.ok && !lastError), target: 'runtime', result: report, mutated: false };
+    ];
+    if (adapter.category === 'mobile') {
+      const apk = probeApkBuildCapability();
+      reportLines.push(`Build APK: ${apk.available ? 'tersedia' : 'tidak tersedia'} (${apk.reason})`);
+    }
+    return { ok: Boolean(entryHealth.ok && !lastError), target: 'runtime', result: reportLines.join('\n'), mutated: false };
   }
 
   if (name === 'verify_browser') {

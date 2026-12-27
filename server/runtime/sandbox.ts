@@ -21,6 +21,7 @@ import {
   validateSqlSchemaSafe,
   validateTenantWorkspacePath,
 } from '../security';
+import { detectProjectRuntimeAdapter } from './projectRuntimeAdapters';
 import {
   detectSandboxIsolation,
   ensureContainerImageReadyAsync,
@@ -597,7 +598,7 @@ const ALLOWED_NPM_SUBCOMMANDS = new Set([
   '-v',
 ]);
 
-const ALLOWED_NPX_BINS = new Set(['tsc', 'vite', 'eslint', 'prettier', 'tsx', 'vitest', 'jest', 'cap']);
+const ALLOWED_NPX_BINS = new Set(['tsc', 'vite', 'eslint', 'prettier', 'tsx', 'vitest', 'jest', 'cap', 'expo']);
 
 const BINARY_DISK_ASSET_EXTS = new Set([
   '.png',
@@ -1070,8 +1071,10 @@ export function validateParsedCommand(tokens: string[]): { allowed: boolean; bin
 
   // Block path traversal, absolute host paths, or sensitive secret access in any argument
   for (const arg of args) {
+    const isGoWildcard =
+      bin === 'go' && /^(?:\.\/)?(?:[A-Za-z0-9_-]+\/)*\.\.\.$/.test(arg);
     if (
-      arg.includes('..') ||
+      (!isGoWildcard && arg.includes('..')) ||
       isSensitiveHostResourcePath(arg) ||
       /(^|\/)(etc|proc|sys|root|var\/run)\b/i.test(arg) ||
       arg.includes('carmen.db') ||
@@ -1195,9 +1198,94 @@ export function validateParsedCommand(tokens: string[]): { allowed: boolean; bin
     return { allowed: true, bin, args };
   }
 
+  if (bin === 'python3') {
+    if (args.length === 0) {
+      return { allowed: false, reason: 'Jalankan python3 dengan file script atau modul (mis. python3 -m unittest atau python3 main.py).' };
+    }
+    for (const arg of args) {
+      if (arg === '-c' || arg === '--command' || arg.startsWith('-c')) {
+        return { allowed: false, reason: 'Flag inline eval python3 (-c) ditolak oleh kebijakan sandbox.' };
+      }
+    }
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'pytest') {
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'go') {
+    const sub = args[0] || '';
+    if (!['build', 'test', 'vet', 'run', 'version', 'mod'].includes(sub)) {
+      return { allowed: false, reason: `Subperintah go "${sub}" tidak diizinkan di sandbox.` };
+    }
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'php') {
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i];
+      if (/^-[rBERF]/.test(arg) || arg === '-d') {
+        return { allowed: false, reason: `Flag php "${arg}" ditolak oleh kebijakan keamanan sandbox.` };
+      }
+      if (arg === '-S') {
+        const bind = args[i + 1] || '';
+        if (!/^(?:127\.0\.0\.1|localhost):\d{2,5}$/.test(bind)) {
+          return { allowed: false, reason: 'php -S hanya diizinkan pada alamat loopback (127.0.0.1:<port> atau localhost:<port>).' };
+        }
+      }
+    }
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'composer') {
+    const sub = args[0] || '';
+    if (!['validate', 'test', 'dump-autoload', '--version', 'install'].includes(sub)) {
+      return { allowed: false, reason: `Subperintah composer "${sub}" tidak diizinkan di sandbox.` };
+    }
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'java' || bin === 'javac') {
+    for (const arg of args) {
+      if (arg.startsWith('-javaagent') || arg.startsWith('-agentlib') || arg.startsWith('-Xrunjdwp')) {
+        return { allowed: false, reason: `Flag JVM "${arg}" ditolak oleh kebijakan keamanan sandbox.` };
+      }
+    }
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'mvn') {
+    const sub = args[0] || '';
+    if (!['compile', 'test', 'package', '--version', '-v'].includes(sub)) {
+      return { allowed: false, reason: `Subperintah mvn "${sub}" tidak diizinkan di sandbox.` };
+    }
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'cargo') {
+    const sub = args[0] || '';
+    if (!['check', 'build', 'test', 'run', '--version', '-V'].includes(sub)) {
+      return { allowed: false, reason: `Subperintah cargo "${sub}" tidak diizinkan di sandbox.` };
+    }
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'rustc') {
+    return { allowed: true, bin, args };
+  }
+
+  if (bin === 'dotnet') {
+    const sub = args[0] || '';
+    if (!['build', 'test', 'run', '--version', '--info'].includes(sub)) {
+      return { allowed: false, reason: `Subperintah dotnet "${sub}" tidak diizinkan di sandbox.` };
+    }
+    return { allowed: true, bin, args };
+  }
+
   return {
     allowed: false,
-    reason: `Perintah "${bin}" tidak termasuk binary sandbox yang diizinkan (ls, pwd, db:sync, node, npm, npx, git status/diff).`,
+    reason: `Perintah "${bin}" tidak termasuk binary sandbox yang diizinkan (ls, pwd, db:sync, node, npm, npx, python3, pytest, go, php, composer, java, javac, mvn, cargo, rustc, dotnet, git status/diff).`,
   };
 }
 
@@ -1629,13 +1717,22 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
     );
 
     if (!htmlRow) {
-      const err = 'File index.html tidak ditemukan pada proyek.';
-      announcedReadyProjects.delete(projectId);
-      lastRuntimeErrors.set(projectId, err);
-      this.appendLog(projectId, 'dev', 'error', err);
-      return { status: 'error', error: err };
-    }
-    if (lastRuntimeErrors.get(projectId) === 'File index.html tidak ditemukan pada proyek.') {
+      const projectRow = await asyncDb.get<{ stack: string }>('SELECT stack FROM projects WHERE id = ?', projectId);
+      const allPaths = (await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ?', projectId)).map(
+        (r) => r.path
+      );
+      const adapter = detectProjectRuntimeAdapter(allPaths, projectRow?.stack || '');
+      if (adapter.supportsWebPreview) {
+        const err = 'File index.html tidak ditemukan pada proyek.';
+        announcedReadyProjects.delete(projectId);
+        lastRuntimeErrors.set(projectId, err);
+        this.appendLog(projectId, 'dev', 'error', err);
+        return { status: 'error', error: err };
+      }
+      if (lastRuntimeErrors.get(projectId) === 'File index.html tidak ditemukan pada proyek.') {
+        lastRuntimeErrors.set(projectId, null);
+      }
+    } else if (lastRuntimeErrors.get(projectId) === 'File index.html tidak ditemukan pada proyek.') {
       lastRuntimeErrors.set(projectId, null);
     }
 

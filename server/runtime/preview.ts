@@ -6,6 +6,7 @@ import * as esbuild from 'esbuild';
 import type { ProjectArchitectureInfo } from '../../src/types';
 import { asyncDb, SANDBOX_DIR } from '../db';
 import { normalizeProjectPath, scrubSecrets } from '../security';
+import { detectProjectRuntimeAdapter } from './projectRuntimeAdapters';
 import {
   ensureProjectDependenciesInstalled,
   getDependencyInstallState,
@@ -1577,6 +1578,19 @@ export async function servePreviewStaticAsset(opts: {
 
   if (cleanedSub === 'index.html') {
     if (!found) {
+      const project = await asyncDb.get<{ name: string; stack: string }>(
+        'SELECT name, stack FROM projects WHERE id = ?',
+        projectId
+      );
+      const allPaths = (await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ?', projectId)).map(
+        (r) => r.path
+      );
+      const adapter = detectProjectRuntimeAdapter(allPaths, project?.stack || '');
+      if (!adapter.supportsWebPreview) {
+        const cmds = adapter.getCommands(allPaths);
+        const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(project?.name || adapter.displayName)}</title><style>body{margin:0;background:#0E0F11;color:#E8E9EA;font-family:system-ui,-apple-system,sans-serif;padding:24px}.card{max-width:640px;margin:24px auto;background:#151618;border:1px solid #26282C;border-radius:10px;padding:20px}h1{margin:0 0 6px;font-size:18px}p{margin:0 0 12px;color:#8B8F96;font-size:13px}pre{background:#0E0F11;border:1px solid #26282C;border-radius:6px;padding:10px 12px;font-size:12px;overflow:auto}.tag{display:inline-block;padding:2px 8px;border:1px solid #26282C;border-radius:999px;font-size:11px;color:#E8E9EA;margin-bottom:10px}</style></head><body><div class="card"><span class="tag">${escapeHtml(adapter.id)}</span><h1>${escapeHtml(project?.name || adapter.displayName)}</h1><p>${escapeHtml(adapter.displayName)} — non-HTML runtime service (no index.html required).</p><pre>Build: ${escapeHtml(cmds.build || 'N/A')}\nTest:  ${escapeHtml(cmds.test || 'N/A')}\nStart: ${escapeHtml(cmds.start || 'N/A')}${adapter.supportsHttpHealthPreview ? '\nHealth: GET /health' : ''}</pre></div></body></html>`;
+        return { status: 200, contentType: 'text/html; charset=utf-8', body };
+      }
       const msg = 'File index.html tidak ditemukan pada proyek.';
       return {
         status: 404,
@@ -1701,6 +1715,14 @@ export async function inspectPreviewEntryHealth(projectId: string): Promise<{
 
   const indexFile = await resolveFileBytesAsync(projectId, 'index.html', workspaceDir, useDist);
   if (!indexFile) {
+    const project = await asyncDb.get<{ stack: string }>('SELECT stack FROM projects WHERE id = ?', projectId);
+    const allPaths = (await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ?', projectId)).map(
+      (r) => r.path
+    );
+    const adapter = detectProjectRuntimeAdapter(allPaths, project?.stack || '');
+    if (!adapter.supportsWebPreview) {
+      return { ok: true };
+    }
     return { ok: false, error: 'File index.html tidak ditemukan pada proyek.' };
   }
 

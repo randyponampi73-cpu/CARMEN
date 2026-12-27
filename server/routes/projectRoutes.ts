@@ -41,6 +41,7 @@ import {
 import { importRateLimiter } from '../middleware/rateLimiter';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { previewLifecycleManager } from '../runtime/preview';
+import { listProjectRuntimeAdapters, probeApkBuildCapability } from '../runtime/projectRuntimeAdapters';
 import {
   projectRuntime,
   triggerProjectDependenciesInstallIfNeededAsync,
@@ -80,6 +81,13 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
         type: t.type,
         stack: t.stack,
       })),
+    });
+  });
+
+  app.get('/api/runtimes', requireAuth, (_req, res) => {
+    return res.json({
+      adapters: listProjectRuntimeAdapters(),
+      apkBuild: probeApkBuildCapability(),
     });
   });
 

@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import { asyncDb, SANDBOX_DIR } from '../db';
 import { normalizeProjectPath, sanitizeDownloadFilename, scrubSecrets, validateTenantWorkspacePath } from '../security';
 import { scrubInternalSkillTagsFromExport } from '../skills/skillConfidentiality';
+import { augmentWithStandaloneExportFiles } from './standaloneExporter';
 
 const BINARY_EXPORT_EXT_RE =
   /\.(woff2?|ttf|otf|eot|png|jpe?g|gif|webp|avif|ico|wasm|svgz|mp3|mp4|wav|ogg|webm|bin)$/i;
@@ -240,13 +241,27 @@ export async function exportProjectZip(
   activeUserSecrets: string[] = []
 ): Promise<{ buffer: Buffer; filename: string }> {
   const { project, files } = await collectProjectFilesForDistribution(projectId, activeUserSecrets);
+  const envVars = await asyncDb.all<{ key: string }>(
+    'SELECT key FROM env_vars WHERE project_id = ? ORDER BY key',
+    projectId
+  );
+  const standaloneFiles = augmentWithStandaloneExportFiles({
+    project,
+    files,
+    envKeys: envVars.map((e) => e.key),
+    activeUserSecrets,
+  });
   const zip = new JSZip();
 
-  for (const file of files) {
-    zip.file(file.path, file.buffer);
+  for (const file of standaloneFiles) {
+    if (file.path === 'setup.sh') {
+      zip.file(file.path, file.buffer, { unixPermissions: '755' });
+    } else {
+      zip.file(file.path, file.buffer);
+    }
   }
 
   const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'carmen-project';
-  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', platform: 'UNIX' });
   return { buffer, filename: sanitizeDownloadFilename(`${slug}.zip`, 'carmen-project.zip') };
 }

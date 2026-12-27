@@ -6,6 +6,7 @@ import {
   STATIC_HTML_FILES,
   VANILLA_VITE_TS_FILES,
 } from './starterFiles';
+import { MULTI_RUNTIME_TEMPLATES } from './multiRuntimeTemplates';
 
 export interface ProjectTemplate {
   id: string;
@@ -459,6 +460,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     defaultRules: 'Gunakan Express + PostgreSQL (pg) dengan query berparameter, validasi body, dan pertahankan /api/health.',
     files: EXPRESS_API_SQLITE_FILES,
   },
+  ...MULTI_RUNTIME_TEMPLATES,
 ];
 
 const TEMPLATE_ID_ALIASES: Record<string, string> = {
