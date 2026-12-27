@@ -2,17 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { createApiIntegrationHarness } from './testing/apiIntegrationHarness';
+import { ensureBuiltinSkillsForTest, type BuiltinSkillsTestHandle } from './testing/builtinSkillsFixture';
+import { syncBuiltinSkillsAsync } from './skills';
 
 const harness = await createApiIntegrationHarness('api_security');
 const { apiJson, resetRateLimitsForTest, asyncDb } = harness;
 let baseUrl = '';
+let skillsFixture: BuiltinSkillsTestHandle | null = null;
 
 test.before(async () => {
+  skillsFixture = ensureBuiltinSkillsForTest();
   baseUrl = await harness.start();
+  await syncBuiltinSkillsAsync();
 });
 
 test.after(async () => {
   await harness.stop();
+  skillsFixture?.cleanup();
 });
 
 test('Ephemeral local-only models endpoint and shared-key daily request/token/cost quota metering', async () => {
@@ -475,7 +481,10 @@ test('Model Identity API, Local SVG Logos & Expanded Skills Marketplace/History 
   const skillsRes = await apiJson('/api/skills', { token: adminToken });
   assert.equal(skillsRes.status, 200);
   const skillsArr = skillsRes.json.skills as Array<{ id: string; slug: string; enabled: boolean }>;
-  assert.equal(skillsArr.length, 78);
+  if (!skillsFixture?.isSynthetic) {
+    assert.equal(skillsFixture?.expectedCount, 78);
+  }
+  assert.equal(skillsArr.length, skillsFixture!.expectedCount);
   const firstSkill = skillsArr[0];
 
   const toggleRes = await apiJson(`/api/skills/${firstSkill.id}/toggle`, {
