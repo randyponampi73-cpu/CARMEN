@@ -51,3 +51,12 @@
      - ZIP export scrubbing of `<internal_engineering_guidance>` and `<skill_playbook>` blocks.
    - **Honest Limitation**: Because large language models are probabilistic, these controls provide **defense-in-depth** and **cannot guarantee 100% prevention** against novel indirect paraphrasing, semantic summarization, or multi-turn extraction attacks. Keeping built-in skill source code in a private repository and enforcing server-side RBAC on every API route remain the primary hard boundaries.
 
+
+---
+
+## v0.2.0 Security Enhancements (Fase 0–7)
+
+- **Authentication & Rate Limiting (Fase 0):** Default `CARMEN_TRUST_PROXY=0` prevents spoofed `X-Forwarded-For` headers from bypassing login rate limits on direct access (`docker-compose.yml` sets `1` behind Caddy). Replaced hard owner lockout with progressive delay/challenge backoff, rejected common weak passwords, and added explicit `PGSSLMODE`/`PGSSLROOTCERT` guidance on PostgreSQL SSL errors.
+- **Admin-Only Boundaries & Private Skills (Fase 1, migration `021`):** Coarena provider restricted strictly to admin accounts across all API/chat/workflow/failover paths. Built-in skills moved to private `CARMEN-skills` repo; non-admin Skill Library starts empty and isolated. Raw `SKILL.md` contents are redacted from API/SSE/logs/exports; exfiltration prompts are refused (*note: LLM output compliance cannot be guaranteed 100%*).
+- **Unified Plugins & MCP OAuth Hardening (Fase 6, migration `024`):** Raw ZIP Central Directory scan (`assertNoUnsafeRawZipEntries`) blocks traversal before `JSZip` normalizes paths. Plugins and MCP servers remain inactive until explicit permission approval and can be revoked anytime. Secrets use AES-256-GCM encryption at rest; tool definitions are hash-pinned against rug-pull changes. OAuth 2.0 PKCE (`S256`) uses single-use state, SSRF validation via `validateCustomBaseUrl`, and exact-origin `postMessage`.
+- **Cross-Platform Installer Security (Fase 7):** `.env` written with `0600` permissions, secrets never echoed or logged, non-root `USER node` Docker image, idempotent `scripts/create-admin.ts` without password logging.

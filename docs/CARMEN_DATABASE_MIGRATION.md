@@ -15,10 +15,18 @@
 | Async Client & Pooling | `server/db/client.ts` | `PostgresAsyncDbClient` dan `LazyPostgresAsyncDbClient` (O(1) bound pool reuse) dengan konfigurasi pool (`PG_POOL_MAX`, `PG_IDLE_TIMEOUT_MS`), PgBouncer transaction-mode support, validasi TLS `PGSSLMODE`, dan transaction savepoints/cleanup. |
 | SQL Dialect & Lexer | `server/db/dialect.ts`, `server/db/sqlLexer.ts` | Translasi deterministik placeholder `?` -> `$1`, `datetime('now')`, `OCTET_LENGTH`, `ON CONFLICT`, dollar-quoted strings, E-strings, nested comments, dan `normalizeLegacyProjectSchemaSql` untuk skema proyek. |
 | Repositories | `server/db/repositories.ts` | Lapisan repository async seragam berbasis `AsyncDbClient` di atas PostgreSQL. |
-| PostgreSQL Migrations & Schema | `server/db/postgresMigrations.ts`, `server/db/postgres-schema.sql` | 18 migrasi bernomor (`001`..`018_user_deploy_tokens`) yang idempoten & transactional dengan `rollbackLastPostgresMigration` dan `bootstrapPostgresDatabase`. |
+| PostgreSQL Migrations & Schema | `server/db/postgresMigrations.ts`, `server/db/postgres-schema.sql` | **24 migrasi bernomor (`001`..`024_unified_plugins_and_mcp_oauth`)** yang idempoten & transactional dengan `rollbackLastPostgresMigration` dan `bootstrapPostgresDatabase`. |
 | Legacy SQLite One-Shot Importer | `scripts/migrate-sqlite-to-postgres.ts` | Utilitas opsional sekali pakai (read-only & transactional) khusus untuk memigrasi file `carmen.db` lama ke PostgreSQL 16+ (`--dry-run`, idempoten `ON CONFLICT DO NOTHING`). |
 | Backup & Restore Runbook | `scripts/pg-backup-restore.sh` | Backup `pg_dump --format=custom`, checksum SHA-256 + verifikasi `pg_restore --list`, `umask 077` / `chmod 0600`, dan restore transactional berpagar `--confirm`. |
 | Concurrency & Locking | `server/providers/sharedQuota.ts`, `server/agent/workflowEngine.ts`, `server/services/projectQuotaService.ts` | `pg_advisory_xact_lock` untuk shared quota dan snapshot versi; tabel `workflow_execution_leases` dengan atomic `INSERT ... ON CONFLICT DO NOTHING` + heartbeat; `withUserStorageLock` untuk quota penyimpanan. |
+
+### Migrasi Terbaru (`019`–`024`)
+- `019_sandbox_free_network` — toggle akses jaringan per proyek pada sandbox mode bebas.
+- `020_permission_mode` — preferensi mode izin (`ask` / `auto`) per proyek.
+- `021_admin_only_coarena_and_builtin_skills` — menonaktifkan key Coarena non-admin yang tersimpan dan menegakkan isolasi skill bawaan khusus admin.
+- `022_fase2_agent_core` — tabel checkpoint giliran agen (`agent_turn_checkpoints`), memori/hook/anggaran biaya dan langkah per proyek.
+- `023_dark_only_theme_migration` — memigrasikan preferensi tema `light` lama ke `dark`.
+- `024_unified_plugins_and_mcp_oauth` — tabel plugin terpadu, persetujuan izin, state/token OAuth 2.0 PKCE MCP terenkripsi.
 
 ---
 

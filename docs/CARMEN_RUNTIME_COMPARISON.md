@@ -44,3 +44,11 @@
 3. **`RemoteRuntimeAdapter` (`id: 'remote-runner'`, Opt-in) + Real `RemoteRunnerServer` (`server/runtime/remoteRunnerServer.ts`)**: Delegates execution to a real, hardened HTTP runner (`npm run remote-runner`) exposing `GET /health`, `POST /v1/projects/:projectId/exec`, and `POST /v1/projects/:projectId/stop` with timing-safe Bearer authentication (`>=16` chars), strict `projectId`/command validation, secret scrubbing, SSRF-pinned `safeOutboundFetch`, and fail-closed `REMOTE_RUNTIME_NOT_CONFIGURED` behavior when unconfigured.
 4. **Runtime Conformance Suite (`server/runtime/runtimeConformance.test.ts`, `npm run test:runtime`)**: Verifies both `IsolatedSandboxRuntimeAdapter` and live `RemoteRunnerServer` + `RemoteRuntimeAdapter` against the same contract (capabilities, healthCheck, workspace sync, command execution, destructive-command rejection, cancellation/stop, secret scrubbing, and `RuntimeManager` routing).
 5. **Honest WebContainer Feasibility (`WEBCONTAINER_FEASIBILITY`)**: Exposed programmatically in `GET /api/system/sandbox-status` (`supported: false`, `status: 'not-integrated'`) with explicit commercial licensing, COOP/COEP cross-origin isolation conflict, and native workload rationale.
+
+---
+
+## v0.2.0 Updates (Fase 3 & Fase 7)
+
+- **11 Multi-Runtime Adapters (`server/runtime/projectRuntimeAdapters.ts`):** Node/React/API/Worker/Cron/WS/Queue, Python (FastAPI/Django), Go, PHP (Laravel), Java, Rust, .NET, CLI/library, and Mobile Expo (web preview), backed by 10 offline-runnable templates.
+- **Standalone Local Export Kit:** Exported ZIP/Git bundles include complete source code, lockfile, `.env.example`, migrations, seed, `docker-compose.yml`, `setup.sh`, `setup.ps1`, and README with exact run commands so generated projects run locally without CARMEN.
+- **Transparent Capability Report (`doctor`):** `./carmen.sh doctor` / `.\carmen.ps1 doctor` reports actual OS sandbox, Chromium verifier, Docker/Compose, and PostgreSQL capabilities without silently downgrading.

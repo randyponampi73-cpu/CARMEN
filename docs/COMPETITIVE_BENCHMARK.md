@@ -3,7 +3,7 @@
 > **Testing Methodology & Honesty Policy**:
 > - **Component & Runtime Capability Harness** (`npm run test:competitive` → [`server/agent/competitiveBenchmark.test.ts`](../server/agent/competitiveBenchmark.test.ts), `benchmarkType: 'component_and_runtime_harness'`, `usedRealLlm: false`) tests CARMEN's **real** local engineering subsystems: orchestrator tool execution + persisted `locked_paths` guard (Scenarios 1 & 9 with deterministic scripted tool calls), TypeScript Compiler API AST indexer & incremental re-indexing, isolated per-project PostgreSQL 16+ tenant schemas (`tenant_<projectId>`), OS-isolated sandbox test runner (`npm test`), preview bridge HTML injection + Visual Inspector nonce binding, confined Git CLI + pre-commit diff review, 5-state verification gates, self-healing error delta + repeated-signature breaker, task-intent model routing, workflow checkpoint/resume, and 12-role engineering policies.
 > - **Real Headless Browser Verification** (`server/runtime/browserVerifier.ts` + `server/runtime/browserVerifier.test.ts` + `npm run test:e2e` → [`scripts/e2e.playwright.test.ts`](../scripts/e2e.playwright.test.ts)) runs against real Playwright + Chromium locally, including isolated ephemeral loopback preview rendering, SSRF/external network blocking, console/page error detection, layout overflow checks, and full end-to-end UI workflows.
-> - **End-to-End Live LLM Application Generation** (receiving an arbitrary natural-language prompt and having a live external Claude/GPT/Gemini/Ollama model design, write, debug, and verify an application) is **NOT TESTED** in this CI/dev VM because external LLM API keys and live Ollama instances are not configured.
+> - **Fase 8 Real-LLM 15-Task Benchmark** (`npm run bench:fase8` → [`benchmarks/fase8/results/LATEST_REPORT.md`](../benchmarks/fase8/results/LATEST_REPORT.md), `usedRealLlm: true`) executed all 15 tasks against **`deepseek-v4.1-flash`** (`https://api.modeluxai.com/v1`): **8/15 passed (53.3%)**, 23/33 hidden checks passed, `very_large` (>300 files) **3/3 (10/10)** including `XL1` checkpoint restart/resume. External tools (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`) remain **`BELUM_DIJALANKAN_MANUAL`** because those CLIs are not installed in this VM. **No claim of parity or superiority is made.**
 > - **Direct Competitor Execution** (Replit Agent, Google AI Studio, Bolt.new, v0 by Vercel, Lovable) is **NOT TESTED** live; this benchmark reports verified CARMEN subsystem capabilities without speculating on live competitor outputs.
 
 ---
@@ -63,3 +63,19 @@ Executed via `npm run test:competitive` (`tsx --test server/agent/competitiveBen
 | Production Deployment (Vercel / Netlify / Cloudflare Pages / Render / Self-Hosted Docker) | **VERIFIED (Adapters + Persisted Docker Artifacts + Static Guard)** / **NOT TESTED (Live Cloud Tokens)** | **NOT TESTED** | `server/deploy/adapters.ts` supports Render REST API v1 and persists `Dockerfile`/`docker-compose.yml`/`.dockerignore` into project files & ZIP exports |
 | Real-Time Multi-User Collaborative Editing (CRDT) | **UNAVAILABLE** | **NOT TESTED** | Single-owner workspace model; out of current release scope |
 | Android APK Builder | **EXCLUDED (Out of Scope)** | **N/A** | Permanently excluded per product directive |
+
+---
+
+## 3. Fase 8 Real-LLM 15-Task Benchmark (`usedRealLlm: true`)
+
+Executed via `npm run bench:fase8` against **`deepseek-v4.1-flash`** (`https://api.modeluxai.com/v1`) using isolated hidden acceptance evaluators outside the agent workspace. Raw data: [`benchmarks/fase8/results/fase8-deepseek-v4.1-flash.json`](../benchmarks/fase8/results/fase8-deepseek-v4.1-flash.json) · [`LATEST_REPORT.md`](../benchmarks/fase8/results/LATEST_REPORT.md).
+
+- **Overall:** **8/15 passed (53.3%)**, 23/33 hidden checks passed, 1 intervention (simulated restart on `XL1`), 3,393.3s elapsed, 3,456,517 in / 182,822 out tokens, estimated cost **$2.0025**.
+- **By Tier:**
+  - `small`: **3/4** (8/11 checks) — `S2`, `S3`, `S4` passed; `S1` stalled upstream at step 2.
+  - `medium`: **2/4** (5/8 checks) — `M3`, `M4` passed; `M1` stalled upstream, `M2` hit 240s cap.
+  - `heavy`: **0/4** (0/4 checks) — `H1`/`H4` early upstream timeout; `H2` return-shape mismatch (`rec.status` undefined); `H3` `nextRunAt` vs synthetic `nowMs: 1000`.
+  - `very_large` (>300 files): **3/3** (10/10 checks) — `XL1` passed after simulated server restart and PostgreSQL checkpoint resume (`chk_73dbb5ed-a5d`); `XL2` migrated all 24 module formatters; `XL3` located and patched all 6 planted security defects across 316 files.
+- **External Comparisons (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`):** **`BELUM_DIJALANKAN_MANUAL`** (CLIs not installed in VM). Identical 15-prompt bundle: [`benchmarks/fase8/manual_comparison/PROMPTS_FOR_MANUAL_COMPARISON.md`](../benchmarks/fase8/manual_comparison/PROMPTS_FOR_MANUAL_COMPARISON.md).
+- **Honesty Statement:** No parity ("setara") or superiority ("melampaui") claim is made against external tools until comparative runs are executed with identical prompts.
+

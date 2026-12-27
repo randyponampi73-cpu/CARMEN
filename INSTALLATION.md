@@ -1,144 +1,107 @@
 # Installing CARMEN with Docker
 
-This guide walks you through installing and running **CARMEN** using Docker and Docker Compose—no programming, database administration, or Node.js setup required on your computer.
+This guide walks you through installing, diagnosing, creating an admin account, and running **CARMEN v0.2.0** using Docker and Docker Compose—no manual database administration or Node.js setup required on your host.
 
-Docker automatically installs and runs everything CARMEN needs: the web application, PostgreSQL 16 database, Caddy reverse proxy, isolated execution sandbox, and Headless Chromium browser verifier.
+Docker runs the web application, PostgreSQL 16 database, Caddy reverse proxy, isolated execution sandbox, and Headless Chromium browser verifier.
 
 ---
 
-## System Requirements
+## Supported Platforms & Minimum Versions
+
+| Platform | Minimum Version | Notes / Verification Status |
+|---|---|---|
+| **Ubuntu** | 20.04 LTS+ (22.04 / 24.04 recommended) | **Verified live** (`ubuntu-24.04`, Docker 29.x, Compose v2/v5, full OS sandbox & Chromium) |
+| **Debian** | 11 (Bullseye)+ | Fixture-tested in `scripts/fase7.installer.test.ts`; live host `BELUM DIUJI LANGSUNG` |
+| **Fedora** | 39+ | Fixture-tested; live host `BELUM DIUJI LANGSUNG` |
+| **Arch Linux** | Rolling (current) | Fixture-tested; live host `BELUM DIUJI LANGSUNG` |
+| **macOS (Apple Silicon & Intel)** | macOS 13 (Ventura)+, Docker Desktop 4.25+ | Bash 3.2 statically guarded + CI matrix (`macos-14`, `macos-15-intel`); live Docker Desktop `UNTESTED_ON_HOSTED_RUNNER` |
+| **Windows (Home & Pro)** | Windows 10 Build 19041+ / Windows 11, Docker Desktop 4.25+ + WSL 2 | PowerShell 5.1+ token-tested + CI matrix (`windows-latest`); live Docker Desktop + WSL 2 `UNTESTED_ON_HOSTED_RUNNER` |
 
 | Resource | Minimum | Recommended |
 |---|---|---|
-| **Operating System** | Windows 10/11 (64-bit) or Linux/Ubuntu 20.04+ | Windows 11 (WSL 2) or Ubuntu 22.04/24.04 LTS |
-| **RAM** | 1 GB (hard installer floor; 2 GB+ for smooth builds) | 4 GB or more (for Chromium & workspace sandboxes) |
-| **Free Disk Space** | 2 GB (hard installer floor) | 5–10 GB or more |
-| **Software** | Docker + Docker Compose v2 | Latest Docker Desktop (Windows) or Docker Engine (Linux) |
+| **RAM** | 1 GB (hard installer floor; 2 GB+ for smooth builds) | 4 GB+ (for Chromium & workspace sandboxes) |
+| **Free Disk Space** | 2 GB (hard installer floor) | 5–10 GB+ |
+| **Software** | Docker + Docker Compose v2 | Latest Docker Desktop (Windows/macOS) or Docker Engine (Linux) |
+
+> **No Silent Downgrade Guarantee:** By default, CARMEN enables full host-appropriate capabilities. If any capability is unavailable (for example, Docker missing, insufficient RAM, or host user namespaces restricted), `./carmen.sh doctor` / `.\carmen.ps1 doctor` reports the exact reason and remediation instead of silently downgrading.
 
 ---
 
-## Option A: Windows 10 / 11 Installation
+## One-Command Installer
 
-### Step 1 — Install Docker Desktop
+1. **Clone the repository:**
+   ```bash
+   git clone https://github.com/randyponampi73-cpu/CARMEN.git
+   cd CARMEN
+   ```
+2. **Run the installer:**
+   - **Linux / macOS:** `./install.sh`
+   - **Windows (PowerShell):** `powershell -ExecutionPolicy Bypass -File .\install.ps1`
 
-1. Download **Docker Desktop for Windows** from [https://docs.docker.com/desktop/install/windows-install/](https://docs.docker.com/desktop/install/windows-install/).
-2. Run the installer and keep **Use WSL 2 instead of Hyper-V** checked.
-3. Restart Windows if prompted, then open **Docker Desktop** from the Start Menu.
-4. Wait until the bottom-left status bar shows **Engine running** (green).
-
-### Step 2 — Download CARMEN
-
-Open **PowerShell** (Start Menu → type `PowerShell` → open **Windows PowerShell**) and run:
-
-```powershell
-git clone https://github.com/randyponampi73-cpu/CARMEN.git
-cd CARMEN
-```
-
-> **No Git installed?** Click **Code → Download ZIP** on GitHub, extract the folder, open PowerShell, and run `cd path\to\CARMEN`.
-
-### Step 3 — Run the Automated Installer
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-*(If your PowerShell execution policy already allows local scripts, you can run `.\install.ps1` directly.)*
-
-### Step 4 — Wait for Automatic Setup
-
-The installer automatically:
-1. Verifies Docker Desktop, Docker Compose, available RAM, disk space, and network connectivity.
-2. Checks for port conflicts on ports `80`, `443`, and `8443` (automatically selecting a free fallback port like `8080` if port `80` is occupied).
-3. Creates `.env` with cryptographically strong random secrets and restricts permissions to your Windows user account.
-4. Pulls base images (`postgres:16-alpine`, `caddy:2-alpine`) and builds the CARMEN container image.
-5. Starts PostgreSQL 16, waits until it is healthy, and applies all database schemas and migrations.
-6. Starts CARMEN and Caddy, runs a live `/api/health` check, and prints your browser URL.
-
-### Step 5 — Open CARMEN
-
-When you see:
-
-```text
-======================================================================
-  CARMEN installation complete!
-======================================================================
-  Access URL : http://localhost
-```
-
-Open that URL in your browser (for example, `http://localhost` or `http://localhost:8080`), create your account, and add an AI provider key in **Settings** (or connect local Ollama/LM Studio).
+The installer safely (and idempotently):
+1. Detects host OS, version, architecture, CPU, RAM, and disk space.
+2. Checks prerequisites (Docker, Compose v2, WSL 2 on Windows) and offers to install missing ones (`--install-prereqs` / `-InstallPrereqs`).
+3. Prints a transparent capability report (OS sandbox, Chromium verifier, PostgreSQL 16, no silent downgrade).
+4. Checks port conflicts on `80`, `443`, and `8443` (picks a free fallback port on fresh local installs).
+5. Generates `.env` (`chmod 0600` on Unix) with strong random secrets **without overwriting existing secrets** and sets `CARMEN_TRUST_PROXY=1` behind Caddy for fresh Docker installs.
+6. Pulls/builds images, waits for PostgreSQL 16 health, and applies migrations `001`–`024`.
+7. Offers or runs idempotent admin bootstrap (unless `--skip-admin` / `-SkipAdmin`).
+8. Verifies `/api/health` and opens your browser automatically (disable with `--no-browser` / `-NoBrowser`).
 
 ---
 
-## Option B: Linux / Ubuntu Installation
+## Creating an Admin Account
 
-### Step 1 — Install Docker Engine & Compose Plugin
+Admin privileges (Coarena provider, built-in skills management, platform settings, `/api/admin/*`) are **never** granted via public signup. Use any of these idempotent methods:
 
-If Docker is not yet installed on Ubuntu/Debian:
+### 1. During installation (recommended)
+- **Linux / macOS:**
+  ```bash
+  ./carmen.sh install --admin-email admin@example.com --admin-password "StrongPassword!2026" --admin-name "Admin"
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  .\carmen.ps1 install -AdminEmail admin@example.com -AdminPassword "StrongPassword!2026" -AdminName "Admin"
+  ```
 
+### 2. After installation (interactive or scripted CLI)
+- **Linux / macOS:** `./carmen.sh admin`
+- **Windows (PowerShell):** `.\carmen.ps1 admin`
+
+### 3. Local source development (no Docker app container)
 ```bash
-curl -fsSL https://get.docker.com | sh
-sudo usermod -aG docker "$USER"
+ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD="StrongPassword!2026" ADMIN_NAME="Admin" npm run admin:create
 ```
 
-Log out and log back in (or run `newgrp docker`) so your user can run `docker` without `sudo`.
-
-Verify Docker works:
-
-```bash
-docker --version
-docker compose version
-```
-
-### Step 2 — Download CARMEN
-
-```bash
-git clone https://github.com/randyponampi73-cpu/CARMEN.git
-cd CARMEN
-```
-
-### Step 3 — Run the Automated Installer
-
-```bash
-./install.sh
-```
-
-Wait for the 6 automated stages to finish. When installation completes, open the printed **Access URL** (for example `http://localhost` or `http://localhost:8080`) in your browser.
+### 4. Automatic bootstrap on server startup
+Set `ADMIN_EMAIL`, `ADMIN_PASSWORD` (≥10 characters, common passwords rejected), and optional `ADMIN_NAME` in `.env` and restart CARMEN. Passwords are never echoed or logged.
 
 ---
 
-## Optional Installation Modes
+## Optional Installation Modes & Flags
 
-### Enable Redis (Multi-Replica / Distributed Rate Limiting)
-
-- **Linux:** `./install.sh --with-redis`
-- **Windows:** `.\install.ps1 -WithRedis`
-
-### Custom Public Domain with Automatic HTTPS (Let's Encrypt)
-
-Point your domain's DNS `A`/`AAAA` record to your server's public IP with ports `80` and `443` reachable, then run:
-
-- **Linux:** `./install.sh --domain carmen.example.com`
-- **Windows:** `.\install.ps1 -Domain carmen.example.com`
-
-Caddy automatically obtains and renews TLS certificates and enables `Strict-Transport-Security` (HSTS) on HTTPS production domains.
-
-### Custom Host Ports
-
-If ports `80`, `443`, or `8443` are already used on your host:
-
-- **Linux:** `./install.sh --http-port 8080 --https-port 8444 --preview-port 8445`
-- **Windows:** `.\install.ps1 -HttpPort 8080 -HttpsPort 8444 -PreviewPort 8445`
+| Goal | Linux / macOS | Windows (PowerShell) |
+|---|---|---|
+| Diagnostics (text / JSON) | `./carmen.sh doctor` / `./carmen.sh doctor --json` | `.\carmen.ps1 doctor` / `.\carmen.ps1 doctor -Json` |
+| Offer missing prerequisite installs | `./install.sh --install-prereqs` | `.\install.ps1 -InstallPrereqs` |
+| Non-interactive CI/unattended install | `./install.sh --non-interactive --skip-admin --no-browser` | `.\install.ps1 -NonInteractive -SkipAdmin -NoBrowser` |
+| Enable Redis (multi-replica rate limit) | `./install.sh --with-redis` | `.\install.ps1 -WithRedis` |
+| Custom HTTPS domain (Let's Encrypt) | `./install.sh --domain carmen.example.com` | `.\install.ps1 -Domain carmen.example.com` |
+| Custom host ports | `./install.sh --http-port 8080 --https-port 8444 --preview-port 8445` | `.\install.ps1 -HttpPort 8080 -HttpsPort 8444 -PreviewPort 8445` |
 
 ---
 
-## Safe Re-Runs (Idempotency)
+## Optional Private Built-In Skills Repository
 
-Running `./install.sh` or `.\install.ps1` again is completely safe:
+In v0.2.0, built-in agent skills are hosted in a separate private repository (`CARMEN-skills`) so the public `CARMEN` repository stays clean while agents can still use built-in skills internally for all users. Configure in `.env` if needed:
 
-- Existing `.env` settings and user API keys are **never overwritten**.
-- Existing cryptographic secrets (`ENCRYPTION_SECRET`, `SESSION_SECRET`, `POSTGRES_PASSWORD`) are **never rotated**.
-- Database migrations are idempotent and will **never delete or duplicate data**.
+```env
+CARMEN_BUILTIN_SKILLS_REPO_URL=https://github.com/<owner>/CARMEN-skills.git
+CARMEN_BUILTIN_SKILLS_REPO_BRANCH=main
+CARMEN_BUILTIN_SKILLS_GIT_TOKEN=<read-only-fine-grained-token>
+```
+
+Or mount a local read-only directory via `CARMEN_BUILTIN_SKILLS_DIR`.
 
 ---
 
@@ -147,10 +110,12 @@ Running `./install.sh` or `.\install.ps1` again is completely safe:
 | Action | Linux / macOS | Windows (PowerShell) |
 |---|---|---|
 | Install / repair | `./install.sh` | `.\install.ps1` |
+| Health & capability diagnostics | `./carmen.sh doctor` | `.\carmen.ps1 doctor` |
+| Create or promote admin | `./carmen.sh admin` | `.\carmen.ps1 admin` |
 | Start CARMEN | `./carmen.sh start` | `.\carmen.ps1 start` |
 | Stop safely | `./carmen.sh stop` | `.\carmen.ps1 stop` |
 | Restart safely | `./carmen.sh restart` | `.\carmen.ps1 restart` |
-| Check health & URL | `./carmen.sh status` | `.\carmen.ps1 status` |
+| Check status & URL | `./carmen.sh status` | `.\carmen.ps1 status` |
 | Follow live logs | `./carmen.sh logs -f` | `.\carmen.ps1 logs -Follow` |
 | Create backup | `./carmen.sh backup` | `.\carmen.ps1 backup` |
 | Restore backup | `./carmen.sh restore <dir> --confirm` | `.\carmen.ps1 restore <dir> -ConfirmAction` |
