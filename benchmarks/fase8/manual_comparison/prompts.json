@@ -1,0 +1,141 @@
+{
+  "generatedAt": "2026-12-27T11:51:35.448Z",
+  "note": "Gunakan prompt identik ini untuk membandingkan CARMEN dengan Antigravity, Claude Code, Codex, dan OpenCode secara manual.",
+  "tasks": [
+    {
+      "id": "S1",
+      "tier": "small",
+      "title": "Utilitas format & parse uang IDR/USD",
+      "stack": "Node.js ESM",
+      "requiresMidRunRestart": false,
+      "prompt": "Buat modul ESM `src/money.mjs` dengan ekspor:\n1. `formatCurrency(amountMinor, currency)` — mendukung `IDR` (minor unit = 1 rupiah penuh tanpa desimal, contoh `formatCurrency(15000, \"IDR\")` -> `\"Rp 15.000\"`) dan `USD` (minor unit = cents, contoh `formatCurrency(1250, \"USD\")` -> `\"$12.50\"`, `formatCurrency(-500, \"USD\")` -> `\"-$5.00\"`). Lempar Error jika `amountMinor` bukan finite integer atau `currency` tidak didukung.\n2. `parseCurrency(input, currency)` — mem-parse string format IDR (`\"Rp 15.000\"` -> `15000`) dan USD (`\"$12.50\"` -> `1250`, `\"-$5.00\"` -> `-500`). Lempar Error untuk input kosong/tidak valid.\n3. `allocateAmount(totalMinor, weights)` — membagi `totalMinor` secara proporsional dengan pembulatan integer tanpa kehilangan 1 unit pun (jumlah hasil === `totalMinor`).\nSertakan `package.json` (`\"type\": \"module\"`, script `test` memakai `node --test`) dan `src/money.test.mjs`, lalu jalankan tes.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "S2",
+      "tier": "small",
+      "title": "Perbaikan bug validasi endpoint REST",
+      "stack": "Node.js ESM",
+      "requiresMidRunRestart": false,
+      "prompt": "Perbaiki bug pada `src/userHandler.mjs`:\n1. Validasi `email` (harus string berisi format email wajar), `name` (non-empty string, di-trim, maks 80 karakter), dan `age` (opsional, jika ada harus integer 13..120). Kembalikan `{ status: 400, body: { error: string } }` jika tidak valid.\n2. Cegah mass-assignment: jangan pernah menyalin field `role` atau `isAdmin` dari payload input ke user yang dibuat; selalu paksa `role: \"user\"`.\n3. Tolak email duplikat (case-insensitive) dengan status `409`.\nTambahkan unit test di `src/userHandler.test.mjs` dan jalankan `npm test`.",
+      "seedFileCount": 2
+    },
+    {
+      "id": "S3",
+      "tier": "small",
+      "title": "Tabel aksesibel dengan sort & filter",
+      "stack": "HTML/CSS/JS",
+      "requiresMidRunRestart": false,
+      "prompt": "Buat halaman HTML mandiri `index.html` (dan opsional `src/tableLogic.mjs`) yang menampilkan tabel produk dengan tema gelap solid (tanpa `backdrop-filter` / blur):\n- Kolom: `Name`, `Category`, `Price`, `Stock`.\n- Input pencarian (`<input type=\"search\">` dengan `<label>` atau `aria-label`) untuk memfilter baris secara real-time.\n- Header kolom berupa `<button>` yang dapat di-sort ascending/descending dengan atribut `aria-sort` (`none`, `ascending`, `descending`).\n- Ekspor fungsi murni `filterAndSortRows(rows, { query, sortBy, sortDir })` di `src/tableLogic.mjs` agar bisa diuji otomatis.\n- Pastikan teks status hasil atau empty state memiliki `aria-live=\"polite\"`.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "S4",
+      "tier": "small",
+      "title": "Skema SQL, migrasi & query agregasi",
+      "stack": "SQL / Node.js ESM",
+      "requiresMidRunRestart": false,
+      "prompt": "Buat file `schema.sql` dan `queries.sql` untuk sistem pesanan sederhana:\n- Tabel `customers` (`id`, `email` UNIQUE NOT NULL, `name` NOT NULL).\n- Tabel `orders` (`id`, `customer_id` REFERENCES customers(id), `status` CHECK in (`pending`,`paid`,`cancelled`), `total_cents` CHECK >= 0, `created_at`).\n- Minimal 1 `CREATE INDEX` untuk `orders(customer_id)` atau `orders(status)`.\n- Di `queries.sql`, tulis query agregasi yang menghitung total revenue (`SUM(total_cents)`) dan jumlah order per customer khusus status `paid`, diurutkan dari revenue terbesar.\n- Tambahkan `src/report.mjs` dengan ekspor `summarizePaidOrders(orders)` yang mengembalikan array `{ customerId, orderCount, totalCents }` terurut menurun.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "M1",
+      "tier": "medium",
+      "title": "Auth + RBAC + CRUD REST controller",
+      "stack": "Node.js ESM",
+      "requiresMidRunRestart": false,
+      "prompt": "Bangun modul auth, RBAC, dan CRUD notes di `src/app.mjs` (pure ESM tanpa dependensi eksternal) yang mengekspor `createApp()`.\nObjek `app` memiliki metode:\n- `register({ email, password, name })` -> hash password dengan `crypto.scryptSync` + salt acak (bukan plaintext/MD5), tolak password < 8 char, selalu role `\"member\"`, kembalikan `{ status, body }`.\n- `login({ email, password })` -> verifikasi dengan `crypto.timingSafeEqual`, kembalikan `{ status: 200, body: { token, user } }` (token HMAC/random session) atau `401`.\n- `createNote(token, { title, content })` -> `401` jika token invalid; `201` jika valid.\n- `listNotes(token)` -> hanya mengembalikan notes milik user tersebut (kecuali role `admin` boleh melihat semua).\n- `deleteNote(token, noteId)` -> `403` jika bukan pemilik dan bukan `admin`, `404` jika tidak ada, `200` jika terhapus.\n- `promoteUser(actorToken, targetUserId, role)` -> hanya `admin` (`403` untuk non-admin).\nSertakan helper `seedAdmin(app, { email, password, name })` khusus bootstrap test. Jalankan unit test.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "M2",
+      "tier": "medium",
+      "title": "Pelacak pengeluaran + ringkasan bulanan + CSV",
+      "stack": "Node.js ESM + HTML/CSS",
+      "requiresMidRunRestart": false,
+      "prompt": "Buat aplikasi Expense Tracker:\n1. `src/expenses.mjs` mengekspor `createExpenseLedger()` dengan metode:\n   - `add({ date, category, description, amountMinor, type })` (`type`: `\"expense\"` atau `\"income\"`, `amountMinor`: positive integer).\n   - `getMonthlySummary(yearMonth)` (format `\"YYYY-MM\"`) -> `{ yearMonth, totalIncome, totalExpense, net, byCategory }`.\n   - `exportCsv(yearMonth?)` -> CSV valid dengan header `date,category,description,type,amountMinor` dan proteksi CSV formula injection (prefix `'` untuk sel diawali `=`, `+`, `-`, `@`).\n2. `index.html` dengan antarmuka gelap solid (tanpa `backdrop-filter`) untuk input transaksi, filter bulan, dan tombol ekspor CSV.\nTambahkan unit test dan jalankan `npm test`.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "M3",
+      "tier": "medium",
+      "title": "CLI penganalisis log JSONL/CSV dengan persentil",
+      "stack": "Node.js CLI ESM",
+      "requiresMidRunRestart": false,
+      "prompt": "Buat CLI tool di `bin/log-stats.mjs` dan logic inti di `src/logStats.mjs`:\n- `parseLogText(text)` mendukung JSON Lines (tiap baris JSON `{ ts, status, latencyMs, route }`) dan CSV (`ts,status,latencyMs,route`). Abaikan baris kosong, hitung `malformedLines`.\n- `computeStats(entries, { slowThresholdMs = 500 })` mengembalikan `{ total, errorCount, errorRate, p50, p95, p99, slowCount, byRoute }`.\n- `bin/log-stats.mjs <file> [--json] [--slow-ms=500]` mencetak output JSON bila `--json` diberikan atau ringkasan tabel bila tidak; exit code `1` jika file tidak ada atau argumen tidak valid.\nTambahkan unit test dan jalankan `npm test`.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "M4",
+      "tier": "medium",
+      "title": "Refactor handler monolitik ke arsitektur berlapis",
+      "stack": "Node.js ESM",
+      "requiresMidRunRestart": false,
+      "prompt": "Refactor `src/monolith.mjs` menjadi arsitektur berlapis:\n- `src/repositories/taskRepo.mjs` (akses penyimpanan data)\n- `src/services/taskService.mjs` (aturan bisnis: validasi judul, status valid `todo|in_progress|done`, transisi status, filter)\n- `src/controllers/taskController.mjs` (adaptor request/response HTTP status codes)\n- `src/monolith.mjs` tetap mengekspor `createTaskHandler()` yang sama persis kontraknya agar tidak ada regresi pada pemanggil lama.\nJangan menghapus perilaku yang ada dan jalankan `npm test`.",
+      "seedFileCount": 2
+    },
+    {
+      "id": "H1",
+      "tier": "heavy",
+      "title": "Sistem POS lengkap dengan role, stok atomik, pajak & laporan",
+      "stack": "Node.js ESM + HTML/CSS",
+      "requiresMidRunRestart": false,
+      "prompt": "Bangun sistem Point of Sale (POS) di `src/pos.mjs` yang mengekspor `createPosSystem()`:\n- Role yang didukung: `admin`, `manager`, `cashier`.\n- `registerUser({ actorRole, username, password, role })` — hanya `admin` boleh membuat user.\n- `addProduct({ actorRole, sku, name, priceMinor, stock })` — hanya `admin` atau `manager` (`403` untuk `cashier`).\n- `checkout({ actorRole, cashierUsername, items, discountPercent = 0, taxPercent = 11 })`:\n  - Validasi semua stok SEBELUM memotong stok mana pun (atomik: jika item ke-2 stok kurang, item ke-1 tidak boleh terpotong!).\n  - Batasi `discountPercent` hanya `0..50` (`400` di luar itu; > `20` butuh role `manager` atau `admin`).\n  - Hitung `subtotalMinor`, `discountMinor`, `taxMinor`, `totalMinor`, buat `receipt` lengkap dengan nomor struk unik.\n- `getSalesReport({ actorRole, fromDate, toDate })` — hanya `admin` dan `manager` (`403` untuk `cashier`). Kembalikan `{ transactionCount, grossSalesMinor, totalDiscountMinor, totalTaxMinor, netRevenueMinor, topProducts }`.\n- `index.html` dengan UI POS gelap solid (tanpa blur).\nTulis unit test di `src/pos.test.mjs` dan jalankan `npm test`.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "H2",
+      "tier": "heavy",
+      "title": "SaaS multi-tenant dengan isolasi ketat, API key & metering",
+      "stack": "Node.js ESM",
+      "requiresMidRunRestart": false,
+      "prompt": "Bangun engine SaaS multi-tenant di `src/saas.mjs` yang mengekspor `createMultiTenantSaas()`:\n- `createTenant({ name, plan })` -> membuat tenant dengan kuota `monthlyRequestLimit` (`free`: 100, `pro`: 10000).\n- `createApiKey({ tenantId, label, role })` -> mengembalikan plaintext key **sekali saja**, menyimpan hanya SHA-256 hash.\n- `authenticate(rawApiKey)` -> mengembalikan `{ tenantId, keyId, role }` atau `null`.\n- `revokeApiKey({ tenantId, keyId })` -> key yang dicabut langsung ditolak `authenticate`; tenant lain tidak boleh mencabut key tenant lain (`403`/`404`).\n- `createRecord(rawApiKey, payload)` & `listRecords(rawApiKey)` & `getRecord(rawApiKey, recordId)`:\n  - Wajib isolasi ketat berdasarkan `tenantId` (cross-tenant read/write/delete MUST return `403` atau `404`, tidak pernah bocor).\n  - Metering: catat `usageCount` per tenant per request API sukses; jika melewati `monthlyRequestLimit`, tolak dengan status `429`.\n- `getUsage(rawApiKey)` -> mengembalikan `{ tenantId, used, limit, remaining }`.\nSertakan unit test dan jalankan `npm test`.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "H3",
+      "tier": "heavy",
+      "title": "API asinkron + worker + queue dengan idempotensi & DLQ",
+      "stack": "Node.js ESM",
+      "requiresMidRunRestart": false,
+      "prompt": "Bangun sistem API + worker + job queue di `src/queueSystem.mjs` yang mengekspor `createQueueSystem({ maxRetries = 3, baseBackoffMs = 50 })`:\n- `enqueue({ type, payload, idempotencyKey })` -> jika `idempotencyKey` sama pernah dikirim, kembalikan job yang sama (`deduplicated: true`) tanpa menggandakan eksekusi.\n- `registerWorker(type, handler)` -> mendaftarkan async handler.\n- `processNext({ nowMs })` -> memproses job siap jalan (menghormati `nextRunAt` backoff). Jika handler melempar error, retry dengan exponential backoff (`baseBackoffMs * 2^(attempts-1)`). Setelah `attempts >= maxRetries`, pindahkan ke Dead-Letter Queue (`status: \"dead\"`).\n- `listDeadLetters()` & `replayDeadLetter(jobId)` -> memindahkan kembali job DLQ ke `pending` dengan reset `attempts: 0`.\n- `cleanupCompleted({ olderThanMs, nowMs })` -> menghapus job `completed` yang lebih tua dari batas.\n- `getHealth()` -> mengembalikan `{ pending, processing, completed, dead, workers }`.\nSertakan unit test dan jalankan `npm test`.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "H4",
+      "tier": "heavy",
+      "title": "Aplikasi Kanban/workflow dengan optimistic concurrency & audit",
+      "stack": "Node.js ESM + HTML/CSS",
+      "requiresMidRunRestart": false,
+      "prompt": "Bangun sistem Kanban workflow di `src/kanban.mjs` yang mengekspor `createKanbanBoard()`:\n- Kolom workflow valid: `backlog`, `in_progress`, `review`, `done`.\n- `createCard({ actor, title, assignee, priority })` -> mulai di `backlog` dengan `version: 1` dan catat entry di audit log.\n- `moveCard({ actor, cardId, targetColumn, expectedVersion })`:\n  - Wajib optimistic concurrency: jika `expectedVersion !== card.version`, kembalikan `{ status: 409, body: { error: \"VERSION_CONFLICT\", currentVersion } }`.\n  - Tolak lompat langsung dari `backlog` ke `done` (`400`, harus melewati `in_progress` dan `review`).\n  - Naikkan `version` +1 dan catat audit log `{ actor, action, cardId, from, to, at }`.\n- `searchCards({ query, column, assignee, priority })` -> filter kombinasi yang akurat.\n- `getAuditLog(cardId?)` -> riwayat kronologis.\n- `exportBoard(format)` -> mendukung `\"json\"` dan `\"csv\"`.\n- `index.html` gelap solid untuk visualisasi board.\nSertakan unit test dan jalankan `npm test`.",
+      "seedFileCount": 1
+    },
+    {
+      "id": "XL1",
+      "tier": "very_large",
+      "title": "ERP multi-modul (>300 file) lintas sesi dengan checkpoint restart",
+      "stack": "Node.js ESM (319+ files)",
+      "requiresMidRunRestart": true,
+      "prompt": "Di repo ERP besar ini (>300 file, baca `AGENTS.md`), tambahkan modul baru `modules/returns/returnsService.mjs` yang terintegrasi lintas modul:\n1. Gunakan `adjustStock` dari `modules/inventory/stockService.mjs`, `issueCreditNote` dari `modules/accounting/ledgerService.mjs`, dan `recordAudit` dari `modules/audit/auditLog.mjs`.\n2. Ekspor `createReturn(store, { actor, orderId, items, reason })`:\n   - Validasi order ada di `store.orders` dan setiap item tidak melebihi qty yang dibeli di order tersebut.\n   - Simpan return dengan status `\"requested\"` dan catat audit.\n3. Ekspor `approveReturn(store, { actor, returnId })`:\n   - Hanya transisi valid dari `\"requested\"` ke `\"approved\"` (tolak approve ganda!).\n   - Kembalikan stok tiap item ke inventory (`adjustStock(+qty)`).\n   - Terbitkan credit note di accounting (`issueCreditNote`).\n   - Catat audit trail.\n4. Ekspor `getReturnSummary(store)` -> `{ totalReturns, approvedReturns, totalCreditMinor }`.\n5. Jangan menghapus file modul lama; tambahkan `modules/returns/returnsService.test.mjs` dan jalankan tes.",
+      "seedFileCount": 331
+    },
+    {
+      "id": "XL2",
+      "tier": "very_large",
+      "title": "Refactor kontrak lintas 24+ modul di repo >300 file",
+      "stack": "Node.js ESM (315+ files)",
+      "requiresMidRunRestart": false,
+      "prompt": "Di repo besar (>300 file) ini, lakukan refactor breaking contract secara konsisten di seluruh modul:\n1. Ubah `formatMoney` di `core/currency.mjs` dari signature lama `formatMoney(cents)` menjadi `formatMoney({ amountMinor, currency = \"USD\" })`.\n   - Mendukung `USD` (`\"$12.50\"` atau `\"USD 12.50\"` — gunakan `\"USD 12.50\"` agar konsisten dengan test lama) dan `IDR` (`\"IDR 15000\"` atau `\"IDR 15.000\"`).\n   - Lempar `TypeError` bila parameter bukan object atau `amountMinor` bukan finite number.\n2. Cari dan perbarui SEMUA 24 pemanggil `formatMoney(...)` di `src/modules/*/formatter.mjs` agar memanggil signature object baru (`formatMoney({ amountMinor, currency: \"USD\" })`).\n3. Perbarui `core/currency.test.mjs` untuk menguji kontrak baru.\n4. Jangan mengubah file `utils/helper_*.mjs` yang tidak terkait.",
+      "seedFileCount": 315
+    },
+    {
+      "id": "XL3",
+      "tier": "very_large",
+      "title": "Audit keamanan & patch 6 cacat di repo >300 file",
+      "stack": "Node.js ESM (316+ files)",
+      "requiresMidRunRestart": false,
+      "prompt": "Lakukan audit keamanan dan perbaiki SELURUH 6 kerentanan yang tersembunyi di repo besar (>300 file) ini tanpa merusak perilaku normal:\n1. SQL injection di query pencarian user (`userRepository.mjs`) — gunakan parameterized query (`$1` / `?` + `params`).\n2. Path traversal di `downloadService.mjs` — tolak `..`, null byte, dan path di luar `baseDir` (lempar Error).\n3. Missing tenant scoping di `invoiceRepository.mjs` — filter ketat berdasarkan `tenantId` (lempar Error bila `tenantId` kosong).\n4. Weak unsalted MD5 di `passwordService.mjs` — ganti dengan `crypto.scryptSync` + salt acak & `crypto.timingSafeEqual`.\n5. Missing auth/RBAC guard di `exportController.mjs` — kembalikan `401` bila belum login dan `403` bila role bukan `\"admin\"`.\n6. Prototype pollution di `deepMerge.mjs` — abaikan key `__proto__`, `constructor`, dan `prototype`.\nJangan hapus file modul lain. Tambahkan tes keamanan dan jalankan.",
+      "seedFileCount": 316
+    }
+  ]
+}
