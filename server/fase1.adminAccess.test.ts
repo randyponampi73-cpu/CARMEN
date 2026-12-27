@@ -391,7 +391,7 @@ test('Fase 1 Built-in Skills matrix: non-admin 403 vs IDOR 404, admin CRUD/rollb
   try {
     const adminList = await apiJson('/api/skills', { token: admin.token });
     assert.equal(adminList.status, 200);
-    assert.equal((adminList.json.skills as unknown[]).length, 71);
+    assert.equal((adminList.json.skills as unknown[]).length, 78);
 
     const created = await apiJson('/api/skills', {
       method: 'POST',

@@ -317,9 +317,25 @@ export function validateSkillPackage(input: {
     }
   }
 
+  if (parsed.manifest.compatibility && parsed.manifest.compatibility.length > 500) {
+    errors.push('Field `compatibility` melebihi batas 500 karakter.');
+  }
+
   for (const tool of parsed.manifest.tools) {
     if (!isKnownAgentTool(tool)) {
       errors.push(`Tool tidak terdaftar di AGENT_TOOLS pada SKILL.md: ${tool}`);
+    }
+  }
+
+  if (parsed.manifest.allowedTools) {
+    for (const entry of parsed.manifest.allowedTools) {
+      if (entry.length > 128 || /[<>"'\r\n\0]/.test(entry)) {
+        errors.push(`Entry \`allowed-tools\` tidak aman: "${entry.slice(0, 40)}".`);
+      } else if (/^[a-z0-9_]+$/.test(entry) && !isKnownAgentTool(entry)) {
+        errors.push(`Tool \`allowed-tools\` tidak terdaftar di AGENT_TOOLS pada SKILL.md: ${entry}`);
+      } else if (!/^[a-z0-9_]+$/.test(entry) && !/^[A-Za-z][A-Za-z0-9_-]*(?:\([^()\r\n]{0,80}\))?$/.test(entry)) {
+        errors.push(`Format \`allowed-tools\` tidak valid pada SKILL.md: "${entry.slice(0, 40)}".`);
+      }
     }
   }
 

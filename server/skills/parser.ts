@@ -295,12 +295,36 @@ export function parseSkillMarkdown(
           license: 'MIT',
         };
 
+  const compatibilityRaw = Array.isArray(rawFrontmatter.compatibility)
+    ? rawFrontmatter.compatibility[0]
+    : rawFrontmatter.compatibility;
+  const compatibility = typeof compatibilityRaw === 'string' && compatibilityRaw.trim()
+    ? compatibilityRaw.trim()
+    : undefined;
+
+  const rawAllowedToolsVal = rawFrontmatter['allowed-tools'];
+  const allowedTools = (
+    Array.isArray(rawAllowedToolsVal)
+      ? rawAllowedToolsVal.flatMap((v) => v.trim().split(/\s+/))
+      : typeof rawAllowedToolsVal === 'string'
+        ? rawAllowedToolsVal.trim().split(/\s+/)
+        : []
+  )
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const declaredTools = asStringList(rawFrontmatter.tools);
+  const mergedTools =
+    declaredTools.length > 0
+      ? declaredTools
+      : allowedTools.filter((t) => /^[a-z0-9_]+$/.test(t));
+
   const manifestBase = {
     category: asCategory(rawFrontmatter.category),
     version: (versionRaw || '1.0.0').trim(),
     tags: asStringList(rawFrontmatter.tags).map((t) => t.toLowerCase()),
     frameworks,
-    tools: asStringList(rawFrontmatter.tools),
+    tools: mergedTools,
     permissions: validPerms,
     triggers: asStringList(rawFrontmatter.triggers).map((t) => t.toLowerCase()),
     dependencies: asStringList(rawFrontmatter.dependencies),
@@ -310,6 +334,8 @@ export function parseSkillMarkdown(
     examples: asStringList(rawFrontmatter.examples),
     hasReferences: Boolean(options?.hasReferences),
     hasScripts: Boolean(options?.hasScripts),
+    ...(compatibility ? { compatibility } : {}),
+    ...(allowedTools.length > 0 ? { allowedTools } : {}),
     provenance,
   };
 

@@ -67,6 +67,8 @@ export interface SkillManifest {
   examples: string[];
   hasReferences: boolean;
   hasScripts: boolean;
+  compatibility?: string;
+  allowedTools?: string[];
   provenance?: SkillProvenance;
   quality?: SkillQualitySummary;
 }

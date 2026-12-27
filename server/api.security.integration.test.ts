@@ -458,7 +458,7 @@ test('Model Identity API, Local SVG Logos & Expanded Skills Marketplace/History 
   const userSkillsArr = userSkillsRes.json.skills as Array<{ id: string }>;
   assert.equal(userSkillsArr.length, 0);
 
-  // 3. Admin sees all 9 providers (including Coarena) and 71 built-in skills; toggle writes lifecycle entry
+  // 3. Admin sees all 9 providers (including Coarena) and 78 built-in skills; toggle writes lifecycle entry
   const adminReg = await apiJson('/api/auth/register', {
     method: 'POST',
     body: { email: 'identity-admin@example.com', password: 'CarmenSec#2026!Qa', name: 'IdentityAdmin' },
@@ -475,7 +475,7 @@ test('Model Identity API, Local SVG Logos & Expanded Skills Marketplace/History 
   const skillsRes = await apiJson('/api/skills', { token: adminToken });
   assert.equal(skillsRes.status, 200);
   const skillsArr = skillsRes.json.skills as Array<{ id: string; slug: string; enabled: boolean }>;
-  assert.equal(skillsArr.length, 71);
+  assert.equal(skillsArr.length, 78);
   const firstSkill = skillsArr[0];
 
   const toggleRes = await apiJson(`/api/skills/${firstSkill.id}/toggle`, {

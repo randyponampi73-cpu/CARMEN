@@ -110,6 +110,28 @@ export function detectWorkspaceFrameworks(existingFiles: string[], stack: string
   if (filesLower.some((f) => f.includes('manifest.json') || f.includes('manifest.webmanifest') || f.includes('sw.js'))) {
     detected.add('pwa');
   }
+  if (filesLower.some((f) => f.endsWith('.php') || f === 'composer.json' || f === 'artisan') || /\b(php|laravel)\b/.test(stackLower)) {
+    detected.add('php');
+    if (filesLower.some((f) => f === 'artisan') || /\blaravel\b/.test(joined)) detected.add('laravel');
+  }
+  if (filesLower.some((f) => f.endsWith('.java') || f === 'pom.xml' || f === 'build.gradle' || f === 'build.gradle.kts') || /\b(java|spring(?:\s*boot)?)\b/.test(stackLower)) {
+    detected.add('java');
+    if (/\bspring\b/.test(joined)) detected.add('spring');
+  }
+  if (filesLower.some((f) => f.endsWith('.cs') || f.endsWith('.csproj') || f.endsWith('.sln')) || /\b(dotnet|\.net|csharp|c#)\b/.test(stackLower)) {
+    detected.add('dotnet');
+    detected.add('csharp');
+  }
+  if (filesLower.some((f) => f.startsWith('app.config.') || f === 'app.json') && /\b(expo|react-native|react native)\b/.test(joined)) {
+    detected.add('expo');
+    detected.add('react-native');
+  } else if (/\b(expo|react-native|react native)\b/.test(stackLower)) {
+    detected.add('expo');
+    detected.add('react-native');
+  }
+  if (filesLower.some((f) => f.startsWith('bin/')) || /\bcli\b/.test(stackLower)) {
+    detected.add('cli');
+  }
 
   return Array.from(detected);
 }
@@ -210,7 +232,7 @@ function scoreAutoSkill(
       reasons.push('Konteks frontend engineering');
     }
   } else if (skill.category === 'backend') {
-    if (/\b(express|fastify|fastapi|django|golang|rust|java|spring|queue|worker|bullmq|cron|cache|background job|middleware|server)\b/i.test(promptLower)) {
+    if (/\b(express|fastify|fastapi|django|golang|rust|java|spring|php|laravel|dotnet|csharp|c#|asp\.net|cli|websocket|queue|worker|bullmq|cron|cache|background job|middleware|server)\b/i.test(promptLower)) {
       score += 0.34;
       reasons.push('Konteks backend engineering');
     }
@@ -225,9 +247,9 @@ function scoreAutoSkill(
       reasons.push('Konteks cloud & edge infrastructure');
     }
   } else if (skill.category === 'mobile') {
-    if (/\b(pwa|service worker|offline|mobile|responsive|touch|capacitor|webview|manifest|ios|android)\b/i.test(promptLower)) {
+    if (/\b(pwa|service worker|offline|mobile|responsive|touch|capacitor|webview|manifest|ios|android|expo|react native|apk|eas)\b/i.test(promptLower)) {
       score += 0.36;
-      reasons.push('Konteks mobile web / PWA / Capacitor');
+      reasons.push('Konteks mobile web / PWA / Capacitor / Expo');
     }
   } else if (skill.category === 'release') {
     if (/\b(vercel|netlify|cloudflare pages|release|rollback|zero-downtime|production readiness|smoke test|go-live)\b/i.test(promptLower)) {
@@ -275,7 +297,7 @@ function scoreAutoSkill(
   } else if (skill.category === 'architecture') {
     if (
       ctx.mode === 'discuss' ||
-      /\b(arsitektur|architecture|system design|desain sistem|monolith|microservices|event-driven|ddd|multi-tenant|saas|api design|openapi|rest api|dokumentasi|readme)\b/i.test(
+      /\b(arsitektur|architecture|system design|desain sistem|monolith|microservices|event-driven|ddd|multi-tenant|saas|api design|openapi|rest api|dokumentasi|readme|large repo|repo besar|monorepo|multi-module|300 file)\b/i.test(
         promptLower
       )
     ) {
