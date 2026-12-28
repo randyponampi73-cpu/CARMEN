@@ -11,6 +11,7 @@ const RUNTIME_SECRET_ENV_KEYS = [
   'ENCRYPTION_SECRET_PREVIOUS',
   'CARMEN_DEMO_PASSWORD',
   'DATABASE_URL',
+  'CARMEN_PG_TENANT_DATABASE_URL',
   'DIRECT_URL',
   'REDIS_URL',
   'GEMINI_API_KEY',
@@ -33,7 +34,12 @@ function collectRuntimeEnvSecrets(): string[] {
     const val = process.env[key]?.trim();
     if (!val || val.length < 8) continue;
     out.push(val);
-    if (key === 'DATABASE_URL' || key === 'DIRECT_URL' || key === 'REDIS_URL') {
+    if (
+      key === 'DATABASE_URL' ||
+      key === 'CARMEN_PG_TENANT_DATABASE_URL' ||
+      key === 'DIRECT_URL' ||
+      key === 'REDIS_URL'
+    ) {
       try {
         const parsed = new URL(val);
         if (parsed.password && parsed.password.length >= 8) {
@@ -55,11 +61,11 @@ function collectRuntimeEnvSecrets(): string[] {
 
 export function scrubSecrets(text: string, activeSecrets: string[] = []): string {
   let clean = text;
-  const uniqueSecrets = new Set<string>([...activeSecrets, ...collectRuntimeEnvSecrets()]);
+  const uniqueSecrets = Array.from(
+    new Set<string>([...activeSecrets, ...collectRuntimeEnvSecrets()].filter((s) => Boolean(s) && s.length >= 8))
+  ).sort((a, b) => b.length - a.length);
   for (const secret of uniqueSecrets) {
-    if (secret && secret.length >= 8) {
-      clean = clean.split(secret).join('[REDACTED_KEY]');
-    }
+    clean = clean.split(secret).join('[REDACTED_KEY]');
   }
   clean = clean
     .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED_KEY]')

@@ -226,6 +226,23 @@ describe('Audit Fixes Verification (Dynamic NODE_OPTIONS, Tenant DATABASE_URL, S
     assert.equal(scrubbed.includes('SuperSecretDbPass99!'), false);
     assert.equal(scrubbed.includes(scoped.databaseUrl), false);
 
+    // Regression (CI Gate 6): password (>=8 chars) listed before full socket URL must still redact the entire URL
+    const socketScoped = buildIsolatedTenantDatabaseUrl('prj-alpha-1', {
+      env: { DATABASE_URL: srcUrl, PGSSLMODE: 'disable' },
+      socketDirOverride: '/run/carmen',
+      portOverride: 5432,
+    });
+    assert.ok(socketScoped);
+    const orderedSecrets = ['SuperSecretDbPass99!', socketScoped.databaseUrl];
+    assert.equal(scrubSecrets(socketScoped.databaseUrl, orderedSecrets), '[REDACTED_KEY]');
+    const combinedScrubbed = scrubSecrets(
+      `url=${socketScoped.databaseUrl} pw=SuperSecretDbPass99!`,
+      orderedSecrets
+    );
+    assert.equal(combinedScrubbed.includes('SuperSecretDbPass99!'), false);
+    assert.equal(combinedScrubbed.includes('postgresql://'), false);
+    assert.equal(combinedScrubbed, 'url=[REDACTED_KEY] pw=[REDACTED_KEY]');
+
     // .env stays strictly blocked while .env.example stays allowed
     assert.equal(isSensitiveHostResourcePath('.env'), true);
     assert.equal(isSensitiveHostResourcePath('.env.local'), true);
