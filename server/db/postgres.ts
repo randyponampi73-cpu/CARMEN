@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tokenizeSqlForValidation, type SqlToken } from './sqlLexer';
@@ -148,6 +149,102 @@ export function buildTenantSchemaProvisionSql(projectId: string, env: NodeJS.Pro
 export function buildTenantSchemaDropSql(projectId: string): string {
   const schema = getTenantSchemaName(projectId);
   return `DROP SCHEMA IF EXISTS "${schema}" CASCADE;`;
+}
+
+export type PerProjectRoleProvisionStatus =
+  | 'provisioned'
+  | 'shared-tenant-role-fallback'
+  | 'schema-only-fallback'
+  | 'disabled';
+
+const perProjectRoleStatusMap = new Map<string, PerProjectRoleProvisionStatus>();
+
+export function recordPerProjectRoleProvisionStatus(
+  projectId: string,
+  status: PerProjectRoleProvisionStatus
+): void {
+  perProjectRoleStatusMap.set(projectId, status);
+}
+
+export function getPerProjectRoleProvisionStatus(
+  projectId: string
+): PerProjectRoleProvisionStatus {
+  return perProjectRoleStatusMap.get(projectId) ?? 'disabled';
+}
+
+export function clearPerProjectRoleProvisionStatus(projectId: string): void {
+  perProjectRoleStatusMap.delete(projectId);
+}
+
+export function isPerProjectTenantRolesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = String(env.CARMEN_PG_PER_PROJECT_ROLES || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
+export function getPerProjectTenantRoleName(projectId: string): string {
+  const safe = String(projectId || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  if (!safe) {
+    throw new Error('ID proyek tidak valid untuk role PostgreSQL per proyek.');
+  }
+  return `carmen_proj_${safe}`;
+}
+
+export function derivePerProjectTenantRolePassword(
+  projectId: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const secret = String(env.ENCRYPTION_SECRET || env.SESSION_SECRET || '').trim();
+  const baseKey = secret || 'carmen-local-ephemeral-tenant-role-key';
+  return crypto
+    .createHmac('sha256', baseKey)
+    .update(`carmen-pg-role:${getPerProjectTenantRoleName(projectId)}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+export function buildPerProjectTenantRoleProvisionSql(
+  projectId: string,
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  const schema = getTenantSchemaName(projectId);
+  const role = getPerProjectTenantRoleName(projectId);
+  const password = derivePerProjectTenantRolePassword(projectId, env).replace(/'/g, "''");
+  const escapedRoleLit = role.replace(/'/g, "''");
+  const escapedSchemaLit = schema.replace(/'/g, "''");
+  return [
+    `DO $$`,
+    `BEGIN`,
+    `  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${escapedRoleLit}') THEN`,
+    `    CREATE ROLE "${role}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION PASSWORD '${password}';`,
+    `  ELSE`,
+    `    ALTER ROLE "${role}" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION PASSWORD '${password}';`,
+    `  END IF;`,
+    `END $$;`,
+    `REVOKE ALL ON SCHEMA public FROM "${role}";`,
+    `GRANT USAGE, CREATE ON SCHEMA "${schema}" TO "${role}";`,
+    `GRANT ALL ON ALL TABLES IN SCHEMA "${schema}" TO "${role}";`,
+    `GRANT ALL ON ALL SEQUENCES IN SCHEMA "${schema}" TO "${role}";`,
+    `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT ALL ON TABLES TO "${role}";`,
+    `ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT ALL ON SEQUENCES TO "${role}";`,
+    `ALTER ROLE "${role}" SET search_path TO "${escapedSchemaLit}";`,
+  ].join('\n');
+}
+
+export function buildPerProjectTenantRoleDropSql(projectId: string): string {
+  const role = getPerProjectTenantRoleName(projectId);
+  const escapedRoleLit = role.replace(/'/g, "''");
+  return [
+    `DO $$`,
+    `BEGIN`,
+    `  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${escapedRoleLit}') THEN`,
+    `    DROP ROLE "${role}";`,
+    `  END IF;`,
+    `END $$;`,
+  ].join('\n');
 }
 
 /**

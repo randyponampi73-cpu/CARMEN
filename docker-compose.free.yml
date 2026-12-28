@@ -1,0 +1,223 @@
+# CARMEN Public Multi-User Free Container Mode
+#
+# Arsitektur terpisah (TIDAK mengubah docker-compose.yml standar):
+# - `app` TIDAK pernah menerima Docker socket maupun privilege kontainer.
+# - `remote-runner` menjalankan kontainer bebas per proyek via `docker-rootless` (TLS terisolasi).
+# - `CARMEN_PG_PER_PROJECT_ROLES=1` membatasi setiap proyek ke skema PostgreSQL miliknya sendiri.
+# - Egress proxy internal otomatis memblokir IP loopback, RFC1918, link-local, cloud metadata, dan port internal CARMEN.
+# - Repo skill bawaan publik `CARMEN-skills` otomatis tersambung tanpa perlu GitHub token (token hanya opsional untuk repo privat kustom).
+#
+# Jalankan:
+#   docker compose -f docker-compose.free.yml up -d --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - carmen_internal
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-carmen}
+      POSTGRES_USER: ${POSTGRES_USER:-carmen}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./server/db/postgres-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-carmen} -d ${POSTGRES_DB:-carmen}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  docker-rootless:
+    image: docker:27-dind-rootless
+    restart: unless-stopped
+    privileged: true
+    networks:
+      - carmen_runner_net
+    environment:
+      DOCKER_TLS_CERTDIR: /certs
+    volumes:
+      - docker_tls_ca:/certs/ca
+      - docker_tls_client:/certs/client
+      - docker_rootless_data:/home/rootless/.local/share/docker
+    healthcheck:
+      test: ["CMD-SHELL", "DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH=/certs/client docker info >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  remote-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    shm_size: "512m"
+    command: ["./node_modules/.bin/tsx", "server/runtime/remoteRunnerServer.ts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      docker-rootless:
+        condition: service_healthy
+    networks:
+      - carmen_internal
+      - carmen_runner_net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: ${CARMEN_ENV_FILE:-.env}
+        required: false
+    environment:
+      NODE_ENV: production
+      CARMEN_DATA_DIR: /app/data
+      CARMEN_REMOTE_RUNNER_HOST: 0.0.0.0
+      CARMEN_REMOTE_RUNNER_PORT: ${CARMEN_REMOTE_RUNNER_PORT:-8787}
+      CARMEN_REMOTE_RUNTIME_TOKEN: ${CARMEN_REMOTE_RUNTIME_TOKEN:?Set CARMEN_REMOTE_RUNTIME_TOKEN (32+ random chars)}
+      CARMEN_SANDBOX_FREE: "1"
+      CARMEN_SANDBOX_DRIVER: docker
+      CARMEN_SANDBOX_IMAGE: ${CARMEN_SANDBOX_IMAGE:-node:22-bookworm-slim}
+      CARMEN_SANDBOX_CONTAINER_CPU_LIMIT: ${CARMEN_SANDBOX_CONTAINER_CPU_LIMIT:-2}
+      CARMEN_SANDBOX_CONTAINER_MEM_LIMIT: ${CARMEN_SANDBOX_CONTAINER_MEM_LIMIT:-2048m}
+      CARMEN_SANDBOX_CONTAINER_DISK_LIMIT: ${CARMEN_SANDBOX_CONTAINER_DISK_LIMIT:-5g}
+      CARMEN_SANDBOX_CONTAINER_IDLE_MINUTES: ${CARMEN_SANDBOX_CONTAINER_IDLE_MINUTES:-30}
+      CARMEN_DB_DRIVER: postgres
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-carmen}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carmen}}
+      CARMEN_PG_PER_PROJECT_ROLES: "1"
+      CARMEN_PG_TENANT_ROLE: ${CARMEN_PG_TENANT_ROLE:-}
+      CARMEN_PG_REQUIRE_TENANT_ROLE: ${CARMEN_PG_REQUIRE_TENANT_ROLE:-0}
+      ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:?Set ENCRYPTION_SECRET (32+ random chars)}
+      DOCKER_HOST: tcp://docker-rootless:2376
+      DOCKER_TLS_VERIFY: "1"
+      DOCKER_CERT_PATH: /certs/client
+    volumes:
+      - carmen_data:/app/data
+      - docker_tls_client:/certs/client:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "const p=process.env.CARMEN_REMOTE_RUNNER_PORT||8787;const t=process.env.CARMEN_REMOTE_RUNTIME_TOKEN||'';fetch('http://127.0.0.1:'+p+'/health',{headers:t?{Authorization:'Bearer '+t}:{}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    shm_size: "512m"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      remote-runner:
+        condition: service_healthy
+    networks:
+      - carmen_edge
+      - carmen_internal
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - path: ${CARMEN_ENV_FILE:-.env}
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      HOST: 0.0.0.0
+      CARMEN_DOMAIN: ${CARMEN_DOMAIN:-localhost}
+      APP_URL: ${APP_URL:-http://localhost}
+      CARMEN_TRUST_PROXY: ${CARMEN_TRUST_PROXY:-1}
+      ENCRYPTION_SECRET: ${ENCRYPTION_SECRET:?Set ENCRYPTION_SECRET (32+ random chars)}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET (32+ random chars)}
+      CARMEN_ENABLE_DEMO: "0"
+      CARMEN_EMBEDDED: "0"
+      CARMEN_DATA_DIR: /app/data
+      CARMEN_RUNTIME_ADAPTER: remote-runner
+      CARMEN_REMOTE_RUNTIME_URL: http://remote-runner:8787
+      CARMEN_REMOTE_RUNTIME_TOKEN: ${CARMEN_REMOTE_RUNTIME_TOKEN:?Set CARMEN_REMOTE_RUNTIME_TOKEN (32+ random chars)}
+      CARMEN_REMOTE_RUNTIME_ALLOW_INTERNAL_HTTP: "1"
+      CARMEN_SANDBOX_FREE: "1"
+      CARMEN_DB_DRIVER: postgres
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-carmen}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carmen}}
+      CARMEN_PG_PER_PROJECT_ROLES: "1"
+      CARMEN_PG_TENANT_ROLE: ${CARMEN_PG_TENANT_ROLE:-}
+      CARMEN_PG_REQUIRE_TENANT_ROLE: ${CARMEN_PG_REQUIRE_TENANT_ROLE:-0}
+      PG_POOL_MAX: ${PG_POOL_MAX:-20}
+      PG_IDLE_TIMEOUT_MS: ${PG_IDLE_TIMEOUT_MS:-30000}
+      PREVIEW_IDLE_TIMEOUT_MS: ${PREVIEW_IDLE_TIMEOUT_MS:-900000}
+      PREVIEW_MAX_CONCURRENT_PER_USER: ${PREVIEW_MAX_CONCURRENT_PER_USER:-3}
+      CARMEN_BUILTIN_SKILLS_REPO_URL: ${CARMEN_BUILTIN_SKILLS_REPO_URL:-https://github.com/randyponampi73-cpu/CARMEN-skills.git}
+      CARMEN_BUILTIN_SKILLS_REPO_BRANCH: ${CARMEN_BUILTIN_SKILLS_REPO_BRANCH:-main}
+      CARMEN_BUILTIN_SKILLS_GIT_TOKEN: ${CARMEN_BUILTIN_SKILLS_GIT_TOKEN:-}
+    volumes:
+      - carmen_data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    stop_grace_period: 15s
+    networks:
+      - carmen_edge
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      CARMEN_DOMAIN: ${CADDY_SITE_ADDRESS:-${CARMEN_DOMAIN:-http://:80}}
+      PREVIEW_DOMAIN: ${PREVIEW_DOMAIN:-:8443}
+    ports:
+      - "${CARMEN_HTTP_PORT:-80}:80"
+      - "${CARMEN_HTTPS_PORT:-443}:443"
+      - "${CARMEN_HTTPS_PORT:-443}:443/udp"
+      - "${PREVIEW_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 80 || nc -z 127.0.0.1 443 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+networks:
+  carmen_edge:
+    driver: bridge
+  carmen_internal:
+    driver: bridge
+    internal: true
+  carmen_runner_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  carmen_data:
+  postgres_data:
+  caddy_data:
+  caddy_config:
+  docker_tls_ca:
+  docker_tls_client:
+  docker_rootless_data:

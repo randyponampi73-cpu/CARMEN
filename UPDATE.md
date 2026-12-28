@@ -1,19 +1,19 @@
 # Updating CARMEN Safely
 
-CARMEN includes a built-in safe update workflow designed to protect your `.env` configuration, persistent Docker volumes, private built-in skills configuration, and PostgreSQL data during every upgrade.
+The built-in update command backs up your database and runtime data before rebuilding containers, leaves `.env` untouched, and applies new PostgreSQL migrations idempotently.
 
 ---
 
-## Standard Update Command
+## Standard Update Commands
 
-### Linux / macOS
+On Linux / macOS:
 
 ```bash
 ./carmen.sh update
 ./carmen.sh doctor
 ```
 
-### Windows (PowerShell)
+On Windows (PowerShell):
 
 ```powershell
 .\carmen.ps1 update
@@ -22,54 +22,54 @@ CARMEN includes a built-in safe update workflow designed to protect your `.env` 
 
 ---
 
-## What the Update Workflow Does Automatically
+## What `update` Does
 
-1. **Verifies installation & `.env`** — confirms Docker is running and required secrets/configuration are valid.
-2. **Creates an automatic pre-update safety backup** — dumps PostgreSQL and archives `carmen_data` into `backups/carmen-backup-<timestamp>-pre-update` with SHA-256 verification before changing anything.
-3. **Pulls the latest code** — runs `git pull --ff-only` if your repository is clean (skips pull safely if you have local edits or pass `--skip-pull` / `-SkipPull`).
-4. **Preserves `.env` & secrets** — never overwrites your configuration, `CARMEN_BUILTIN_SKILLS_*`, or rotates `ENCRYPTION_SECRET` / `SESSION_SECRET` / `POSTGRES_PASSWORD`.
-5. **Rebuilds the CARMEN application image** — updates frontend bundle (dark-only solid UI), server runtime, multi-runtime adapters, plugin/MCP OAuth engine, and `scripts/create-admin.ts`.
-6. **Applies database migrations idempotently** — waits for PostgreSQL health and executes `server/db/runMigrations.ts` (`001`–`024_unified_plugins_and_mcp_oauth`) inside the updated container.
-7. **Restarts services & verifies health** — recreates updated containers with graceful shutdown, removes orphan containers, and verifies `/api/health`.
+1. Checks that Docker is running and `.env` passes validation.
+2. Dumps PostgreSQL and archives `carmen_data` into `backups/carmen-backup-<timestamp>-pre-update` with SHA-256 verification.
+3. Runs `git pull --ff-only` when the working tree is clean (skips pull if you have local edits or pass `--skip-pull` / `-SkipPull`).
+4. Leaves `.env`, `CARMEN_BUILTIN_SKILLS_*`, `ENCRYPTION_SECRET`, `SESSION_SECRET`, and `POSTGRES_PASSWORD` untouched.
+5. Rebuilds the CARMEN application image (frontend bundle, server runtime, multi-runtime adapters, plugin/MCP engine, and `scripts/create-admin.ts`).
+6. Waits for PostgreSQL health and executes `server/db/runMigrations.ts` (`001`–`025_desktop_local_folder`).
+7. Recreates updated services gracefully, removes orphan containers, and checks `/api/health`.
 
-> **Data Safety Guarantee:** `update` **never** deletes Docker volumes (`postgres_data`, `carmen_data`, `redis_data`, `caddy_data`) and **never** overwrites `.env`.
+Docker volumes (`postgres_data`, `carmen_data`, `redis_data`, `caddy_data`) are never deleted by `update`.
 
-### Notes When Upgrading to v0.2.0
-- Migration `021_admin_only_coarena_and_builtin_skills` automatically disables stored non-admin Coarena API keys.
-- Migration `023_dark_only_theme_migration` migrates any stored `light` user theme preference to `dark`.
-- Built-in skills now live in the separate private `CARMEN-skills` repository; confirm `CARMEN_BUILTIN_SKILLS_REPO_URL` (and read-only token) or `CARMEN_BUILTIN_SKILLS_DIR` is configured in `.env`.
-- Run `./carmen.sh doctor` (or `.\carmen.ps1 doctor`) after upgrading to verify all host capabilities transparently.
+### Upgrade Notes for v0.2.0+
+
+- Migration `021_admin_only_coarena_and_builtin_skills` disables stored non-admin Coarena API keys.
+- Migration `023_dark_only_theme_migration` migrates stored `light` theme preferences to `dark`.
+- Migration `025_desktop_local_folder` adds the nullable `projects.local_folder_path` column used by CARMEN Desktop's Open Local Folder feature.
+- Built-in skills live in the **public** [`CARMEN-skills`](https://github.com/randyponampi73-cpu/CARMEN-skills) repository (`main`, no token required). It is bundled offline in CARMEN Desktop installers and configured automatically in `docker-compose.free.yml`. For standard `docker-compose.yml`, only set `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` if you use a private skills repository of your own.
+- Run `./carmen.sh doctor` or `.\carmen.ps1 doctor` after updating to inspect host capabilities.
 
 ---
 
-## Useful Update Options
+## Update Flags
 
 | Goal | Linux / macOS | Windows (PowerShell) |
-|---|---|---|
+| --- | --- | --- |
 | Rebuild local files without `git pull` | `./carmen.sh update --skip-pull` | `.\carmen.ps1 update -SkipPull` |
-| Update with Redis profile active | `./carmen.sh update --with-redis` | `.\carmen.ps1 update -WithRedis` |
-| Update without rebuilding app image | `./carmen.sh update --no-build` | `.\carmen.ps1 update -NoBuild` |
+| Keep the Redis profile active | `./carmen.sh update --with-redis` | `.\carmen.ps1 update -WithRedis` |
+| Skip rebuilding the app image | `./carmen.sh update --no-build` | `.\carmen.ps1 update -NoBuild` |
 
 ---
 
 ## Rolling Back a Failed Update
 
-If an update fails or behaves unexpectedly:
-
-1. Inspect the application logs:
-   - Linux: `./carmen.sh logs app --tail 100`
-   - Windows: `.\carmen.ps1 logs app -Tail 100`
-2. If you pulled a new commit with Git, check out the previous commit recorded in `backups/carmen-backup-<timestamp>-pre-update/manifest.json`:
+1. Inspect recent application logs:
+   - Linux / macOS: `./carmen.sh logs app --tail 100`
+   - Windows (PowerShell): `.\carmen.ps1 logs app -Tail 100`
+2. If Git pulled a newer commit, check out the previous commit stored in `backups/carmen-backup-<timestamp>-pre-update/manifest.json`:
    ```bash
    git checkout <previous-git-commit>
    ```
-3. Rebuild and restore from the automatic pre-update backup:
-   - Linux:
+3. Rebuild and restore the automatic pre-update backup:
+   - Linux / macOS:
      ```bash
      ./carmen.sh install --skip-network-check
      ./carmen.sh restore ./backups/carmen-backup-<timestamp>-pre-update --confirm
      ```
-   - Windows:
+   - Windows (PowerShell):
      ```powershell
      .\carmen.ps1 install -SkipNetworkCheck
      .\carmen.ps1 restore .\backups\carmen-backup-<timestamp>-pre-update -ConfirmAction

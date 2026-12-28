@@ -525,3 +525,339 @@ export async function startDomainAllowlistProxy(options: {
   };
 }
 
+const DEFAULT_PUBLIC_EGRESS_ALLOWED_PORTS = new Set([80, 443, 5432, 6543, 8080, 8443, 9418, 22]);
+const BLOCKED_INTERNAL_HOSTNAMES = new Set([
+  'localhost',
+  'host.docker.internal',
+  'gateway.docker.internal',
+  'metadata.google.internal',
+  'metadata.goog',
+  'instance-data',
+]);
+
+function collectHostInterfaceIps(): Set<string> {
+  const out = new Set<string>();
+  const ifaces = os.networkInterfaces();
+  for (const list of Object.values(ifaces)) {
+    if (!list) continue;
+    for (const entry of list) {
+      if (entry?.address) out.add(entry.address.toLowerCase());
+    }
+  }
+  return out;
+}
+
+function getBlockedInternalPorts(env: NodeJS.ProcessEnv = process.env, extra?: number[]): Set<number> {
+  const blocked = new Set<number>();
+  const runnerPort = Number(env.CARMEN_REMOTE_RUNNER_PORT || 8787);
+  if (Number.isInteger(runnerPort) && runnerPort > 0 && runnerPort <= 65535) {
+    blocked.add(runnerPort);
+  }
+  const appPort = Number(env.PORT || '');
+  if (Number.isInteger(appPort) && appPort > 0 && appPort <= 65535 && appPort !== 80 && appPort !== 443) {
+    blocked.add(appPort);
+  }
+  if (Array.isArray(extra)) {
+    for (const p of extra) {
+      if (Number.isInteger(p) && p > 0 && p <= 65535) blocked.add(p);
+    }
+  }
+  return blocked;
+}
+
+/**
+ * Validates and DNS-pins a target for public-internet free-container egress.
+ * Permits public internet hosts on approved ports while ALWAYS blocking:
+ * - loopback (127.0.0.0/8, ::1), RFC1918 (10/8, 172.16/12, 192.168/16),
+ *   link-local & cloud metadata (169.254/16, fe80::/10), ULA, CGNAT, and host interface IPs
+ * - internal/local hostnames (localhost, *.localhost, *.local, host.docker.internal, metadata.google.internal)
+ * - internal CARMEN service ports (CARMEN_REMOTE_RUNNER_PORT, PORT)
+ */
+export async function validateAndPinPublicEgressTarget(
+  rawHost: string,
+  port: number,
+  options?: {
+    lookupFn?: (host: string) => Promise<Array<{ address: string; family: number }>>;
+    blockedPorts?: number[];
+    allowedPorts?: Set<number>;
+    hostInterfaceIps?: Set<string>;
+    env?: NodeJS.ProcessEnv;
+  }
+): Promise<{ ok: true; ip: string; family: number; host: string } | { ok: false; reason: string }> {
+  const host = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host) {
+    return { ok: false, reason: 'Empty target host.' };
+  }
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    return { ok: false, reason: `Invalid target port: ${port}.` };
+  }
+  const blockedPorts = getBlockedInternalPorts(options?.env ?? process.env, options?.blockedPorts);
+  if (blockedPorts.has(port)) {
+    return { ok: false, reason: `Port ${port} is reserved for internal CARMEN services and is blocked.` };
+  }
+  const allowedPorts = options?.allowedPorts ?? DEFAULT_PUBLIC_EGRESS_ALLOWED_PORTS;
+  if (!allowedPorts.has(port)) {
+    return { ok: false, reason: `Port ${port} is not allowed by public egress proxy.` };
+  }
+
+  if (
+    BLOCKED_INTERNAL_HOSTNAMES.has(host) ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return { ok: false, reason: `Internal hostname "${host}" is blocked by public egress proxy.` };
+  }
+
+  const hostIps = options?.hostInterfaceIps ?? collectHostInterfaceIps();
+  const isIpLiteral = net.isIP(host) !== 0;
+  if (isIpLiteral) {
+    if (isPrivateOrReservedIp(host) || hostIps.has(host)) {
+      return {
+        ok: false,
+        reason: `Private/loopback/link-local/metadata/host IP "${host}" is blocked by public egress proxy.`,
+      };
+    }
+    return { ok: true, ip: host, family: net.isIP(host) === 6 ? 6 : 4, host };
+  }
+
+  const lookupFn = options?.lookupFn ?? ((h: string) => dns.lookup(h, { all: true, verbatim: true }));
+  let resolved: Array<{ address: string; family: number }>;
+  try {
+    resolved = await lookupFn(host);
+  } catch (err) {
+    return {
+      ok: false,
+      reason: `DNS resolution failed for "${host}": ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+  if (!resolved || resolved.length === 0) {
+    return { ok: false, reason: `DNS returned no addresses for "${host}".` };
+  }
+  for (const entry of resolved) {
+    const addr = String(entry.address || '').toLowerCase();
+    if (isPrivateOrReservedIp(addr) || hostIps.has(addr)) {
+      return {
+        ok: false,
+        reason: `Host "${host}" resolved to private/loopback/link-local/metadata/host IP (${addr}) and was blocked.`,
+      };
+    }
+  }
+  const preferred = resolved.find((entry) => entry.family === 4) ?? resolved[0];
+  return { ok: true, ip: preferred.address, family: preferred.family, host };
+}
+
+/**
+ * HTTP + HTTPS CONNECT public-internet egress proxy for free containers on an `--internal` Docker network.
+ * Allows public internet access (Supabase, npm, external APIs, Git) while strictly blocking internal/private IPs,
+ * cloud metadata endpoints, host interfaces, DNS rebinding, and CARMEN internal ports.
+ */
+export async function startPublicInternetEgressProxy(options: {
+  bindHost: string;
+  advertisedHost?: string;
+  requireProxyAuth?: boolean;
+  lookupFn?: (host: string) => Promise<Array<{ address: string; family: number }>>;
+  blockedPorts?: number[];
+  allowedPorts?: Set<number>;
+  env?: NodeJS.ProcessEnv;
+}): Promise<RegistryEgressProxyHandle> {
+  const bindHost = (options.bindHost || '127.0.0.1').trim() || '127.0.0.1';
+  const advertisedHost = (options.advertisedHost || (bindHost === '0.0.0.0' ? 'host.docker.internal' : bindHost)).trim();
+  const requireAuth = options.requireProxyAuth ?? true;
+  const authPassword = requireAuth ? crypto.randomBytes(24).toString('hex') : null;
+  const expectedAuthHeader = authPassword
+    ? `Basic ${Buffer.from(`carmen:${authPassword}`, 'utf8').toString('base64')}`
+    : null;
+  const openSockets = new Set<Duplex>();
+
+  const checkAuth = (headerVal: string | string[] | undefined): boolean => {
+    if (!expectedAuthHeader) return true;
+    const provided = String(Array.isArray(headerVal) ? headerVal[0] || '' : headerVal || '').trim();
+    const expectedBuf = Buffer.from(expectedAuthHeader, 'utf8');
+    const providedBuf = Buffer.from(provided, 'utf8');
+    return providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf);
+  };
+
+  const server = http.createServer((req, res) => {
+    if (!checkAuth(req.headers['proxy-authorization'])) {
+      res.writeHead(407, { 'Proxy-Authenticate': 'Basic realm="carmen-public-egress"' });
+      res.end('Proxy Authentication Required\n');
+      return;
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(String(req.url || ''));
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('Bad proxy request URL.\n');
+      return;
+    }
+    if (parsedUrl.protocol !== 'http:') {
+      res.writeHead(403, { 'Content-Type': 'text/plain' });
+      res.end('Only HTTP proxy forwarding or HTTPS CONNECT is permitted.\n');
+      return;
+    }
+    const port = parsedUrl.port ? Number(parsedUrl.port) : 80;
+    void (async () => {
+      const check = await validateAndPinPublicEgressTarget(parsedUrl.hostname, port, {
+        lookupFn: options.lookupFn,
+        blockedPorts: options.blockedPorts,
+        allowedPorts: options.allowedPorts,
+        env: options.env,
+      });
+      if (!check.ok) {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end(`${check.reason}\n`);
+        return;
+      }
+      const headers = { ...req.headers };
+      delete headers['proxy-authorization'];
+      delete headers['proxy-connection'];
+      const upstreamReq = http.request(
+        {
+          host: check.ip,
+          port,
+          family: check.family,
+          method: req.method,
+          path: `${parsedUrl.pathname}${parsedUrl.search}`,
+          headers: { ...headers, host: parsedUrl.host },
+          timeout: 30_000,
+        },
+        (upstreamRes) => {
+          res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+          upstreamRes.pipe(res);
+        }
+      );
+      upstreamReq.on('error', () => {
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'text/plain' });
+          res.end('Bad Gateway\n');
+        } else {
+          res.destroy();
+        }
+      });
+      req.pipe(upstreamReq);
+    })();
+  });
+
+  server.on('connect', (req, clientSocket, head) => {
+    openSockets.add(clientSocket);
+    clientSocket.once('close', () => openSockets.delete(clientSocket));
+    clientSocket.on('error', () => {
+      if (!clientSocket.destroyed) clientSocket.destroy();
+    });
+
+    if (!checkAuth(req.headers['proxy-authorization'])) {
+      try {
+        clientSocket.write(
+          'HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="carmen-public-egress"\r\nConnection: close\r\n\r\n'
+        );
+      } catch {
+        // ignore
+      }
+      clientSocket.destroy();
+      return;
+    }
+
+    const authority = String(req.url || '').trim();
+    const lastColon = authority.lastIndexOf(':');
+    const host = lastColon > 0 ? authority.slice(0, lastColon) : authority;
+    const port = lastColon > 0 ? Number(authority.slice(lastColon + 1)) : 443;
+
+    void (async () => {
+      const check = await validateAndPinPublicEgressTarget(host, port, {
+        lookupFn: options.lookupFn,
+        blockedPorts: options.blockedPorts,
+        allowedPorts: options.allowedPorts,
+        env: options.env,
+      });
+      if (clientSocket.destroyed) return;
+      if (!check.ok) {
+        try {
+          clientSocket.write(`HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${check.reason}\n`);
+        } catch {
+          // ignore
+        }
+        clientSocket.destroy();
+        return;
+      }
+
+      const upstream = net.connect({ host: check.ip, port, family: check.family });
+      upstream.setTimeout(30_000, () => upstream.destroy());
+      openSockets.add(upstream);
+      upstream.once('close', () => {
+        openSockets.delete(upstream);
+        if (!clientSocket.destroyed) clientSocket.destroy();
+      });
+
+      let tunnelEstablished = false;
+      upstream.once('connect', () => {
+        if (clientSocket.destroyed) {
+          upstream.destroy();
+          return;
+        }
+        try {
+          clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+          tunnelEstablished = true;
+          if (head && head.length > 0) upstream.write(head);
+          upstream.pipe(clientSocket);
+          clientSocket.pipe(upstream);
+        } catch {
+          upstream.destroy();
+          clientSocket.destroy();
+        }
+      });
+
+      upstream.once('error', () => {
+        if (!tunnelEstablished) {
+          try {
+            if (!clientSocket.destroyed) {
+              clientSocket.write('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+            }
+          } catch {
+            // ignore
+          }
+        }
+        clientSocket.destroy();
+      });
+
+      clientSocket.once('error', () => upstream.destroy());
+      clientSocket.once('close', () => {
+        if (!upstream.destroyed) upstream.destroy();
+      });
+    })();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, bindHost, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  const authPrefix = authPassword ? `carmen:${authPassword}@` : '';
+
+  return {
+    bindHost,
+    port,
+    url: `http://${authPrefix}${advertisedHost}:${port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const s of openSockets) {
+          try {
+            s.destroy();
+          } catch {
+            // ignore
+          }
+        }
+        openSockets.clear();
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+

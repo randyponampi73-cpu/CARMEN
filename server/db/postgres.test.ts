@@ -19,8 +19,15 @@ import {
   translateSqliteToPostgres,
 } from './dialect';
 import {
+  buildPerProjectTenantRoleDropSql,
+  buildPerProjectTenantRoleProvisionSql,
   buildTenantSchemaProvisionSql,
+  clearPerProjectRoleProvisionStatus,
+  derivePerProjectTenantRolePassword,
   getDatabaseDriverStatus,
+  getPerProjectRoleProvisionStatus,
+  getPerProjectTenantRoleName,
+  isPerProjectTenantRolesEnabled,
   parsePostgresConfig,
   validateTenantQuerySql,
 } from './postgres';
@@ -1122,6 +1129,75 @@ describe('PostgreSQL Compatibility Layer & Repositories', () => {
     ]) {
       const check = validateTenantQuerySql(blockedSql, pid);
       assert.equal(check.safe, false, `Expected tx/session escape to stay blocked: ${blockedSql}`);
+    }
+  });
+
+  it('builds isolated per-project PostgreSQL role SQL and reports fallback honestly on 42501 CREATEROLE denial', async () => {
+    const pid = 'prj_role_alpha';
+    assert.equal(isPerProjectTenantRolesEnabled({ CARMEN_PG_PER_PROJECT_ROLES: '1' }), true);
+    assert.equal(isPerProjectTenantRolesEnabled({}), false);
+
+    const roleName = getPerProjectTenantRoleName(pid);
+    assert.match(roleName, /^carmen_proj_prj_role_alpha$/);
+    const pw1 = derivePerProjectTenantRolePassword(pid, { ENCRYPTION_SECRET: 'secret-a-32-chars-minimum-value!!' });
+    const pw2 = derivePerProjectTenantRolePassword(pid, { ENCRYPTION_SECRET: 'secret-a-32-chars-minimum-value!!' });
+    const pwOther = derivePerProjectTenantRolePassword('prj_role_beta', { ENCRYPTION_SECRET: 'secret-a-32-chars-minimum-value!!' });
+    assert.equal(pw1, pw2);
+    assert.notEqual(pw1, pwOther);
+
+    const provisionSql = buildPerProjectTenantRoleProvisionSql(pid, { ENCRYPTION_SECRET: 'secret-a-32-chars-minimum-value!!' });
+    assert.match(provisionSql, /CREATE ROLE "carmen_proj_prj_role_alpha" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION/);
+    assert.match(provisionSql, /REVOKE ALL ON SCHEMA public FROM "carmen_proj_prj_role_alpha"/);
+    assert.match(provisionSql, /GRANT USAGE, CREATE ON SCHEMA "tenant_prj_role_alpha" TO "carmen_proj_prj_role_alpha"/);
+    assert.match(provisionSql, /ALTER ROLE "carmen_proj_prj_role_alpha" SET search_path TO "tenant_prj_role_alpha"/);
+
+    const dropSql = buildPerProjectTenantRoleDropSql(pid);
+    assert.match(dropSql, /DROP ROLE "carmen_proj_prj_role_alpha"/);
+
+    // Mock 42501 CREATEROLE error in ensureTenantSchema -> explicit fallback warning & status
+    const prevPerProj = process.env.CARMEN_PG_PER_PROJECT_ROLES;
+    const prevRole = process.env.CARMEN_PG_TENANT_ROLE;
+    const prevWarn = console.warn;
+    const warns: string[] = [];
+    console.warn = (...args: unknown[]) => {
+      warns.push(args.map(String).join(' '));
+    };
+    process.env.CARMEN_PG_PER_PROJECT_ROLES = '1';
+    delete process.env.CARMEN_PG_TENANT_ROLE;
+
+    try {
+      const clientObj: PgPoolClientLike = {
+        query: async (sql: string) => {
+          if (sql.includes('CREATE ROLE')) {
+            const err = Object.assign(new Error('permission denied to create role'), { code: '42501' });
+            throw err;
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {},
+      };
+      const poolObj: PgPoolLike = {
+        query: async () => ({ rows: [], rowCount: 0 }),
+        connect: async () => clientObj,
+        end: async () => {},
+      };
+      const cfg = parsePostgresConfig({ DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/carmen', PGSSLMODE: 'disable' })!;
+      const pgClient = new PostgresAsyncDbClient(cfg, { poolFactory: () => poolObj });
+      await pgClient.ensureTenantSchema(pid);
+      assert.equal(getPerProjectRoleProvisionStatus(pid), 'schema-only-fallback');
+      assert.ok(warns.some((w) => /\[postgres\]\[role-fallback\]/i.test(w)));
+
+      process.env.CARMEN_PG_TENANT_ROLE = 'carmen_shared_tenant';
+      await pgClient.ensureTenantSchema(pid);
+      assert.equal(getPerProjectRoleProvisionStatus(pid), 'shared-tenant-role-fallback');
+      clearPerProjectRoleProvisionStatus(pid);
+      await pgClient.close();
+    } finally {
+      console.warn = prevWarn;
+      if (prevPerProj === undefined) delete process.env.CARMEN_PG_PER_PROJECT_ROLES;
+      else process.env.CARMEN_PG_PER_PROJECT_ROLES = prevPerProj;
+      if (prevRole === undefined) delete process.env.CARMEN_PG_TENANT_ROLE;
+      else process.env.CARMEN_PG_TENANT_ROLE = prevRole;
     }
   });
 });

@@ -97,6 +97,7 @@ export interface InternalBackendRecord {
 const activeBackends = new Map<string, InternalBackendRecord>();
 const inflightStarts = new Map<string, Promise<BackendRuntimeStatus>>();
 const backendDepFailureStates = new Map<string, BackendDepInstallFailureState>();
+const lastBackendCompileErrorSignature = new Map<string, string>();
 
 function toPublicStatus(rec: InternalBackendRecord): BackendRuntimeStatus {
   return {
@@ -216,13 +217,41 @@ async function allocateUniqueBackendPort(projectId: string): Promise<number> {
   });
 }
 
-function resolveInsideWorkspaceNode(realWorkspaceDir: string, importerDir: string, specifier: string): string | null {
+export type WorkspaceImportResolveResult =
+  | { status: 'ok'; path: string }
+  | { status: 'outside_workspace' }
+  | { status: 'not_found' };
+
+export function resolveInsideWorkspaceNode(
+  realWorkspaceDir: string,
+  importerDir: string,
+  specifier: string
+): WorkspaceImportResolveResult {
   const baseDir = specifier.startsWith('/') ? realWorkspaceDir : importerDir;
   const rawSpec = specifier.startsWith('/') ? specifier.slice(1) : specifier;
   const cleanSpec = rawSpec.split(/[?#]/)[0];
   const candidateBase = path.resolve(baseDir, cleanSpec);
   if (!candidateBase.startsWith(realWorkspaceDir + path.sep) && candidateBase !== realWorkspaceDir) {
-    return null;
+    return { status: 'outside_workspace' };
+  }
+
+  // Check intermediate directory segments for symlinks that escape the workspace root
+  const relFromWs = path.relative(realWorkspaceDir, candidateBase);
+  if (relFromWs && relFromWs !== '') {
+    const parts = relFromWs.split(path.sep).filter(Boolean);
+    let cur = realWorkspaceDir;
+    for (const part of parts) {
+      cur = path.join(cur, part);
+      try {
+        const lst = fs.lstatSync(cur);
+        if (lst.isSymbolicLink()) {
+          return { status: 'outside_workspace' };
+        }
+      } catch {
+        // Segment does not exist yet — continue so probes report not_found cleanly
+        break;
+      }
+    }
   }
 
   const probes = [
@@ -244,15 +273,20 @@ function resolveInsideWorkspaceNode(realWorkspaceDir: string, importerDir: strin
   for (const probe of probes) {
     try {
       const st = fs.lstatSync(probe);
-      if (!st.isFile() || st.isSymbolicLink()) continue;
+      if (st.isSymbolicLink()) {
+        return { status: 'outside_workspace' };
+      }
+      if (!st.isFile()) continue;
       const real = fs.realpathSync(probe);
-      if (!real.startsWith(realWorkspaceDir + path.sep)) continue;
-      return real;
+      if (!real.startsWith(realWorkspaceDir + path.sep)) {
+        return { status: 'outside_workspace' };
+      }
+      return { status: 'ok', path: real };
     } catch {
       // Probe next extension
     }
   }
-  return null;
+  return { status: 'not_found' };
 }
 
 async function prepareExecutableEntry(
@@ -340,10 +374,13 @@ async function prepareExecutableEntry(
           if (spec.startsWith('.') || spec.startsWith('/')) {
             const importerDir = args.resolveDir || realWorkspaceDir;
             const resolved = resolveInsideWorkspaceNode(realWorkspaceDir, importerDir, spec);
-            if (!resolved) {
+            if (resolved.status === 'outside_workspace') {
               return { errors: [{ text: `Import lokal "${spec}" di luar workspace proyek ditolak.` }] };
             }
-            return { path: resolved };
+            if (resolved.status === 'not_found') {
+              return { errors: [{ text: `Import lokal "${spec}" tidak ditemukan di workspace proyek.` }] };
+            }
+            return { path: resolved.path };
           }
           return { path: spec, external: true };
         });
@@ -818,6 +855,7 @@ export class BackendRuntimeManager {
     activeBackends.delete(projectId);
     inflightStarts.delete(projectId);
     backendDepFailureStates.delete(projectId);
+    lastBackendCompileErrorSignature.delete(projectId);
   }
 
   async invalidateOnFilesChanged(projectId: string, changedPaths: string[]): Promise<void> {
@@ -1101,13 +1139,38 @@ export class BackendRuntimeManager {
     backendDepFailureStates.delete(projectId);
 
     // 3. Build backend (npm run build:server or confined TypeScript esbuild)
+    const backendSourceHash = crypto
+      .createHash('sha256')
+      .update(
+        files
+          .filter(
+            (f) =>
+              f.path === 'package.json' ||
+              f.path === 'tsconfig.json' ||
+              f.path === entryRel ||
+              f.path.startsWith('server/') ||
+              f.path.startsWith('server.') ||
+              f.path.startsWith('shared/') ||
+              f.path.startsWith('api/')
+          )
+          .map((f) => `${f.path}:${f.hash}`)
+          .join('\n')
+      )
+      .digest('hex');
+    rec.sourceHash = backendSourceHash;
     const buildOut = await prepareExecutableEntry(projectId, workspaceDir, entryRel, pkgParsed);
     if (!buildOut.ok || !buildOut.executableRel) {
+      const errMsg = buildOut.error || 'Gagal menyiapkan entrypoint backend.';
       rec.status = 'error';
-      rec.lastError = buildOut.error || 'Gagal menyiapkan entrypoint backend.';
-      appendBackendLog(rec, 'error', rec.lastError);
+      rec.lastError = errMsg;
+      const errSig = `${backendSourceHash}:${errMsg}`;
+      if (lastBackendCompileErrorSignature.get(projectId) !== errSig) {
+        lastBackendCompileErrorSignature.set(projectId, errSig);
+        appendBackendLog(rec, 'error', errMsg);
+      }
       return toPublicStatus(rec);
     }
+    lastBackendCompileErrorSignature.delete(projectId);
     rec.builtEntry = buildOut.executableRel;
 
     const launcherRel = writeBackendLauncherScript(workspaceDir);

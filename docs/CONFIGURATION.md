@@ -1,71 +1,62 @@
-# CARMEN — Configuration & Environment Guide
+# CARMEN — Panduan Konfigurasi dan Environment
 
-CARMEN dirancang dengan prinsip **fail-closed security, zero-feature-regression, dan PostgreSQL 16+ sebagai satu-satunya database resmi platform**.
-
-Seluruh validasi startup dilakukan oleh [`validateEnvironmentConfig`](../server/config/envConfig.ts) tanpa pernah mencetak nilai secret ke log.
+CARMEN mewajibkan PostgreSQL 16+ sebagai satu-satunya database platform dan memeriksa seluruh variabel lingkungan saat startup lewat [`validateEnvironmentConfig`](../server/config/envConfig.ts). Nilai secret tidak pernah dicetak ke log.
 
 ---
 
 ## 1. Profil Runtime Otomatis (`CARMEN_PROFILE`)
 
-Jika `CARMEN_PROFILE` dibiarkan kosong, CARMEN mendeteksi profil secara otomatis berdasarkan marker runtime aktual di [`detectRuntimeProfile`](../server/config/envConfig.ts):
+Jika `CARMEN_PROFILE` dibiarkan kosong, [`detectRuntimeProfile`](../server/config/envConfig.ts) menentukan profil berdasarkan marker runtime aktual:
 
 | Profil | Deteksi Otomatis | Database Platform | Redis Default | Vault / Secret |
 | :--- | :--- | :--- | :--- | :--- |
-| **`development`** | Default lokal saat tidak ada marker lain | **PostgreSQL (`DATABASE_URL` wajib)** | In-memory (single-instance) | Opsional (Local-Only browser vault tetap aktif jika `ENCRYPTION_SECRET` kosong) |
-| **`preview`** | `APPLET_ID`, `K_SERVICE`, `DISABLE_HMR=true`, atau `CARMEN_EMBEDDED=1` | **PostgreSQL (`DATABASE_URL` wajib)** | In-memory (single-instance) | Opsional (Local-Only browser vault aktif; cookie embedded `SameSite=None` + bearer fallback otomatis) |
-| **`self-hosted`** | `NODE_ENV=production` atau di dalam container (`/.dockerenv`) tanpa domain publik | **PostgreSQL (`DATABASE_URL` wajib; default `postgres:16-alpine` di `docker-compose.yml`)** | In-memory (opsional `--profile redis`) | Sangat disarankan mengisi `ENCRYPTION_SECRET` & `SESSION_SECRET` (`>= 32` karakter acak) |
-| **`production`** | `NODE_ENV=production` + domain publik non-localhost (`CARMEN_DOMAIN`, `APP_URL`, atau `PREVIEW_ORIGIN`) | **PostgreSQL (`DATABASE_URL` wajib + `PGSSLMODE=verify-full`)** | Disarankan `REDIS_URL` jika multi-instance | Wajib mengisi `ENCRYPTION_SECRET` & `SESSION_SECRET` (`>= 32` karakter acak) |
+| **`development`** | Default lokal bila tidak ada marker lain | PostgreSQL (`DATABASE_URL` wajib) | In-memory (single-instance) | Opsional (vault browser Local-Only tetap jalan bila `ENCRYPTION_SECRET` kosong) |
+| **`preview`** | `APPLET_ID`, `K_SERVICE`, `DISABLE_HMR=true`, atau `CARMEN_EMBEDDED=1` | PostgreSQL (`DATABASE_URL` wajib) | In-memory (single-instance) | Opsional (vault browser aktif; cookie embedded `SameSite=None` + bearer fallback otomatis) |
+| **`self-hosted`** | `NODE_ENV=production` atau di dalam container (`/.dockerenv`) tanpa domain publik | PostgreSQL (`DATABASE_URL` wajib; default `postgres:16-alpine` di `docker-compose.yml`) | In-memory (opsional `--profile redis`) | Disarankan mengisi `ENCRYPTION_SECRET` & `SESSION_SECRET` (`>= 32` karakter acak) |
+| **`production`** | `NODE_ENV=production` + domain publik non-localhost (`CARMEN_DOMAIN`, `APP_URL`, atau `PREVIEW_ORIGIN`) | PostgreSQL (`DATABASE_URL` wajib + `PGSSLMODE=verify-full`) | Disarankan `REDIS_URL` untuk multi-instance | Wajib mengisi `ENCRYPTION_SECRET` & `SESSION_SECRET` (`>= 32` karakter acak) |
 
 > [!NOTE]
-> **Keterbatasan Host Google AI Studio / Preview:**
-> CARMEN melakukan deteksi kapabilitas host secara nyata melalui [`detectSandboxIsolation`](../server/runtime/isolation.ts). Jika lingkungan Preview/Cloud Run tidak menyediakan Docker, Podman, maupun Linux user namespaces, CARMEN **tidak** mematikan isolasi secara diam-diam—eksekusi perintah sandbox tetap **fail-closed** sesuai kebijakan keamanan, sementara UI, editor, Agent planning, Local-Only vault, dan seluruh fitur non-OS-sandbox tetap berfungsi normal.
+> Pada lingkungan Preview/Cloud Run yang tidak menyediakan Docker, Podman, maupun Linux user namespaces, [`detectSandboxIsolation`](../server/runtime/isolation.ts) tidak mematikan isolasi secara diam-diam. Eksekusi perintah sandbox tetap ditolak (fail-closed), sementara UI, editor, perencanaan agen, dan vault Local-Only tetap dapat dipakai.
 
 ---
 
-## 2. Skenario Konfigurasi Cepat
+## 2. Skenario Konfigurasi Umum
 
-### A. Development Lokal (PostgreSQL 16+)
+### Development lokal (PostgreSQL 16+)
 
 ```bash
 npm install
 DATABASE_URL="postgresql://carmen:password@127.0.0.1:5432/carmen" PGSSLMODE=disable npm run dev
 ```
 
-Perilaku bawaan saat variabel opsional kosong:
-- **Database Platform & Tenant Proyek:** **PostgreSQL 16+ wajib** via `DATABASE_URL` untuk tabel platform (`public`) maupun tenant proyek (`tenant_<projectId>`). Server fail-closed tanpa fallback SQLite dan menolak `CARMEN_DB_DRIVER=sqlite`.
-- **Rate Limiting:** Fallback in-memory yang aman untuk single-instance (tanpa memerlukan Redis).
-- **Concurrency Sandbox & Agent:** Dihitung otomatis dari CPU & RAM host/cgroup melalui [`computeRuntimeResourceBudget`](../server/runtime/resourceBudget.ts).
-- **AI Providers:** Pengguna dapat langsung memasukkan BYOK key melalui UI Settings (mode **Local-Only WebCrypto vault** berjalan di browser bahkan ketika `ENCRYPTION_SECRET` belum diatur di server).
-- **Akun Demo:** Nonaktif secara default (`CARMEN_ENABLE_DEMO=0`).
+Dengan variabel opsional dibiarkan kosong, CARMEN memakai PostgreSQL 16+ untuk tabel platform (`public`) dan skema tenant proyek (`tenant_<projectId>`), menolak `CARMEN_DB_DRIVER=sqlite`, memakai rate limiter in-memory, menghitung batas konkurensi dari CPU dan RAM host lewat [`computeRuntimeResourceBudget`](../server/runtime/resourceBudget.ts), menyediakan vault browser Local-Only untuk BYOK, dan mematikan akun demo (`CARMEN_ENABLE_DEMO=0`).
 
-### B. Self-Hosted (Docker Compose — PostgreSQL 16 Default)
+Untuk penggunaan lokal tanpa Docker dan mode perintah bebas satu pengguna, lihat [docs/DESKTOP.md](DESKTOP.md).
 
-Cara termudah (otomatis & idempoten, tanpa perlu Node.js di host):
+### Self-hosted dengan Docker Compose
 
-- **Linux / Ubuntu / macOS:** `./install.sh` (manajemen harian: `./carmen.sh <start|stop|restart|status|logs|backup|restore|update|uninstall>`)
-- **Windows 10 / 11 (PowerShell):** `powershell -ExecutionPolicy Bypass -File .\install.ps1` (manajemen harian: `.\carmen.ps1 <command>`)
+Gunakan installer agar `.env` (izin terbatas `0600` atau ACL pemilik) dan secret acak dibuat otomatis tanpa menimpa konfigurasi yang sudah ada:
 
-Installer secara otomatis membuat `.env` berizin terbatas (`0600` / owner-only ACL) dengan secret CSPRNG acak tanpa mencetaknya ke terminal, membangun image CARMEN, menjalankan PostgreSQL 16 pada jaringan internal (`carmen_internal`), mengeksekusi migrasi idempoten (`server/db/runMigrations.ts`), dan memverifikasi `/api/health`.
+- Linux / macOS: `./install.sh` (operasional harian: `./carmen.sh <start|stop|restart|status|logs|backup|restore|update|uninstall>`)
+- Windows (PowerShell): `powershell -ExecutionPolicy Bypass -File .\install.ps1` (operasional harian: `.\carmen.ps1 <command>`)
 
-- Layanan `postgres` (`postgres:16-alpine`) berjalan secara **default** pada jaringan internal tanpa port host dan menjadi dependensi wajib `app` (`condition: service_healthy`).
-- Profil opsional tersedia via `--with-redis` (`--profile redis`), `--with-pgbouncer` (`--profile pgbouncer`), dan `--with-remote-runner` (`--profile remote-runner`). Lihat [`INSTALLATION.md`](../INSTALLATION.md) dan [`DOCKER.md`](../DOCKER.md).
+Pada `docker-compose.yml`, layanan `postgres:16-alpine` berjalan di jaringan internal `carmen_internal` tanpa port host dan migrasi (`001`–`025`) dijalankan idempoten sebelum server melayani traffic. Profil opsional meliputi `--with-redis`, `--with-pgbouncer`, dan `--with-remote-runner`. Untuk server publik multi-pengguna yang membutuhkan kontainer perintah bebas, tersedia stack terpisah [`docker-compose.free.yml`](../docker-compose.free.yml) yang sekaligus menyambungkan repo publik `CARMEN-skills` tanpa token. Lihat [INSTALLATION.md](../INSTALLATION.md) dan [DOCKER.md](../DOCKER.md).
 
-### C. Production Publik (Skala Penuh / Multi-Instance)
+### Production publik (multi-instance)
 
 ```bash
-# 1. Generate secret acak kuat (JANGAN gunakan nilai contoh statis)
+# Buat secret acak baru (jangan gunakan nilai statis)
 ENCRYPTION_SECRET=$(openssl rand -hex 32)
 SESSION_SECRET=$(openssl rand -hex 32)
 PREVIEW_TOKEN_SECRET=$(openssl rand -hex 32)
 
-# 2. Domain & isolasi origin preview terpisah
+# Domain dan origin preview terpisah
 CARMEN_DOMAIN=app.example.com
 PREVIEW_DOMAIN=preview.example.com
 PREVIEW_ORIGIN=https://preview.example.com
 CARMEN_TRUST_PROXY=1
 
-# 3. Database PostgreSQL (WAJIB)
+# PostgreSQL wajib dengan TLS verify-full
 CARMEN_DB_DRIVER=postgres
 DATABASE_URL=postgresql://user:pass@pgbouncer:6432/carmen?sslmode=verify-full
 DIRECT_URL=postgresql://user:pass@postgres-primary:5432/carmen?sslmode=verify-full
@@ -74,26 +65,22 @@ PGBOUNCER_POOL_MODE=transaction
 PGSSLMODE=verify-full
 PGSSLROOTCERT=/etc/ssl/certs/pg-ca.crt
 
-# 4. Redis untuk rate limiting & shared-key quota lintas-instance
+# Redis untuk rate limit dan kuota shared key lintas replica
 REDIS_URL=rediss://default:strong-pass@redis.example.com:6379
 ```
 
 ---
 
-## 3. Manajemen Secret & Rotasi Master Key (Zero-Downtime)
+## 3. Manajemen Secret dan Rotasi Master Key
 
-CARMEN mendukung enkripsi BYOK berbasis AES-256-GCM berversi (`v3:<kid>:<iv>:<tag>:<ciphertext>`) di [`server/security.ts`](../server/security.ts).
+Vault BYOK di [`server/security.ts`](../server/security.ts) memakai AES-256-GCM berversi (`v3:<kid>:<iv>:<tag>:<ciphertext>`). Gunakan selalu output CSPRNG (`openssl rand -hex 32` atau `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`). CARMEN tidak pernah merotasi master key otomatis atau mencetak nilai secret ke log.
 
-**Aturan Keamanan Ketat:**
-1. Selalu buat secret menggunakan CSPRNG (`openssl rand -hex 32` atau `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
-2. **Jangan** pernah mengganti `ENCRYPTION_SECRET` begitu saja tanpa memindahkan kunci lama ke `ENCRYPTION_SECRET_PREVIOUS`—ciphertext lama tidak akan bisa didekripsi.
-3. CARMEN **tidak** pernah merotasi master key secara otomatis dan **tidak** pernah mencetak secret ke log.
+Jangan mengganti `ENCRYPTION_SECRET` secara langsung tanpa menyimpan kunci lama, karena ciphertext yang sudah ada tidak akan bisa didekripsi. Untuk rotasi tanpa downtime:
 
-**Prosedur Rotasi Zero-Downtime:**
-1. Pindahkan nilai `ENCRYPTION_SECRET` lama ke `ENCRYPTION_SECRET_PREVIOUS` (mendukung daftar dipisahkan koma untuk beberapa generasi kunci).
-2. Isi `ENCRYPTION_SECRET` dengan kunci baru (`openssl rand -hex 32`).
-3. Restart server. Seluruh key baru terenkripsi dengan kunci baru, sementara key lama tetap dapat didekripsi menggunakan `ENCRYPTION_SECRET_PREVIOUS`.
-4. Setelah seluruh row key lama diperbarui/re-encrypted dan diverifikasi dapat didekripsi dengan kunci baru, barulah `ENCRYPTION_SECRET_PREVIOUS` dapat dikosongkan.
+1. Pindahkan nilai `ENCRYPTION_SECRET` lama ke `ENCRYPTION_SECRET_PREVIOUS` (bisa berisi beberapa kunci dipisahkan koma).
+2. Isi `ENCRYPTION_SECRET` dengan kunci baru.
+3. Restart server. Penulisan baru akan memakai kunci baru sementara pembacaan data lama tetap dapat mendekripsi lewat `ENCRYPTION_SECRET_PREVIOUS`.
+4. Setelah seluruh baris lama terenkripsi ulang dan terverifikasi, hapus isi `ENCRYPTION_SECRET_PREVIOUS`.
 
 ---
 
@@ -130,6 +117,9 @@ Klasifikasi:
 | `CARMEN_PG_TENANT_ROLE` | `OPTIONAL`, `CONDITIONAL` | Role PostgreSQL hak minimal opsional untuk `SET LOCAL ROLE` pada query tenant serta opsi `-c role=...` pada `DATABASE_URL` tenant yang diinjeksi otomatis ke sandbox/backend proyek. | [`server/db/postgres.ts`](../server/db/postgres.ts), [`server/runtime/sandbox.ts`](../server/runtime/sandbox.ts) | `""` (unset) | Query tenant berjalan tanpa `SET LOCAL ROLE` / `-c role=...` (kecuali `CARMEN_PG_REQUIRE_TENANT_ROLE=1`). | Pertahanan berlapis tingkat DB untuk skema tenant PostgreSQL. | Identifier role tidak valid ditolak fail-fast. | Gunakan role `NOLOGIN` tanpa akses `public` pada PostgreSQL multi-tenant produksi. |
 | `CARMEN_PG_TENANT_DATABASE_URL` | `OPTIONAL`, `CONDITIONAL`, `SECRET` | Base URL PostgreSQL khusus opsional untuk injeksi `DATABASE_URL` terisolasi ke sandbox/backend proyek (`options=-c search_path=tenant_<projectId>` + jembatan socket per proyek). | [`server/runtime/sandbox.ts`](../server/runtime/sandbox.ts), [`server/runtime/backendRuntime.ts`](../server/runtime/backendRuntime.ts) | Fallback ke `DATABASE_URL` | Menggunakan `DATABASE_URL` dengan `options=-c search_path=tenant_<projectId>`. | Memisahkan kredensial DB aplikasi tenant dari koneksi platform utama di dalam sandbox. | Mengandung kredensial DB (selalu disensor otomatis dari log/output sebagai `[REDACTED_KEY]`). | Gunakan URL PostgreSQL berhak minimal khusus tenant pada produksi multi-tenant. |
 | `CARMEN_PG_REQUIRE_TENANT_ROLE` | `OPTIONAL`, `CONDITIONAL` | Mode fail-closed (`1` \| `true`) yang menolak query SQL tenant bila `CARMEN_PG_TENANT_ROLE` belum diatur. | [`server/db/postgres.ts`](../server/db/postgres.ts), [`server/db/client.ts`](../server/db/client.ts) | `""` (`false`) | Tidak menolak query tenant ketika role belum diatur. | Mengunci penegakan RBAC DB tenant. | Memastikan SQL tenant tidak pernah berjalan sebagai superuser/role utama secara diam-diam. | Aktifkan (`1`) bersama `CARMEN_PG_TENANT_ROLE` di PostgreSQL produksi ketat. |
+| `CARMEN_PG_PER_PROJECT_ROLES` | `OPTIONAL`, `CONDITIONAL` | Mengaktifkan provisioning role login PostgreSQL otomatis per proyek (`carmen_proj_<safe48>`) khusus skema `tenant_<projectId>` (digunakan pada `docker-compose.free.yml`). | [`server/db/postgres.ts`](../server/db/postgres.ts), [`server/db/client.ts`](../server/db/client.ts), [`server/runtime/sandbox.ts`](../server/runtime/sandbox.ts) | `""` (`false`) | Menggunakan `CARMEN_PG_TENANT_ROLE` (bila diatur) atau isolasi `search_path`. | Isolasi level izin DB antar proyek pada mode kontainer bebas publik. | Jika `CREATEROLE` tidak tersedia (`42501`), CARMEN mencetak warning eksplisit (`[postgres][role-fallback]`) dan fallback tanpa *silent downgrade*. | Aktifkan (`1`) bersama `docker-compose.free.yml`. |
+| `CARMEN_DESKTOP_MODE` | `CONDITIONAL` | Mengaktifkan mode 1-pengguna **CARMEN Desktop** (Electron): mode host bebas otomatis, konfirmasi wajib perintah destruktif di luar folder proyek, serta endpoint `POST /api/projects/open-local-folder`. | [`server/runtime/hostSandbox.ts`](../server/runtime/hostSandbox.ts), [`server/routes/projectRoutes.ts`](../server/routes/projectRoutes.ts), [`server/agent/permissionPolicy.ts`](../server/agent/permissionPolicy.ts) | `""` (`false`) | Endpoint folder lokal mengembalikan `403`; mode host memerlukan konfirmasi ganda. | Pengalaman lokal bebas tanpa Docker di desktop pengguna. | **JANGAN** aktifkan di server web multi-pengguna publik. | Dikelola otomatis oleh [`desktop/src/main.ts`](../desktop/src/main.ts); lihat [`docs/DESKTOP.md`](DESKTOP.md). |
+| `CARMEN_DESKTOP_DATABASE_URL` | `OPTIONAL`, `CONDITIONAL`, `SECRET` | Override URL PostgreSQL eksternal (mis. Supabase/Neon) khusus mode **CARMEN Desktop**. | [`desktop/src/config.ts`](../desktop/src/config.ts), [`desktop/src/embeddedPostgres.ts`](../desktop/src/embeddedPostgres.ts) | `""` | Menggunakan klaster PostgreSQL 16 lokal di `<userData>/postgres-data`. | Fleksibilitas DB eksternal bagi pengguna desktop. | Mengandung kredensial DB (selalu dilindungi). | Kosongkan untuk DB lokal gratis tanpa Docker, atau isi URL PG/Supabase milik sendiri. |
 
 ### 4.2 Secrets, Enkripsi & Autentikasi
 
@@ -218,10 +208,10 @@ Klasifikasi:
 
 | Variabel | Klasifikasi | Fungsi Sebenarnya | File & Baris | Default Aktual | Jika Kosong | Dampak Fitur | Risiko Keamanan | Rekomendasi |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `CARMEN_BUILTIN_SKILLS_DIR` | `OPTIONAL` | Direktori sumber built-in Agent Skills. | [`server/skills/registry.ts`](../server/skills/registry.ts) | `<cwd>/skills` (atau `<DATA_DIR>/builtin-skills`) | Memuat built-in skills dari `./skills` atau hasil clone privat. | Menyediakan katalog skill bawaan (78 skill) untuk dipakai agent secara internal. | Pastikan hanya direktori read-only tepercaya. | Biarkan kosong kecuali mount khusus. |
-| `CARMEN_BUILTIN_SKILLS_REPO_URL` | `OPTIONAL`, `CONDITIONAL` | URL HTTPS repo Git privat (mis. `CARMEN-skills`) untuk memuat skill bawaan di luar repo publik. | [`server/skills/builtinSource.ts`](../server/skills/builtinSource.ts) | `""` | Menggunakan `CARMEN_BUILTIN_SKILLS_DIR` lokal bila ada. | Menjaga isi skill bawaan tetap privat saat repo utama publik. | **SEDANG**: hanya gunakan HTTPS tepercaya. | Setel ke URL repo privat `CARMEN-skills`. |
-| `CARMEN_BUILTIN_SKILLS_REPO_BRANCH` | `OPTIONAL` | Cabang Git yang diambil dari `CARMEN_BUILTIN_SKILLS_REPO_URL`. | [`server/skills/builtinSource.ts`](../server/skills/builtinSource.ts) | `main` | Menggunakan branch `main`. | Pinning cabang repo skill privat. | Risiko rendah. | Biarkan `main`. |
-| `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` | `OPTIONAL`, `SECRET` | Token HTTPS read-only untuk clone repo `CARMEN-skills` privat. | [`server/skills/builtinSource.ts`](../server/skills/builtinSource.ts) | `""` | Hanya berhasil untuk repo lokal/tanpa autentikasi. | Autentikasi repo skill privat. | **KRITIS**: gunakan fine-grained PAT read-only; jangan commit ke repo. | Simpan di `.env` (`0600`) atau secret manager. |
+| `CARMEN_BUILTIN_SKILLS_DIR` | `OPTIONAL` | Direktori sumber built-in Agent Skills. | [`server/skills/registry.ts`](../server/skills/registry.ts) | `<cwd>/skills`, `<resourcesPath>/builtin-skills` (Desktop packaged), atau `<DATA_DIR>/builtin-skills` | Memuat built-in skills dari `./skills`, bundle offline CARMEN Desktop, atau hasil clone Git. | Menyediakan katalog skill bawaan (78 skill) untuk dipakai agent secara internal. | Pastikan hanya direktori read-only tepercaya. | Biarkan kosong kecuali override/mount khusus. |
+| `CARMEN_BUILTIN_SKILLS_REPO_URL` | `OPTIONAL`, `CONDITIONAL` | URL HTTPS repo Git skill bawaan. Repo resmi **`https://github.com/randyponampi73-cpu/CARMEN-skills.git`** sudah **publik** (tanpa perlu token), terbundel offline di installer CARMEN Desktop, dan otomatis di-default di `docker-compose.free.yml` serta fallback dev Desktop. | [`server/skills/builtinSource.ts`](../server/skills/builtinSource.ts) | `""` (otomatis `https://github.com/randyponampi73-cpu/CARMEN-skills.git` di `docker-compose.free.yml` & fallback dev Desktop) | Menggunakan `CARMEN_BUILTIN_SKILLS_DIR` lokal/bundled bila tersedia. | Sinkronisasi otomatis skill bawaan publik tanpa token, atau repo privat kustom bila diinginkan. | **SEDANG**: hanya gunakan HTTPS tepercaya. | Biarkan default publik, atau override ke URL repo kustom. |
+| `CARMEN_BUILTIN_SKILLS_REPO_BRANCH` | `OPTIONAL` | Cabang Git yang diambil dari `CARMEN_BUILTIN_SKILLS_REPO_URL`. | [`server/skills/builtinSource.ts`](../server/skills/builtinSource.ts) | `main` | Menggunakan branch `main`. | Pinning cabang repo skill bawaan. | Risiko rendah. | Biarkan `main`. |
+| `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` | `OPTIONAL`, `SECRET` | Token HTTPS read-only — **tidak diperlukan** untuk repo publik `CARMEN-skills`; hanya opsional jika Anda memakai repo skill **privat** sendiri. | [`server/skills/builtinSource.ts`](../server/skills/builtinSource.ts) | `""` | Repo publik `CARMEN-skills` tetap berjalan tanpa token. | Autentikasi repo skill privat kustom. | **KRITIS**: gunakan fine-grained PAT read-only; jangan commit ke repo. | Biarkan kosong untuk `CARMEN-skills` publik; isi di `.env` (`0600`) hanya untuk repo privat. |
 | `CARMEN_SKILL_REGISTRY_URL` | `OPTIONAL`, `CONDITIONAL`, `INFRASTRUCTURE-DEPENDENT` | URL HTTPS katalog remote Agent Skills Marketplace. | [`server/skills/marketplace.ts`](../server/skills/marketplace.ts) | `""` | Menggunakan katalog skill lokal bawaan tanpa request eksternal. | Mengambil skill tambahan dari registry remote. | **SEDANG**: gunakan hanya HTTPS tepercaya (SSRF & validator skill tetap aktif). | Biarkan kosong kecuali punya registry skill internal. |
 | `CARMEN_MAX_AGENT_STEPS` | `OPTIONAL` | Maksimum iterasi tool/model dalam satu turn agent (untuk provider cloud; Ollama lokal tanpa batas artifisial). | [`server/agent/orchestrator.ts`](../server/agent/orchestrator.ts) | `100` cloud (batas `5..200`); `∞` Ollama lokal | 100 langkah per turn untuk provider cloud; Ollama lokal mengikuti hardware & pembatalan pengguna. | Mengontrol kedalaman eksekusi agent & batas biaya token cloud. | Nilai besar meningkatkan konsumsi token cloud saat loop. | Biarkan kosong (default `100` cloud / unrestricted Ollama). |
 | `CARMEN_MAX_AUTO_FIX_CYCLES` | `OPTIONAL` | Maksimum siklus otomatis perbaiki error build/test/typecheck (untuk provider cloud; Ollama lokal tanpa batas artifisial). | [`server/agent/orchestrator.ts`](../server/agent/orchestrator.ts) | `5` cloud (batas `1..10`); `∞` Ollama lokal | Maksimal 5 siklus auto-fix cloud; Ollama lokal tetap terlindungi detektor loop gagal identik. | Keandalan auto-fix full-stack builder. | Risiko rendah (tetap dibatasi `CARMEN_MAX_TURN_TOKENS` di cloud). | Biarkan kosong (default `5` cloud). |

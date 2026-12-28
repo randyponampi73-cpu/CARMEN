@@ -10,6 +10,9 @@ export default tseslint.config(
       'node_modules/**',
       'data/**',
       'coverage/**',
+      'desktop/dist/**',
+      'desktop/release/**',
+      'desktop/node_modules/**',
     ],
   },
   js.configs.recommended,
@@ -38,7 +41,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['server.ts', 'server/**/*.ts', 'shared/**/*.ts', 'scripts/**/*.ts', 'scripts/**/*.mjs', 'benchmarks/**/*.ts', 'vite.config.ts'],
+    files: ['server.ts', 'server/**/*.ts', 'shared/**/*.ts', 'scripts/**/*.ts', 'scripts/**/*.mjs', 'benchmarks/**/*.ts', 'vite.config.ts', 'desktop/src/**/*.ts', 'desktop/tests/**/*.ts'],
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',

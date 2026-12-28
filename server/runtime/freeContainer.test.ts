@@ -259,7 +259,19 @@ test('Stage 4A live Docker: compound/multi-line, cross-project isolation, networ
     assert.notEqual(reconfOn.containerId, infoOff.containerId, 'Toggle must recreate container immediately');
     const infoFull = manager.getActiveContainerInfo(projA);
     assert.ok(infoFull);
-    assert.equal(getDockerNetworkMode(infoFull.containerName), 'bridge');
+    assert.match(getDockerNetworkMode(infoFull.containerName), /^carmen-free-int-/);
+
+    const internalSsrfProbe = await manager.execCommandAsync({
+      projectId: projA,
+      cmd: `node -e "const http=require('http');const px=new URL(process.env.HTTP_PROXY);const auth='Basic '+Buffer.from(decodeURIComponent(px.username)+':'+decodeURIComponent(px.password)).toString('base64');const check=(u)=>new Promise((res)=>{const req=http.request({hostname:px.hostname,port:px.port,path:u,headers:{'Proxy-Authorization':auth,'Host':new URL(u).host},timeout:3000},(r)=>res(r.statusCode));req.on('error',()=>res(0));req.end();});Promise.all([check('http://169.254.169.254/latest/meta-data/'),check('http://10.0.0.1/'),check('http://127.0.0.1:8080/api/health')]).then(codes=>{console.log('CODES:'+codes.join(','));process.exit(codes.every(c=>c===403)?0:1);});"`,
+      workspaceDir: wsA,
+      projectNetworkEnabled: true,
+      env: {},
+      timeoutMs: 10_000,
+      envOverride: baseEnv,
+    });
+    assert.equal(internalSsrfProbe.ok, true, `Expected 403 for internal SSRF probes, got: ${internalSsrfProbe.output}`);
+    assert.match(internalSsrfProbe.stdout, /CODES:403,403,403/);
 
     const netFullProbe = await manager.execCommandAsync({
       projectId: projA,

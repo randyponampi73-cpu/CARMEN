@@ -91,8 +91,27 @@ export function evaluateToolPermissionRequirement(params: {
   args: Record<string, unknown>;
   effectiveMode: AgentPermissionMode;
   sandboxMode: SandboxModeKind;
+  desktopMode?: boolean;
 }): ToolPermissionEvaluation {
   const { toolName, args, effectiveMode, sandboxMode } = params;
+  const rawDesktop = String(process.env.CARMEN_DESKTOP_MODE || '').trim().toLowerCase();
+  const desktopMode = params.desktopMode ?? (rawDesktop === '1' || rawDesktop === 'true');
+
+  if (desktopMode && sandboxMode === 'host' && toolName === 'run_command') {
+    const cmd = String(args.cmd || args.command || '').trim();
+    if (cmd) {
+      const detected = detectRiskCategoriesInCommand(cmd);
+      if (detected.includes('delete') && detected.includes('outside_project')) {
+        return {
+          requiresApproval: true,
+          riskCategories: ['delete', 'outside_project'],
+          command: cmd,
+          reason:
+            'Mode desktop mendeteksi perintah destruktif di luar folder proyek. Konfirmasi pengguna wajib sebelum dijalankan.',
+        };
+      }
+    }
+  }
 
   if (effectiveMode === 'auto') {
     return { requiresApproval: false, riskCategories: [], reason: '' };

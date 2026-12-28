@@ -717,6 +717,7 @@ export default function App() {
               locale={user.locale}
               projects={projects}
               loading={projectsLoading}
+              desktopMode={Boolean(freeSandboxStatus?.desktopMode || (typeof window !== 'undefined' && window.carmenDesktop?.isDesktop))}
               onRefresh={async () => {
                 await Promise.all([loadProjects(), loadActivity()]);
               }}

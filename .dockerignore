@@ -1,6 +1,8 @@
 node_modules
 dist
 data
+desktop
+desktop/bundled-skills
 .env
 .env.*
 !.env.example

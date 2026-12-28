@@ -5,6 +5,10 @@ bun.lockb
 build/
 dist/
 coverage/
+desktop/dist/
+desktop/release/
+desktop/node_modules/
+desktop/bundled-skills/
 
 # Runtime Data, Backups, Databases & Generated Build Artifacts
 /data/

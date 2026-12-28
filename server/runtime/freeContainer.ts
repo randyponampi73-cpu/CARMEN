@@ -9,11 +9,13 @@ import {
   parseFreeSandboxNetworkAllowlist,
   resolveContainerEgressBindHost,
   startDomainAllowlistProxy,
+  startPublicInternetEgressProxy,
   type RegistryEgressProxyHandle,
 } from './egressProxy';
 import {
   evaluateHostSandboxStaticConfig,
   hostSandboxManager,
+  isDesktopMode,
 } from './hostSandbox';
 import {
   detectSandboxIsolation,
@@ -164,6 +166,7 @@ export function resolveFreeSandboxConfig(
   const image = (env.CARMEN_SANDBOX_IMAGE || '').trim() || DEFAULT_FREE_CONTAINER_IMAGE;
 
   const limits = { cpuLimit, memoryLimitMb, diskLimit, idleMinutes, idleTimeoutMs };
+  const desktopMode = isDesktopMode(env);
 
   if (requested === '1') {
     if (caps.osLevelIsolation && (caps.driver === 'docker' || caps.driver === 'podman')) {
@@ -171,6 +174,7 @@ export function resolveFreeSandboxConfig(
         mode: 'container',
         requested,
         active: true,
+        desktopMode,
         offlineOnly,
         networkAllowlist,
         image,
@@ -183,6 +187,7 @@ export function resolveFreeSandboxConfig(
       mode: 'normal',
       requested,
       active: false,
+      desktopMode,
       offlineOnly,
       networkAllowlist,
       image,
@@ -193,13 +198,14 @@ export function resolveFreeSandboxConfig(
     };
   }
 
-  if (requested === 'host') {
+  if (requested === 'host' || (requested === '' && desktopMode)) {
     const staticCheck = evaluateHostSandboxStaticConfig(env);
     if (staticCheck.eligible) {
       return {
         mode: 'host',
-        requested,
+        requested: requested || 'host',
         active: true,
+        desktopMode,
         offlineOnly,
         networkAllowlist: [],
         image,
@@ -210,8 +216,9 @@ export function resolveFreeSandboxConfig(
     }
     return {
       mode: 'normal',
-      requested,
+      requested: requested || 'host',
       active: false,
+      desktopMode,
       offlineOnly,
       networkAllowlist: [],
       image,
@@ -225,6 +232,7 @@ export function resolveFreeSandboxConfig(
     mode: 'normal',
     requested,
     active: false,
+    desktopMode,
     offlineOnly,
     networkAllowlist,
     image,
@@ -245,7 +253,8 @@ export async function resolveEffectiveFreeSandboxStatusAsync(
   } = {}
 ): Promise<ResolvedFreeSandboxConfig> {
   const base = resolveFreeSandboxConfig(env, caps);
-  if (base.requested !== 'host') {
+  const effectiveDesktopHost = base.requested === '' && isDesktopMode(env);
+  if (base.requested !== 'host' && !effectiveDesktopHost) {
     return base;
   }
   const gate = await hostSandboxManager.enforceHostModeUserGateAsync({
@@ -260,6 +269,7 @@ export async function resolveEffectiveFreeSandboxStatusAsync(
       ...base,
       mode: 'host',
       active: true,
+      desktopMode: isDesktopMode(env),
       reason: null,
     };
   }
@@ -267,6 +277,7 @@ export async function resolveEffectiveFreeSandboxStatusAsync(
     ...base,
     mode: 'normal',
     active: false,
+    desktopMode: isDesktopMode(env),
     reason: gate.reason,
   };
 }
@@ -531,9 +542,7 @@ export class FreeContainerManager {
     const containerEnv: NodeJS.ProcessEnv = { ...env };
     let networkArg = 'none';
 
-    if (networkMode === 'full') {
-      networkArg = 'bridge';
-    } else if (networkMode === 'allowlist') {
+    if (networkMode === 'full' || networkMode === 'allowlist') {
       const netName = `carmen-free-int-${safeProject}-${rand}`;
       const netCreate = runCliSync(
         driver,
@@ -553,12 +562,19 @@ export class FreeContainerManager {
       );
       const bindHost = (gwInspect.ok && gwInspect.stdout.trim()) || resolveContainerEgressBindHost(driver);
       try {
-        proxyHandle = await startDomainAllowlistProxy({
-          allowedDomains: config.networkAllowlist,
-          bindHost,
-          advertisedHost: bindHost,
-          requireProxyAuth: true,
-        });
+        proxyHandle =
+          networkMode === 'allowlist'
+            ? await startDomainAllowlistProxy({
+                allowedDomains: config.networkAllowlist,
+                bindHost,
+                advertisedHost: bindHost,
+                requireProxyAuth: true,
+              })
+            : await startPublicInternetEgressProxy({
+                bindHost,
+                advertisedHost: bindHost,
+                requireProxyAuth: true,
+              });
       } catch (err) {
         runCliSync(driver, ['network', 'rm', netName], 5_000);
         throw err;

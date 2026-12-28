@@ -2,13 +2,18 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, type PoolConfig, type QueryResult } from 'pg';
 import { translateSqliteToPostgres } from './dialect';
 import {
+  buildPerProjectTenantRoleDropSql,
+  buildPerProjectTenantRoleProvisionSql,
   buildTenantSchemaDropSql,
   buildTenantSchemaProvisionSql,
+  clearPerProjectRoleProvisionStatus,
   formatPostgresSslError,
   getRequestedDbDriver,
   getTenantSchemaName,
+  isPerProjectTenantRolesEnabled,
   isTenantDbRoleRequired,
   parsePostgresConfig,
+  recordPerProjectRoleProvisionStatus,
   resolveTenantDbRole,
   validateTenantQuerySql,
   type PostgresPoolConfig,
@@ -291,24 +296,75 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
 
   /**
    * Provisions an isolated per-project PostgreSQL schema (`tenant_<project>`) separate from core platform tables.
+   * When `CARMEN_PG_PER_PROJECT_ROLES=1`, also provisions a dedicated least-privilege login role for the project
+   * inside a nested savepoint; if `CREATEROLE` is unavailable, logs an explicit warning (no silent downgrade)
+   * and falls back to `CARMEN_PG_TENANT_ROLE` or schema-only isolation unless `CARMEN_PG_REQUIRE_TENANT_ROLE=1`.
    */
   async ensureTenantSchema(projectId: string): Promise<string> {
     const schema = getTenantSchemaName(projectId);
     const ddl = buildTenantSchemaProvisionSql(projectId);
     await this.transaction(async (tx) => {
       await tx.exec(ddl);
+      if (isPerProjectTenantRolesEnabled()) {
+        const roleDdl = buildPerProjectTenantRoleProvisionSql(projectId);
+        try {
+          await this.transaction(async (spTx) => {
+            await spTx.exec(roleDdl);
+          });
+          recordPerProjectRoleProvisionStatus(projectId, 'provisioned');
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const code = (err as { code?: string })?.code || '';
+          const isPermissionIssue = code === '42501' || /permission denied|createrole|must be superuser/i.test(msg);
+          if (!isPermissionIssue) {
+            throw err;
+          }
+          const sharedRole = resolveTenantDbRole();
+          if (isTenantDbRoleRequired() && !sharedRole) {
+            throw new Error(
+              `CARMEN_PG_PER_PROJECT_ROLES=1 gagal (${msg}) dan CARMEN_PG_REQUIRE_TENANT_ROLE=1 aktif tanpa CARMEN_PG_TENANT_ROLE cadangan.`,
+              { cause: err }
+            );
+          }
+          if (sharedRole) {
+            recordPerProjectRoleProvisionStatus(projectId, 'shared-tenant-role-fallback');
+            console.warn(
+              `[postgres][role-fallback] Role per proyek untuk ${schema} tidak dapat dibuat (${msg}); beralih secara eksplisit ke CARMEN_PG_TENANT_ROLE="${sharedRole}".`
+            );
+          } else {
+            recordPerProjectRoleProvisionStatus(projectId, 'schema-only-fallback');
+            console.warn(
+              `[postgres][role-fallback] Role per proyek untuk ${schema} tidak dapat dibuat (${msg}) dan CARMEN_PG_TENANT_ROLE belum diatur; hanya isolasi search_path skema yang aktif.`
+            );
+          }
+        }
+      } else {
+        recordPerProjectRoleProvisionStatus(projectId, 'disabled');
+      }
     });
     return schema;
   }
 
   /**
-   * Drops a project's isolated PostgreSQL tenant schema (`tenant_<project>`) when the project is deleted.
+   * Drops a project's isolated PostgreSQL tenant schema (`tenant_<project>`) and optional per-project role when deleted.
    */
   async dropTenantSchema(projectId: string): Promise<void> {
     const ddl = buildTenantSchemaDropSql(projectId);
     await this.transaction(async (tx) => {
       await tx.exec(ddl);
+      if (isPerProjectTenantRolesEnabled()) {
+        try {
+          const dropRoleDdl = buildPerProjectTenantRoleDropSql(projectId);
+          await this.transaction(async (spTx) => {
+            await spTx.exec(dropRoleDdl);
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[postgres][role-drop] Gagal menghapus role per proyek untuk ${projectId}: ${msg}`);
+        }
+      }
     });
+    clearPerProjectRoleProvisionStatus(projectId);
   }
 
   /**

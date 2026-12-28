@@ -54,6 +54,11 @@ export function isBashAvailable(): boolean {
   return cachedBashAvailable;
 }
 
+export function isDesktopMode(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = String(env.CARMEN_DESKTOP_MODE || '').trim().toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
 export interface HostSandboxStaticCheckResult {
   requested: boolean;
   eligible: boolean;
@@ -65,12 +70,14 @@ export function evaluateHostSandboxStaticConfig(
   bashAvailableOverride?: boolean
 ): HostSandboxStaticCheckResult {
   const requestedRaw = (env.CARMEN_SANDBOX_FREE || '').trim().toLowerCase();
-  if (requestedRaw !== 'host') {
+  const desktopMode = isDesktopMode(env);
+  const autoDesktopHost = desktopMode && requestedRaw === '';
+  if (requestedRaw !== 'host' && !autoDesktopHost) {
     return { requested: false, eligible: false, reason: null };
   }
 
-  // Exact, case-sensitive dual confirmation required
-  if (env.CARMEN_SANDBOX_FREE_HOST_ACKNOWLEDGED !== HOST_SANDBOX_ACK_VALUE) {
+  // Exact, case-sensitive dual confirmation required outside CARMEN_DESKTOP_MODE
+  if (!desktopMode && env.CARMEN_SANDBOX_FREE_HOST_ACKNOWLEDGED !== HOST_SANDBOX_ACK_VALUE) {
     return {
       requested: true,
       eligible: false,

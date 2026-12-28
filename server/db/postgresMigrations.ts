@@ -700,6 +700,16 @@ export const POSTGRES_MIGRATIONS: DbMigration[] = [
       ALTER TABLE project_mcp_servers DROP COLUMN IF EXISTS auth_type;
     `,
   },
+  {
+    version: '025_desktop_local_folder',
+    name: 'desktop_local_folder',
+    upSql: `
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS local_folder_path TEXT NULL;
+    `,
+    downSql: `
+      ALTER TABLE projects DROP COLUMN IF EXISTS local_folder_path;
+    `,
+  },
 ];
 
 export async function runPostgresMigrations(

@@ -186,6 +186,7 @@ export interface ProjectSummary {
   effectivePermissionMode?: AgentPermissionMode;
   maxTurnCostUsd?: number | null;
   maxTurnSteps?: number | null;
+  localFolderPath?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -194,6 +195,7 @@ export interface FreeSandboxStatusInfo {
   mode: 'normal' | 'container' | 'host';
   requested: string;
   active: boolean;
+  desktopMode?: boolean;
   offlineOnly: boolean;
   networkAllowlist: string[];
   image: string;
@@ -205,6 +207,22 @@ export interface FreeSandboxStatusInfo {
     idleMinutes: number;
     idleTimeoutMs?: number;
   };
+}
+
+export interface CarmenDesktopBridge {
+  isDesktop: boolean;
+  platform: string;
+  openFolderDialog: () => Promise<string | null>;
+  getSecretStatus?: () => Promise<{ available: boolean }>;
+  saveSecret?: (key: string, value: string) => Promise<{ ok: boolean; encrypted: boolean }>;
+  loadSecret?: (key: string) => Promise<string | null>;
+  deleteSecret?: (key: string) => Promise<boolean>;
+}
+
+declare global {
+  interface Window {
+    carmenDesktop?: CarmenDesktopBridge;
+  }
 }
 
 export interface GitHubConnectionStatus {

@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { after, describe, it } from 'node:test';
 import { PostgresAsyncDbClient } from './client';
-import { parsePostgresConfig } from './postgres';
+import {
+  derivePerProjectTenantRolePassword,
+  getPerProjectRoleProvisionStatus,
+  getPerProjectTenantRoleName,
+  parsePostgresConfig,
+} from './postgres';
 import { bootstrapPostgresDatabase, POSTGRES_MIGRATIONS, rollbackLastPostgresMigration, runPostgresMigrations } from './postgresMigrations';
 import { createRepositories } from './repositories';
 import { readLocalTestPostgresUrl } from '../testing/postgresTestEnv';
@@ -277,6 +282,63 @@ describe('Live PostgreSQL Integration Verification (Requires Real PostgreSQL Ser
       assert.equal(colMap.get('expires_at_ms'), 'bigint');
     } finally {
       await client.exec(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`).catch(() => {});
+    }
+  });
+
+  it('PostgreSQL 16 live: per-project role A can access tenant_A only and gets permission denied on tenant_B and public.users', { skip: skipReason }, async () => {
+    const admin = probe.client!;
+    const prevPerProj = process.env.CARMEN_PG_PER_PROJECT_ROLES;
+    const prevSecret = process.env.ENCRYPTION_SECRET;
+    process.env.CARMEN_PG_PER_PROJECT_ROLES = '1';
+    process.env.ENCRYPTION_SECRET = 'pg-live-per-proj-role-secret-32-chars!!';
+
+    const suffix = Date.now();
+    const pidA = `prj_role_a_${suffix}`;
+    const pidB = `prj_role_b_${suffix}`;
+    const roleA = getPerProjectTenantRoleName(pidA);
+    const passA = derivePerProjectTenantRolePassword(pidA);
+    let schemaA = '';
+    let schemaB = '';
+    let roleAClient: PostgresAsyncDbClient | null = null;
+
+    try {
+      schemaA = await admin.ensureTenantSchema(pidA);
+      schemaB = await admin.ensureTenantSchema(pidB);
+      assert.equal(getPerProjectRoleProvisionStatus(pidA), 'provisioned');
+      assert.equal(getPerProjectRoleProvisionStatus(pidB), 'provisioned');
+
+      await admin.exec(`CREATE TABLE IF NOT EXISTS "${schemaB}".secrets (id INT PRIMARY KEY, note TEXT); INSERT INTO "${schemaB}".secrets VALUES (1, 'tenant-b-secret') ON CONFLICT DO NOTHING;`);
+
+      const baseUrl = new URL((process.env.TEST_POSTGRES_URL || process.env.DATABASE_URL || readLocalTestPostgresUrl() || '').trim());
+      baseUrl.username = roleA;
+      baseUrl.password = passA;
+      const cfgA = parsePostgresConfig({ DATABASE_URL: baseUrl.toString(), PGSSLMODE: 'disable' })!;
+      roleAClient = new PostgresAsyncDbClient(cfgA);
+
+      // Role A can create/insert/select inside tenant_A
+      await roleAClient.exec(`CREATE TABLE IF NOT EXISTS notes (id SERIAL PRIMARY KEY, body TEXT); INSERT INTO notes (body) VALUES ('hello-a');`);
+      const own = await roleAClient.get<{ body: string }>(`SELECT body FROM notes LIMIT 1`);
+      assert.equal(own?.body, 'hello-a');
+
+      // Role A MUST be denied access to tenant_B and public.users
+      await assert.rejects(
+        () => roleAClient!.get(`SELECT note FROM "${schemaB}".secrets LIMIT 1`),
+        /permission denied/i
+      );
+      await assert.rejects(
+        () => roleAClient!.get(`SELECT email FROM public.users LIMIT 1`),
+        /permission denied/i
+      );
+    } finally {
+      if (roleAClient) await roleAClient.close().catch(() => {});
+      await admin.dropTenantSchema(pidA).catch(() => {});
+      await admin.dropTenantSchema(pidB).catch(() => {});
+      if (schemaA) await admin.exec(`DROP SCHEMA IF EXISTS "${schemaA}" CASCADE`).catch(() => {});
+      if (schemaB) await admin.exec(`DROP SCHEMA IF EXISTS "${schemaB}" CASCADE`).catch(() => {});
+      if (prevPerProj === undefined) delete process.env.CARMEN_PG_PER_PROJECT_ROLES;
+      else process.env.CARMEN_PG_PER_PROJECT_ROLES = prevPerProj;
+      if (prevSecret === undefined) delete process.env.ENCRYPTION_SECRET;
+      else process.env.ENCRYPTION_SECRET = prevSecret;
     }
   });
 });

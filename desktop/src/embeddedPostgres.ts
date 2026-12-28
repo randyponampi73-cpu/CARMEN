@@ -1,0 +1,248 @@
+import { spawnSync as defaultSpawnSync, type SpawnSyncReturns } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+
+export interface PostgresBinaries {
+  initdb: string;
+  pgCtl: string;
+  postgres: string;
+}
+
+export type SpawnSyncFn = (
+  cmd: string,
+  args: string[],
+  options?: { encoding?: 'utf8'; timeout?: number; stdio?: 'pipe' | 'ignore'; env?: NodeJS.ProcessEnv }
+) => Pick<SpawnSyncReturns<string>, 'status' | 'stdout' | 'stderr' | 'error'>;
+
+export interface EmbeddedPostgresOptions {
+  pgDataDir: string;
+  port: number;
+  externalDatabaseUrl?: string | null;
+  password?: string;
+  dbName?: string;
+  dbUser?: string;
+  binarySearchDirs?: string[];
+  spawnSyncFn?: SpawnSyncFn;
+  readinessProbeFn?: (port: number) => Promise<boolean>;
+}
+
+export interface EmbeddedPostgresStartResult {
+  mode: 'external' | 'embedded';
+  databaseUrl: string;
+  port: number | null;
+  pgDataDir: string;
+  startedByUs: boolean;
+}
+
+function getExecutableName(base: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? `${base}.exe` : base;
+}
+
+function discoverPostgresBinariesInDir(dir: string, platform: NodeJS.Platform = process.platform): PostgresBinaries | null {
+  const initdb = path.join(dir, getExecutableName('initdb', platform));
+  const pgCtl = path.join(dir, getExecutableName('pg_ctl', platform));
+  const postgres = path.join(dir, getExecutableName('postgres', platform));
+  if (fs.existsSync(initdb) && fs.existsSync(pgCtl) && fs.existsSync(postgres)) {
+    return { initdb, pgCtl, postgres };
+  }
+  return null;
+}
+
+export function findPostgresBinaries(extraDirs: string[] = []): PostgresBinaries | null {
+  const candidateDirs: string[] = [...extraDirs];
+  const pathEnv = process.env.PATH || '';
+  if (pathEnv) {
+    for (const part of pathEnv.split(path.delimiter)) {
+      if (part.trim()) candidateDirs.push(part.trim());
+    }
+  }
+  // Common OS-specific PostgreSQL 16+ installation directories
+  if (process.platform === 'linux') {
+    candidateDirs.push('/usr/lib/postgresql/16/bin', '/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/15/bin');
+  } else if (process.platform === 'darwin') {
+    candidateDirs.push(
+      '/opt/homebrew/opt/postgresql@16/bin',
+      '/usr/local/opt/postgresql@16/bin',
+      '/Applications/Postgres.app/Contents/Versions/16/bin'
+    );
+  } else if (process.platform === 'win32') {
+    candidateDirs.push(
+      'C:\\Program Files\\PostgreSQL\\16\\bin',
+      'C:\\Program Files\\PostgreSQL\\17\\bin',
+      'C:\\Program Files\\PostgreSQL\\15\\bin'
+    );
+  }
+
+  for (const dir of candidateDirs) {
+    const found = discoverPostgresBinariesInDir(dir);
+    if (found) return found;
+  }
+  return null;
+}
+
+async function defaultWaitForTcpPort(port: number, host = '127.0.0.1', timeoutMs = 15_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const sock = net.createConnection({ host, port });
+      sock.setTimeout(500);
+      sock.once('connect', () => {
+        sock.destroy();
+        resolve(true);
+      });
+      sock.once('error', () => {
+        sock.destroy();
+        resolve(false);
+      });
+      sock.once('timeout', () => {
+        sock.destroy();
+        resolve(false);
+      });
+    });
+    if (ok) return true;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return false;
+}
+
+/**
+ * Manages a free, Docker-less local PostgreSQL 16+ cluster inside the user's OS data directory,
+ * or transparently passes through an external `DATABASE_URL` (e.g. Supabase, Neon, self-hosted PG).
+ */
+export class EmbeddedPostgresManager {
+  private readonly opts: EmbeddedPostgresOptions;
+  private readonly spawnSyncFn: SpawnSyncFn;
+  private readonly dbName: string;
+  private readonly dbUser: string;
+  private readonly password: string;
+  private activeBinaries: PostgresBinaries | null = null;
+  private running = false;
+
+  constructor(opts: EmbeddedPostgresOptions) {
+    this.opts = opts;
+    this.spawnSyncFn =
+      opts.spawnSyncFn ??
+      ((cmd, args, o) =>
+        defaultSpawnSync(cmd, args, {
+          encoding: 'utf8',
+          timeout: o?.timeout ?? 30_000,
+          stdio: o?.stdio ?? 'pipe',
+          env: o?.env ?? process.env,
+        }));
+    this.dbName = opts.dbName || 'carmen';
+    this.dbUser = opts.dbUser || 'carmen';
+    this.password = opts.password || crypto.randomBytes(24).toString('hex');
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  getConnectionUrl(): string {
+    if (this.opts.externalDatabaseUrl) {
+      return this.opts.externalDatabaseUrl;
+    }
+    return `postgresql://${encodeURIComponent(this.dbUser)}:${encodeURIComponent(this.password)}@127.0.0.1:${this.opts.port}/${encodeURIComponent(this.dbName)}?sslmode=disable`;
+  }
+
+  async start(): Promise<EmbeddedPostgresStartResult> {
+    if (this.opts.externalDatabaseUrl) {
+      return {
+        mode: 'external',
+        databaseUrl: this.opts.externalDatabaseUrl,
+        port: null,
+        pgDataDir: this.opts.pgDataDir,
+        startedByUs: false,
+      };
+    }
+
+    const bins = findPostgresBinaries(this.opts.binarySearchDirs);
+    if (!bins) {
+      throw new Error(
+        'PostgreSQL lokal (initdb, pg_ctl, postgres) tidak ditemukan di sistem. ' +
+          'Instal PostgreSQL 16 (tanpa Docker) atau arahkan CARMEN_DESKTOP_DATABASE_URL / DATABASE_URL ke PostgreSQL/Supabase eksternal.'
+      );
+    }
+
+    const dataDir = path.resolve(this.opts.pgDataDir);
+    fs.mkdirSync(dataDir, { recursive: true });
+    const logFile = path.join(path.dirname(dataDir), 'embedded-postgres.log');
+    const pwFile = path.join(path.dirname(dataDir), '.pg-desktop-pw.tmp');
+
+    try {
+      const pgVersionFile = path.join(dataDir, 'PG_VERSION');
+      if (!fs.existsSync(pgVersionFile)) {
+        fs.writeFileSync(pwFile, `${this.password}\n`, { encoding: 'utf8', mode: 0o600 });
+        const initRes = this.spawnSyncFn(bins.initdb, [
+          '-D',
+          dataDir,
+          '-U',
+          this.dbUser,
+          '--pwfile',
+          pwFile,
+          '--auth=scram-sha-256',
+          '--encoding=UTF8',
+          '--locale=C',
+        ], { timeout: 60_000 });
+        if (initRes.error || initRes.status !== 0) {
+          throw new Error(
+            `Gagal menginisialisasi klaster PostgreSQL lokal: ${initRes.stderr || initRes.error?.message || `exit ${initRes.status}`}`
+          );
+        }
+      }
+
+      const pgOpts = `-h 127.0.0.1 -p ${this.opts.port} -k ${path.dirname(dataDir)}`;
+      const startRes = this.spawnSyncFn(bins.pgCtl, [
+        '-D',
+        dataDir,
+        '-l',
+        logFile,
+        '-o',
+        pgOpts,
+        'start',
+      ], { timeout: 30_000 });
+      if (startRes.error || startRes.status !== 0) {
+        throw new Error(
+          `Gagal menjalankan PostgreSQL lokal: ${startRes.stderr || startRes.error?.message || `exit ${startRes.status}`}`
+        );
+      }
+
+      const probe = this.opts.readinessProbeFn ?? ((p: number) => defaultWaitForTcpPort(p));
+      const ready = await probe(this.opts.port);
+      if (!ready) {
+        this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'immediate', 'stop'], { timeout: 10_000 });
+        throw new Error(`Timeout menunggu PostgreSQL lokal siap pada 127.0.0.1:${this.opts.port}.`);
+      }
+
+      this.activeBinaries = bins;
+      this.running = true;
+      return {
+        mode: 'embedded',
+        databaseUrl: this.getConnectionUrl(),
+        port: this.opts.port,
+        pgDataDir: dataDir,
+        startedByUs: true,
+      };
+    } finally {
+      try {
+        if (fs.existsSync(pwFile)) fs.unlinkSync(pwFile);
+      } catch {
+        // Best-effort cleanup of temp password file
+      }
+    }
+  }
+
+  async stop(): Promise<boolean> {
+    if (!this.running || !this.activeBinaries) {
+      return false;
+    }
+    const bins = this.activeBinaries;
+    const dataDir = path.resolve(this.opts.pgDataDir);
+    const res = this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'fast', 'stop'], { timeout: 15_000 });
+    this.running = false;
+    this.activeBinaries = null;
+    return !res.error && res.status === 0;
+  }
+}

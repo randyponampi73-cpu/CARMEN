@@ -7,7 +7,11 @@ import path from 'node:path';
 import type { DatabaseTableInfo, TerminalLogEntry } from '../../src/types';
 import { asyncDb, DATA_DIR, SANDBOX_DIR } from '../db';
 import {
+  derivePerProjectTenantRolePassword,
+  getPerProjectRoleProvisionStatus,
+  getPerProjectTenantRoleName,
   getTenantSchemaName,
+  isPerProjectTenantRolesEnabled,
   normalizeLegacyProjectSchemaSql,
   resolveTenantDbRole,
   validateTenantQuerySql,
@@ -44,7 +48,7 @@ import {
   freeContainerManager,
   resolveEffectiveFreeSandboxStatusAsync,
 } from './freeContainer';
-import { hostSandboxManager } from './hostSandbox';
+import { hostSandboxManager, isDesktopMode } from './hostSandbox';
 import {
   getAllowedNpmRegistryHosts,
   resolveContainerEgressBindHost,
@@ -1073,27 +1077,40 @@ export function buildIsolatedTenantDatabaseUrl(
   }
 
   let tenantRole: string | null;
-  try {
-    tenantRole = resolveTenantDbRole(env);
-  } catch {
-    tenantRole = null;
+  let perProjectPassword: string | null = null;
+  const usePerProjectRole =
+    isPerProjectTenantRolesEnabled(env) &&
+    getPerProjectRoleProvisionStatus(projectId) === 'provisioned';
+  if (usePerProjectRole) {
+    tenantRole = getPerProjectTenantRoleName(projectId);
+    perProjectPassword = derivePerProjectTenantRolePassword(projectId, env);
+  } else {
+    try {
+      tenantRole = resolveTenantDbRole(env);
+    } catch {
+      tenantRole = null;
+    }
   }
 
   const pgHost = parsed.hostname || '127.0.0.1';
   const pgPort = Number(parsed.port || 5432) || 5432;
-  const pgOpts = tenantRole
-    ? `-c search_path=${tenantSchema} -c role=${tenantRole}`
-    : `-c search_path=${tenantSchema}`;
+  const pgOpts =
+    tenantRole && !usePerProjectRole
+      ? `-c search_path=${tenantSchema} -c role=${tenantRole}`
+      : `-c search_path=${tenantSchema}`;
 
   const sslModeParam = parsed.searchParams.get('sslmode');
   const applySslDisable = !sslModeParam && (env.PGSSLMODE || '').trim().toLowerCase() === 'disable';
 
+  const effectiveUsername = usePerProjectRole && tenantRole ? tenantRole : parsed.username;
+  const effectivePassword = usePerProjectRole && perProjectPassword ? encodeURIComponent(perProjectPassword) : parsed.password;
+
   let databaseUrl: string;
   if (options?.socketDirOverride) {
-    const authPart = parsed.username
-      ? parsed.password
-        ? `${parsed.username}:${parsed.password}@`
-        : `${parsed.username}@`
+    const authPart = effectiveUsername
+      ? effectivePassword
+        ? `${effectiveUsername}:${effectivePassword}@`
+        : `${effectiveUsername}@`
       : '';
     const dbPath = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '/postgres';
     const qs = new URLSearchParams();
@@ -1108,6 +1125,10 @@ export function buildIsolatedTenantDatabaseUrl(
     databaseUrl = `postgresql://${authPart}${dbPath}?${qs.toString()}`;
   } else {
     const scoped = new URL(parsed.toString());
+    if (usePerProjectRole && tenantRole && perProjectPassword) {
+      scoped.username = tenantRole;
+      scoped.password = perProjectPassword;
+    }
     if (options?.hostOverride) scoped.hostname = options.hostOverride;
     if (options?.portOverride !== undefined) scoped.port = String(options.portOverride);
     if (applySslDisable) scoped.searchParams.set('sslmode', 'disable');
@@ -1118,6 +1139,9 @@ export function buildIsolatedTenantDatabaseUrl(
   const secretSet = new Set<string>();
   secretSet.add(databaseUrl);
   secretSet.add(rawUrl);
+  if (perProjectPassword && perProjectPassword.length >= 4) {
+    secretSet.add(perProjectPassword);
+  }
   try {
     const decodedPass = decodeURIComponent(parsed.password || '');
     if (decodedPass.length >= 4) secretSet.add(decodedPass);
@@ -1986,19 +2010,67 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
     lastRuntimeErrors.set(projectId, null);
   }
 
+  private async resolveProjectLocalFolderPathAsync(projectId: string): Promise<string | null> {
+    if (!isDesktopMode()) return null;
+    try {
+      const row = await asyncDb.get<{ local_folder_path?: unknown }>(
+        'SELECT local_folder_path FROM projects WHERE id = ?',
+        projectId
+      );
+      const raw = typeof row?.local_folder_path === 'string' ? row.local_folder_path.trim() : '';
+      if (!raw || !path.isAbsolute(raw)) return null;
+      const st = fs.statSync(raw);
+      if (!st.isDirectory()) return null;
+      return fs.realpathSync(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  private resolveSafeLocalFolderTarget(realBase: string, relNorm: string): string | null {
+    const baseName = path.posix.basename(relNorm).toLowerCase();
+    if (/^\.env(?!\.example$)(?:\.|$)/i.test(baseName)) return null;
+    const candidate = path.resolve(realBase, relNorm);
+    if (!candidate.startsWith(realBase + path.sep)) return null;
+    try {
+      const lst = fs.lstatSync(candidate);
+      if (lst.isSymbolicLink()) return null;
+    } catch {
+      // Does not exist yet; verify existing parent segments are not symlinks escaping root
+    }
+    const parts = path.relative(realBase, candidate).split(path.sep).filter(Boolean);
+    let cur = realBase;
+    for (const part of parts) {
+      cur = path.join(cur, part);
+      try {
+        const st = fs.lstatSync(cur);
+        if (st.isSymbolicLink()) return null;
+      } catch {
+        break;
+      }
+    }
+    return candidate;
+  }
+
   private writeRowsToWorkspaceDisk(
     projectId: string,
     rows: Array<{ path: string; content: string }>,
-    options?: { preserveExtraPaths?: ReadonlySet<string>; preserveUnmanagedBinaryAndOversized?: boolean }
+    options?: {
+      preserveExtraPaths?: ReadonlySet<string>;
+      preserveUnmanagedBinaryAndOversized?: boolean;
+      workspaceDirOverride?: string;
+    }
   ): string {
-    const { workspaceDir, tmpDir, npmCacheDir } = getWorkspacePaths(projectId);
+    const { workspaceDir: defaultWorkspaceDir, tmpDir, npmCacheDir } = getWorkspacePaths(projectId);
+    const workspaceDir = options?.workspaceDirOverride || defaultWorkspaceDir;
+    const isExternalLocalFolder = Boolean(options?.workspaceDirOverride);
     fs.mkdirSync(workspaceDir, { recursive: true });
     fs.mkdirSync(tmpDir, { recursive: true });
     fs.mkdirSync(npmCacheDir, { recursive: true });
 
     const expectedPaths = new Set<string>();
     const nextHashes = new Map<string, string>();
-    const resolvedBase = path.resolve(workspaceDir);
+    const resolvedBase = isExternalLocalFolder ? fs.realpathSync(workspaceDir) : path.resolve(workspaceDir);
     const maxFileBytes = resolveMaxProjectFileBytes();
     let mutated = false;
 
@@ -2007,9 +2079,14 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
       if (!norm) continue;
       const lowerSegs = norm.toLowerCase().split('/');
       if (lowerSegs.includes('.git') || lowerSegs.includes('.carmen-runtime')) continue;
-      const tenantCheck = validateTenantWorkspacePath(resolvedBase, norm, SANDBOX_DIR);
-      if (!tenantCheck.valid || !tenantCheck.resolvedPath) continue;
-      const target = tenantCheck.resolvedPath;
+      let target: string | null;
+      if (isExternalLocalFolder) {
+        target = this.resolveSafeLocalFolderTarget(resolvedBase, norm);
+      } else {
+        const tenantCheck = validateTenantWorkspacePath(resolvedBase, norm, SANDBOX_DIR);
+        target = tenantCheck.valid && tenantCheck.resolvedPath ? tenantCheck.resolvedPath : null;
+      }
+      if (!target) continue;
       expectedPaths.add(norm);
       nextHashes.set(norm, sha256Hex(row.content));
       fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -2045,7 +2122,8 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
         }
         const full = path.join(dir, ent.name);
         if (ent.isSymbolicLink()) {
-          // Never allow symlinks inside project workspaces (prevents symlink escape)
+          if (isExternalLocalFolder) continue;
+          // Never allow symlinks inside managed project workspaces (prevents symlink escape)
           try {
             fs.unlinkSync(full);
             mutated = true;
@@ -2060,10 +2138,12 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
         }
         if (ent.isDirectory()) {
           pruneDir(full, rel);
-          try {
-            if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
-          } catch {
-            // Ignore non-empty dir
+          if (!isExternalLocalFolder) {
+            try {
+              if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
+            } catch {
+              // Ignore non-empty dir
+            }
           }
         } else if (!expectedPaths.has(rel)) {
           if (options?.preserveExtraPaths?.has(rel)) {
@@ -2109,14 +2189,15 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
 
   /**
    * Synchronizes project files from PostgreSQL into the isolated per-project workspace directory on disk
-   * so real child processes (node, npm, npx) operate on the actual project files.
+   * (or the user-linked local folder in CARMEN Desktop mode) so real child processes operate on actual files.
    */
   async syncWorkspaceToDiskAsync(projectId: string): Promise<string> {
     const freeCfg = await resolveEffectiveFreeSandboxStatusAsync();
+    const localFolder = await this.resolveProjectLocalFolderPathAsync(projectId);
     if (freeCfg.active && (freeCfg.mode === 'container' || freeCfg.mode === 'host')) {
-      const { workspaceDir } = getWorkspacePaths(projectId);
-      if (fs.existsSync(workspaceDir)) {
-        const preSync = await this.syncFreeWorkspaceFromDiskAsync(projectId, workspaceDir, {
+      const targetDir = localFolder || getWorkspacePaths(projectId).workspaceDir;
+      if (fs.existsSync(targetDir)) {
+        const preSync = await this.syncFreeWorkspaceFromDiskAsync(projectId, targetDir, {
           allowDeletes: false,
           onlyDiskChangedSinceLastSync: true,
         });
@@ -2127,6 +2208,7 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
         return this.writeRowsToWorkspaceDisk(projectId, rows, {
           preserveExtraPaths: preSync.preserveDiskPaths,
           preserveUnmanagedBinaryAndOversized: true,
+          ...(localFolder ? { workspaceDirOverride: localFolder } : {}),
         });
       }
     }
@@ -2134,6 +2216,12 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
       'SELECT path, content FROM project_files WHERE project_id = ?',
       projectId
     );
+    if (localFolder) {
+      return this.writeRowsToWorkspaceDisk(projectId, rows, {
+        preserveUnmanagedBinaryAndOversized: true,
+        workspaceDirOverride: localFolder,
+      });
+    }
     return this.writeRowsToWorkspaceDisk(projectId, rows);
   }
 
@@ -3793,17 +3881,29 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
 
     // Step A: Protect locked paths (restore from DB if modified/deleted/overwritten; remove unauthorized new files)
     if (lockedPaths.length > 0) {
+      const realSandboxRoot = path.resolve(SANDBOX_DIR);
+      const isExternalLocalFolder =
+        !resolvedBase.startsWith(realSandboxRoot + path.sep) && resolvedBase !== realSandboxRoot;
+      const realExternalBase = isExternalLocalFolder && fs.existsSync(resolvedBase) ? fs.realpathSync(resolvedBase) : resolvedBase;
+      const resolveLockedTarget = (relPath: string): string | null => {
+        if (isExternalLocalFolder) {
+          return this.resolveSafeLocalFolderTarget(realExternalBase, relPath);
+        }
+        const check = validateTenantWorkspacePath(resolvedBase, relPath, SANDBOX_DIR);
+        return check.valid && check.resolvedPath ? check.resolvedPath : null;
+      };
+
       for (const row of dbMap.values()) {
         if (!matchLockedPath(row.path, lockedPaths)) continue;
         const diskText = scan.textFiles.get(row.path);
         const isSkipped = scan.skippedExistingPaths.has(row.path);
         const isPresent = scan.allPresentPaths.has(row.path);
         if (!isPresent || isSkipped || (diskText && diskText.hash !== row.hash)) {
-          const check = validateTenantWorkspacePath(resolvedBase, row.path, SANDBOX_DIR);
-          if (check.valid && check.resolvedPath) {
+          const targetPath = resolveLockedTarget(row.path);
+          if (targetPath) {
             try {
-              fs.mkdirSync(path.dirname(check.resolvedPath), { recursive: true });
-              fs.writeFileSync(check.resolvedPath, row.content, 'utf8');
+              fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+              fs.writeFileSync(targetPath, row.content, 'utf8');
             } catch {
               // Best effort restore
             }
@@ -3813,7 +3913,7 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
           scan.allPresentPaths.add(row.path);
           scan.textFiles.set(row.path, {
             relPath: row.path,
-            fullPath: check.resolvedPath || path.join(resolvedBase, row.path),
+            fullPath: targetPath || path.join(resolvedBase, row.path),
             content: row.content,
             hash: row.hash,
           });
@@ -3826,10 +3926,10 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
       for (const p of Array.from(scan.allPresentPaths)) {
         if (dbMap.has(p)) continue;
         if (!matchLockedPath(p, lockedPaths)) continue;
-        const check = validateTenantWorkspacePath(resolvedBase, p, SANDBOX_DIR);
-        if (check.valid && check.resolvedPath) {
+        const targetPath = resolveLockedTarget(p);
+        if (targetPath) {
           try {
-            fs.rmSync(check.resolvedPath, { force: true });
+            fs.rmSync(targetPath, { force: true });
           } catch {
             // Best effort remove
           }

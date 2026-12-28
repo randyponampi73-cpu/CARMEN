@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Express } from 'express';
 import JSZip from 'jszip';
@@ -14,6 +15,7 @@ import {
   pruneOrphanedVersionBlobsAsync,
   stopAgentSession,
 } from '../agent/orchestrator';
+import { MAX_PROJECT_FILES } from '../agent/orchestratorPolicy';
 import {
   loadProjectHooksAsync,
   validateHookRules,
@@ -38,6 +40,7 @@ import {
   freeContainerManager,
   resolveEffectiveFreeSandboxStatusAsync,
 } from '../runtime/freeContainer';
+import { isDesktopMode } from '../runtime/hostSandbox';
 import { importRateLimiter } from '../middleware/rateLimiter';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { previewLifecycleManager } from '../runtime/preview';
@@ -136,6 +139,7 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
             : Number.isFinite(Number(r.max_turn_steps))
               ? Math.floor(Number(r.max_turn_steps))
               : null,
+        localFolderPath: r.local_folder_path ? String(r.local_folder_path) : null,
         createdAt: toIsoTimestamp(r.created_at),
         updatedAt: toIsoTimestamp(r.updated_at),
       };
@@ -1008,6 +1012,204 @@ export function registerProjectRoutes(app: Express, deps: ProjectRoutesDeps): vo
       const safeErr = scrubSecrets(err instanceof Error ? err.message : 'Gagal mengekspor ZIP.', await getAllUserSecrets(req.user!.id));
       return res.status(500).json({ error: safeErr });
     }
+  }));
+
+  app.post('/api/projects/open-local-folder', requireAuth, asyncHandler(async (req: AuthedRequest, res) => {
+    if (!isDesktopMode()) {
+      return res.status(403).json({
+        error: 'Fitur Open Local Folder hanya tersedia pada mode CARMEN Desktop (CARMEN_DESKTOP_MODE=1).',
+        code: 'DESKTOP_MODE_REQUIRED',
+      });
+    }
+
+    const body = (req.body || {}) as { folderPath?: unknown; name?: unknown };
+    const rawFolder = typeof body.folderPath === 'string' ? body.folderPath.trim() : '';
+    if (!rawFolder || !path.isAbsolute(rawFolder)) {
+      return res.status(400).json({ error: 'folderPath wajib berupa path direktori absolut yang valid.' });
+    }
+
+    let resolvedFolder: string;
+    try {
+      const st = fs.statSync(rawFolder);
+      if (!st.isDirectory()) {
+        return res.status(400).json({ error: 'Path yang dipilih bukan sebuah direktori.' });
+      }
+      resolvedFolder = fs.realpathSync(rawFolder);
+    } catch {
+      return res.status(400).json({ error: 'Direktori lokal tidak ditemukan atau tidak dapat diakses.' });
+    }
+
+    const parsedRoot = path.parse(resolvedFolder).root;
+    const normalizedLower = resolvedFolder.toLowerCase().replace(/\\/g, '/');
+    const isBlockedSystemDir =
+      resolvedFolder === parsedRoot ||
+      /^\/(?:etc|proc|sys|dev|boot|sbin|bin|usr|lib|lib64|var\/run|root)(?:\/|$)/.test(normalizedLower) ||
+      /^[a-z]:\/(?:windows|program files|program files \(x86\)|programdata)(?:\/|$)/.test(normalizedLower);
+    if (isBlockedSystemDir) {
+      return res.status(403).json({
+        error: 'Direktori sistem atau root OS tidak diizinkan dibuka sebagai proyek lokal.',
+      });
+    }
+
+    // Reuse existing project if user already opened this exact local folder
+    const existing = await asyncDb.get<Record<string, unknown>>(
+      'SELECT p.*, (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id) as file_count, (SELECT COUNT(*) FROM project_versions v WHERE v.project_id = p.id) as version_count FROM projects p WHERE p.user_id = ? AND p.local_folder_path = ? LIMIT 1',
+      req.user!.id,
+      resolvedFolder
+    );
+    if (existing) {
+      const freeSandboxCfg = await resolveEffectiveFreeSandboxStatusAsync();
+      const sandboxMode: SandboxModeKind =
+        freeSandboxCfg.active && freeSandboxCfg.mode === 'host'
+          ? 'host'
+          : freeSandboxCfg.active && freeSandboxCfg.mode === 'container'
+            ? 'container'
+            : 'normal';
+      const permissionMode = normalizeStoredPermissionMode(existing.permission_mode);
+      return res.json({
+        reused: true,
+        fileCount: Number(existing.file_count || 0),
+        skippedCount: 0,
+        project: {
+          id: String(existing.id),
+          name: String(existing.name),
+          type: 'web' as ProjectType,
+          stack: String(existing.stack || 'Local Desktop Project'),
+          archived: toBooleanFlag(existing.archived),
+          rules: String(existing.rules || ''),
+          fileCount: Number(existing.file_count || 0),
+          versionCount: Number(existing.version_count || 0),
+          sandboxNetworkEnabled: toBooleanFlag(existing.sandbox_network_enabled),
+          permissionMode,
+          effectivePermissionMode: resolveEffectivePermissionMode(permissionMode, sandboxMode),
+          localFolderPath: String(existing.local_folder_path),
+          createdAt: toIsoTimestamp(existing.created_at),
+          updatedAt: toIsoTimestamp(existing.updated_at),
+        },
+      });
+    }
+
+    const IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '.carmen-runtime', '.next', '.vite', '.turbo', 'coverage']);
+    const MAX_TEXT_BYTES = 1024 * 1024;
+    const textFiles: Array<{ path: string; content: string }> = [];
+    let skippedCount = 0;
+
+    const walk = (dir: string, relPrefix: string) => {
+      if (textFiles.length >= MAX_PROJECT_FILES) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        skippedCount += 1;
+        return;
+      }
+      for (const ent of entries) {
+        if (textFiles.length >= MAX_PROJECT_FILES) {
+          skippedCount += 1;
+          continue;
+        }
+        if (ent.isSymbolicLink()) {
+          skippedCount += 1;
+          continue;
+        }
+        if (ent.isDirectory()) {
+          if (IGNORED_DIRS.has(ent.name)) continue;
+          walk(path.join(dir, ent.name), relPrefix ? `${relPrefix}/${ent.name}` : ent.name);
+          continue;
+        }
+        if (!ent.isFile()) continue;
+        // Keep .env policy intact: allow .env.example only, never import real .env* secrets into DB
+        if (/^\.env(?!\.example$)(?:\.|$)/i.test(ent.name)) {
+          skippedCount += 1;
+          continue;
+        }
+        const relPath = normalizeProjectPath(relPrefix ? `${relPrefix}/${ent.name}` : ent.name);
+        if (!relPath) {
+          skippedCount += 1;
+          continue;
+        }
+        const fullPath = path.join(dir, ent.name);
+        try {
+          const st = fs.statSync(fullPath);
+          if (st.size > MAX_TEXT_BYTES) {
+            skippedCount += 1;
+            continue;
+          }
+          const buf = fs.readFileSync(fullPath);
+          if (buf.includes(0)) {
+            skippedCount += 1;
+            continue;
+          }
+          textFiles.push({ path: relPath, content: buf.toString('utf8') });
+        } catch {
+          skippedCount += 1;
+        }
+      }
+    };
+    walk(resolvedFolder, '');
+
+    const rawName = typeof body.name === 'string' ? body.name.trim() : '';
+    const projectName = (rawName || path.basename(resolvedFolder) || 'Local Project').slice(0, 120);
+    const projectId = `prj_${crypto.randomBytes(6).toString('hex')}`;
+
+    await asyncDb.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO projects (id, user_id, name, type, stack, rules, apk_config_json, local_folder_path) VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
+        projectId,
+        req.user!.id,
+        projectName,
+        'web',
+        'Local Desktop Project',
+        '{}',
+        resolvedFolder
+      );
+      for (const file of textFiles) {
+        await tx.run(
+          `INSERT INTO project_files (id, project_id, path, content, hash) VALUES (?, ?, ?, ?, ?)`,
+          crypto.randomUUID(),
+          projectId,
+          file.path,
+          file.content,
+          sha256(file.content)
+        );
+      }
+    });
+
+    await createVersionSnapshotAsync(projectId, null, 'Buka Folder Lokal');
+    const created = await asyncDb.get<Record<string, unknown>>(
+      'SELECT p.*, (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id) as file_count, (SELECT COUNT(*) FROM project_versions v WHERE v.project_id = p.id) as version_count FROM projects p WHERE p.id = ? AND p.user_id = ?',
+      projectId,
+      req.user!.id
+    );
+    const freeSandboxCfg = await resolveEffectiveFreeSandboxStatusAsync();
+    const sandboxMode: SandboxModeKind =
+      freeSandboxCfg.active && freeSandboxCfg.mode === 'host'
+        ? 'host'
+        : freeSandboxCfg.active && freeSandboxCfg.mode === 'container'
+          ? 'container'
+          : 'normal';
+
+    return res.status(201).json({
+      reused: false,
+      fileCount: textFiles.length,
+      skippedCount,
+      project: {
+        id: projectId,
+        name: projectName,
+        type: 'web' as ProjectType,
+        stack: 'Local Desktop Project',
+        archived: false,
+        rules: '',
+        fileCount: Number(created?.file_count || textFiles.length),
+        versionCount: Number(created?.version_count || 1),
+        sandboxNetworkEnabled: true,
+        permissionMode: null,
+        effectivePermissionMode: resolveEffectivePermissionMode(null, sandboxMode),
+        localFolderPath: resolvedFolder,
+        createdAt: toIsoTimestamp(created?.created_at),
+        updatedAt: toIsoTimestamp(created?.updated_at),
+      },
+    });
   }));
 
 }

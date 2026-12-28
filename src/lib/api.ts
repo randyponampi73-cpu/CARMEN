@@ -441,6 +441,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  openLocalFolder: (body: { folderPath: string; name?: string }) =>
+    request<{
+      project: ProjectSummary;
+      fileCount: number;
+      reused?: boolean;
+      skippedCount?: number;
+    }>('/api/projects/open-local-folder', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   updateProject: (
     id: string,
     body: Partial<{

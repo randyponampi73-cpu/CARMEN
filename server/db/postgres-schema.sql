@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS projects (
   permission_mode TEXT NULL,
   max_turn_cost_usd DOUBLE PRECISION NULL,
   max_turn_steps INTEGER NULL,
+  local_folder_path TEXT NULL,
   hooks_json TEXT NOT NULL DEFAULT '[]',
   archived BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

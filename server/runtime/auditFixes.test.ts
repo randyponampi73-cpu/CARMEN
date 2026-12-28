@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { setupPostgresTestEnv } from '../testing/postgresTestEnv';
@@ -15,9 +16,15 @@ import {
   planSafeSandboxCommandFallback,
   projectRuntime,
 } from './sandbox';
-import { backendRuntimeManager } from './backendRuntime';
+import { backendRuntimeManager, resolveInsideWorkspaceNode } from './backendRuntime';
+import { startPublicInternetEgressProxy, validateAndPinPublicEgressTarget } from './egressProxy';
+import { evaluateHostSandboxStaticConfig, isDesktopMode } from './hostSandbox';
+import { evaluateToolPermissionRequirement } from '../agent/permissionPolicy';
 import { executeTool, buildSandboxPolicyAlternativeHint } from '../agent/toolExecutor';
 import { runAgentTurn } from '../agent/orchestrator';
+import express from 'express';
+import type { AuthMiddleware } from '../middleware/auth';
+import { registerProjectRoutes } from '../routes/projectRoutes';
 import type { ProviderAdapter, ProviderAdapterConfig, StreamEvent } from '../providers/types';
 
 let pgEnv: Awaited<ReturnType<typeof setupPostgresTestEnv>>;
@@ -629,6 +636,297 @@ describe('Audit Fixes Verification (Dynamic NODE_OPTIONS, Tenant DATABASE_URL, S
       }
       fs.rmSync(path.join(wsDir, 'node_modules'), { recursive: true, force: true });
       fs.rmSync(path.join(wsDir, 'dist'), { recursive: true, force: true });
+    }
+  });
+
+  it('Fix 6: backend resolver distinguishes missing local imports from outside-workspace/symlink escapes, and deduplicates identical TS compile errors', async () => {
+    const wsDir = await projectRuntime.syncWorkspaceToDiskAsync(projectId);
+    const realWs = fs.realpathSync(wsDir);
+    const outsideLink = path.join(realWs, 'escape-mod.ts');
+    try {
+      const missingRes = resolveInsideWorkspaceNode(realWs, realWs, './does-not-exist');
+      assert.deepEqual(missingRes, { status: 'not_found' });
+
+      const travRes = resolveInsideWorkspaceNode(realWs, realWs, '../../etc/passwd');
+      assert.deepEqual(travRes, { status: 'outside_workspace' });
+
+      fs.symlinkSync('/etc/hosts', outsideLink);
+      const symRes = resolveInsideWorkspaceNode(realWs, realWs, './escape-mod.ts');
+      assert.deepEqual(symRes, { status: 'outside_workspace' });
+
+      // Compile error log dedup: upsert server/index.ts with missing local import
+      const upsertFile = async (relPath: string, content: string) => {
+        const now = new Date().toISOString();
+        const hash = crypto.createHash('sha256').update(content).digest('hex');
+        const existing = await asyncDb.get<{ id: string }>(
+          'SELECT id FROM project_files WHERE project_id = ? AND path = ?',
+          projectId,
+          relPath
+        );
+        if (existing) {
+          await asyncDb.run(
+            'UPDATE project_files SET content = ?, hash = ?, updated_at = ? WHERE id = ?',
+            content,
+            hash,
+            now,
+            existing.id
+          );
+        } else {
+          await asyncDb.run(
+            `INSERT INTO project_files (id, project_id, path, content, hash, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            `pf_${crypto.randomUUID()}`,
+            projectId,
+            relPath,
+            content,
+            hash,
+            now
+          );
+        }
+      };
+
+      const countBackendCompileErrLogs = () =>
+        projectRuntime
+          .getLogs(projectId)
+          .filter((l) => l.process === 'dev' && l.level === 'error' && l.message.includes('[backend]')).length;
+
+      await upsertFile('server/index.ts', "import { x } from './missing-helper';\nconsole.log(x);\n");
+      const baseCount = countBackendCompileErrLogs();
+      const first = await backendRuntimeManager.ensureRunning(projectId, {
+        requireRunnable: true,
+        forceRestart: true,
+        depInstaller: async () => ({ ok: true, installed: false, packageManager: 'npm', missingPackages: [] }),
+      });
+      assert.equal(first.status, 'error');
+      assert.match(first.lastError || '', /tidak ditemukan di workspace proyek/i);
+      const afterFirstCount = countBackendCompileErrLogs();
+      assert.ok(afterFirstCount > baseCount, 'First backend compile error must emit [backend] error log line(s)');
+
+      const second = await backendRuntimeManager.ensureRunning(projectId, {
+        requireRunnable: true,
+        forceRestart: true,
+        depInstaller: async () => ({ ok: true, installed: false, packageManager: 'npm', missingPackages: [] }),
+      });
+      assert.equal(second.status, 'error');
+      assert.match(second.lastError || '', /tidak ditemukan di workspace proyek/i);
+      assert.equal(countBackendCompileErrLogs(), afterFirstCount, 'Identical backend compile error must emit zero extra log lines');
+
+      // Changing source to an escape import logs once more with outside-workspace message
+      await upsertFile('server/index.ts', "import { y } from '../../etc/passwd';\nconsole.log(y);\n");
+      const third = await backendRuntimeManager.ensureRunning(projectId, {
+        requireRunnable: true,
+        forceRestart: true,
+        depInstaller: async () => ({ ok: true, installed: false, packageManager: 'npm', missingPackages: [] }),
+      });
+      assert.equal(third.status, 'error');
+      assert.match(third.lastError || '', /di luar workspace proyek ditolak/i);
+      const afterThirdCount = countBackendCompileErrLogs();
+      assert.ok(afterThirdCount > afterFirstCount, 'Changed backend compile error must emit new [backend] error log line(s)');
+    } finally {
+      try {
+        fs.unlinkSync(outsideLink);
+      } catch {
+        // ignore
+      }
+      backendRuntimeManager.removeProject(projectId);
+      await asyncDb.run('DELETE FROM project_files WHERE project_id = ? AND path = ?', projectId, 'server/index.ts');
+    }
+  });
+
+  it('Fix 7: desktop mode auto-enables single-user host mode, guards destructive outside-project commands, and gates POST /api/projects/open-local-folder', async () => {
+    assert.equal(isDesktopMode({ CARMEN_DESKTOP_MODE: '1' }), true);
+    assert.equal(isDesktopMode({}), false);
+
+    const staticDesktop = evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1' }, true);
+    assert.equal(staticDesktop.requested, true);
+    assert.equal(staticDesktop.eligible, true);
+
+    // Offline / demo still block even in desktop mode
+    assert.equal(
+      evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1', CARMEN_SANDBOX_OFFLINE_ONLY: '1' }, true).eligible,
+      false
+    );
+    assert.equal(
+      evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1', CARMEN_ENABLE_DEMO: '1' }, true).eligible,
+      false
+    );
+
+    // Destructive outside-project command requires interactive approval even in auto mode on desktop
+    const reqApproval = evaluateToolPermissionRequirement({
+      toolName: 'run_command',
+      args: { cmd: 'rm -rf /home/someone/important' },
+      effectiveMode: 'auto',
+      sandboxMode: 'host',
+      desktopMode: true,
+    });
+    assert.equal(reqApproval.requiresApproval, true);
+    assert.deepEqual(reqApproval.riskCategories, ['delete', 'outside_project']);
+
+    const normalCmd = evaluateToolPermissionRequirement({
+      toolName: 'run_command',
+      args: { cmd: 'node -e "console.log(123)" | cat' },
+      effectiveMode: 'auto',
+      sandboxMode: 'host',
+      desktopMode: true,
+    });
+    assert.equal(normalCmd.requiresApproval, false);
+
+    // POST /api/projects/open-local-folder route tests
+    const app = express();
+    app.use(express.json());
+    registerProjectRoutes(app, {
+      auth: {
+        requireAuth: (req: express.Request, _res: express.Response, next: express.NextFunction) => {
+          (req as express.Request & { user?: { id: string; email: string; role: string } }).user = {
+            id: userId,
+            email: `${userId}@example.com`,
+            role: 'user',
+          };
+          next();
+        },
+        requireProjectOwner: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+        requireAdmin: (_req: express.Request, _res: express.Response, next: express.NextFunction) => next(),
+      } as unknown as AuthMiddleware,
+    });
+    const server = await new Promise<http.Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const prevDesktop = process.env.CARMEN_DESKTOP_MODE;
+    const localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-local-open-'));
+    let createdProjectId: string | null = null;
+
+    try {
+      fs.writeFileSync(path.join(localDir, 'index.html'), '<h1>Hi</h1>\n');
+      fs.writeFileSync(path.join(localDir, '.env'), 'SECRET=skipme\n');
+      fs.writeFileSync(path.join(localDir, '.env.example'), 'SECRET=\n');
+
+      // Disabled when CARMEN_DESKTOP_MODE is off
+      delete process.env.CARMEN_DESKTOP_MODE;
+      const offRes = await fetch(`${baseUrl}/api/projects/open-local-folder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderPath: localDir }),
+      });
+      assert.equal(offRes.status, 403);
+
+      // Enabled in desktop mode: blocks root & /etc, accepts safe folder and skips .env
+      process.env.CARMEN_DESKTOP_MODE = '1';
+      const rootRes = await fetch(`${baseUrl}/api/projects/open-local-folder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderPath: '/' }),
+      });
+      assert.equal(rootRes.status, 403);
+
+      const etcRes = await fetch(`${baseUrl}/api/projects/open-local-folder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderPath: '/etc' }),
+      });
+      assert.equal(etcRes.status, 403);
+
+      const okRes = await fetch(`${baseUrl}/api/projects/open-local-folder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderPath: localDir }),
+      });
+      assert.equal(okRes.status, 201);
+      const data = (await okRes.json()) as { project: { id: string; localFolderPath: string }; fileCount: number };
+      createdProjectId = data.project.id;
+      assert.equal(data.project.localFolderPath, fs.realpathSync(localDir));
+      const importedPaths = (
+        await asyncDb.all<{ path: string }>('SELECT path FROM project_files WHERE project_id = ?', createdProjectId)
+      ).map((r) => r.path);
+      assert.ok(importedPaths.includes('index.html'));
+      assert.ok(importedPaths.includes('.env.example'));
+      assert.equal(importedPaths.includes('.env'), false, '.env must never be imported into project_files');
+
+      // Re-opening same folder reuses project
+      const reuseRes = await fetch(`${baseUrl}/api/projects/open-local-folder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderPath: localDir }),
+      });
+      assert.equal(reuseRes.status, 200);
+      const reuseData = (await reuseRes.json()) as { reused: boolean; project: { id: string } };
+      assert.equal(reuseData.reused, true);
+      assert.equal(reuseData.project.id, createdProjectId);
+    } finally {
+      if (prevDesktop === undefined) delete process.env.CARMEN_DESKTOP_MODE;
+      else process.env.CARMEN_DESKTOP_MODE = prevDesktop;
+      server.close();
+      fs.rmSync(localDir, { recursive: true, force: true });
+      if (createdProjectId) {
+        await asyncDb.run('DELETE FROM projects WHERE id = ?', createdProjectId).catch(() => {});
+      }
+    }
+  });
+
+  it('Fix 8: public internet egress proxy blocks loopback, RFC1918, metadata, DNS-rebinding, and internal CARMEN ports while allowing public targets', async () => {
+    const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
+    const rebindLoopbackLookup = async () => [{ address: '127.0.0.1', family: 4 }];
+    const rebindMetadataLookup = async () => [{ address: '169.254.169.254', family: 4 }];
+
+    const allowed = await validateAndPinPublicEgressTarget('api.supabase.co', 443, {
+      lookupFn: publicLookup,
+      env: { PORT: '8080', CARMEN_REMOTE_RUNNER_PORT: '8787' },
+    });
+    assert.equal(allowed.ok, true);
+    if (allowed.ok) assert.equal(allowed.ip, '93.184.216.34');
+
+    const blockedCases: Array<[string, number, () => Promise<Array<{ address: string; family: number }>>]> = [
+      ['127.0.0.1', 80, publicLookup],
+      ['::1', 80, publicLookup],
+      ['10.0.0.1', 443, publicLookup],
+      ['172.16.0.5', 443, publicLookup],
+      ['192.168.1.1', 443, publicLookup],
+      ['169.254.169.254', 80, publicLookup],
+      ['fe80::1', 80, publicLookup],
+      ['localhost', 443, publicLookup],
+      ['host.docker.internal', 443, publicLookup],
+      ['metadata.google.internal', 80, publicLookup],
+      ['evil-rebind.example', 443, rebindLoopbackLookup],
+      ['evil-meta.example', 443, rebindMetadataLookup],
+      ['api.example.com', 8787, publicLookup],
+      ['api.example.com', 8080, publicLookup],
+    ];
+    for (const [host, port, lookupFn] of blockedCases) {
+      const res = await validateAndPinPublicEgressTarget(host, port, {
+        lookupFn,
+        env: { PORT: '8080', CARMEN_REMOTE_RUNNER_PORT: '8787' },
+      });
+      assert.equal(res.ok, false, `Target ${host}:${port} must be blocked by public egress validator`);
+    }
+
+    const proxy = await startPublicInternetEgressProxy({
+      bindHost: '127.0.0.1',
+      requireProxyAuth: true,
+      lookupFn: rebindMetadataLookup,
+      env: { PORT: '8080', CARMEN_REMOTE_RUNNER_PORT: '8787' },
+    });
+    try {
+      const parsed = new URL(proxy.url);
+      const auth = `Basic ${Buffer.from(`${decodeURIComponent(parsed.username)}:${decodeURIComponent(parsed.password)}`).toString('base64')}`;
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = http.request(
+          {
+            hostname: parsed.hostname,
+            port: parsed.port,
+            method: 'GET',
+            path: 'http://rebind.example.com/latest/meta-data/',
+            headers: { 'Proxy-Authorization': auth, Host: 'rebind.example.com' },
+          },
+          (res) => resolve(res.statusCode || 0)
+        );
+        req.on('error', reject);
+        req.end();
+      });
+      assert.equal(status, 403, 'DNS-rebinding to 169.254.169.254 must return HTTP 403');
+    } finally {
+      await proxy.close();
     }
   });
 });

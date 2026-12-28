@@ -1,0 +1,76 @@
+name: CARMEN Desktop Release Installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    name: Build Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            script: dist:linux
+            artifact_name: carmen-desktop-linux
+          - os: windows-latest
+            script: dist:win
+            artifact_name: carmen-desktop-windows
+          - os: macos-15
+            script: dist:mac
+            artifact_name: carmen-desktop-macos
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install root web/server dependencies
+        run: npm ci
+
+      - name: Build web frontend bundle
+        run: npm run build
+
+      - name: Install desktop Electron dependencies
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck & test desktop module
+        working-directory: desktop
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Bundle public CARMEN-skills for offline desktop installer
+        shell: bash
+        run: |
+          rm -rf desktop/bundled-skills
+          git clone --depth 1 --branch main https://github.com/randyponampi73-cpu/CARMEN-skills.git desktop/bundled-skills
+          rm -rf desktop/bundled-skills/.git
+
+      - name: Package native installer (${{ matrix.script }})
+        working-directory: desktop
+        run: npm run ${{ matrix.script }}
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.dmg
+            desktop/release/*.AppImage
+            desktop/release/*.deb
+          if-no-files-found: error

@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Edit3,
+  FolderOpen,
   GitBranch,
   Globe,
   Loader2,
@@ -22,12 +23,13 @@ interface ProjectsViewProps {
   locale: Locale;
   projects: ProjectSummary[];
   loading: boolean;
+  desktopMode?: boolean;
   onRefresh: () => Promise<void>;
   onOpenProject: (id: string) => void;
   onImportWarning?: (warning: string) => void;
 }
 
-export function ProjectsView({ locale, projects, loading, onRefresh, onOpenProject, onImportWarning }: ProjectsViewProps) {
+export function ProjectsView({ locale, projects, loading, desktopMode = false, onRefresh, onOpenProject, onImportWarning }: ProjectsViewProps) {
   const t = COPY[locale];
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'archived'>('all');
@@ -41,6 +43,11 @@ export function ProjectsView({ locale, projects, loading, onRefresh, onOpenProje
   const [ghProjectName, setGhProjectName] = useState('');
   const [ghImportError, setGhImportError] = useState<string | null>(null);
 
+  const [localFolderOpen, setLocalFolderOpen] = useState(false);
+  const [localFolderPath, setLocalFolderPath] = useState('');
+  const [localFolderName, setLocalFolderName] = useState('');
+  const [localFolderError, setLocalFolderError] = useState<string | null>(null);
+
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const renameSubmittingRef = useRef(false);
@@ -53,6 +60,7 @@ export function ProjectsView({ locale, projects, loading, onRefresh, onOpenProje
   const zipInputRef = useRef<HTMLInputElement>(null);
   const createTitleId = useId();
   const ghImportTitleId = useId();
+  const localFolderTitleId = useId();
 
   const activeProjectsCount = useMemo(() => projects.filter((p) => !p.archived).length, [projects]);
   const archivedProjectsCount = useMemo(() => projects.filter((p) => p.archived).length, [projects]);
@@ -110,6 +118,50 @@ export function ProjectsView({ locale, projects, loading, onRefresh, onOpenProje
       onOpenProject(res.project.id);
     } catch (err) {
       setGhImportError(err instanceof Error ? err.message : 'Gagal mengimpor repositori GitHub.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleOpenLocalFolderClick() {
+    if (busyId === 'open-local') return;
+    if (typeof window !== 'undefined' && window.carmenDesktop?.openFolderDialog) {
+      setError(null);
+      setBusyId('open-local');
+      try {
+        const picked = await window.carmenDesktop.openFolderDialog();
+        if (!picked) return;
+        const res = await api.openLocalFolder({ folderPath: picked });
+        await onRefresh();
+        onOpenProject(res.project.id);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t.openLocalFolderFail);
+      } finally {
+        setBusyId(null);
+      }
+      return;
+    }
+    setLocalFolderError(null);
+    setLocalFolderOpen(true);
+  }
+
+  async function handleLocalFolderSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!localFolderPath.trim() || busyId === 'open-local') return;
+    setLocalFolderError(null);
+    setBusyId('open-local');
+    try {
+      const res = await api.openLocalFolder({
+        folderPath: localFolderPath.trim(),
+        name: localFolderName.trim() || undefined,
+      });
+      setLocalFolderOpen(false);
+      setLocalFolderPath('');
+      setLocalFolderName('');
+      await onRefresh();
+      onOpenProject(res.project.id);
+    } catch (err) {
+      setLocalFolderError(err instanceof Error ? err.message : t.openLocalFolderFail);
     } finally {
       setBusyId(null);
     }
@@ -245,6 +297,21 @@ export function ProjectsView({ locale, projects, loading, onRefresh, onOpenProje
               <GitBranch className="w-3.5 h-3.5" strokeWidth={1.5} />
               <span>{locale === 'id' ? 'Impor GitHub' : 'Import GitHub'}</span>
             </button>
+            {desktopMode && (
+              <button
+                type="button"
+                disabled={busyId === 'open-local'}
+                onClick={() => void handleOpenLocalFolderClick()}
+                className="h-10 sm:h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
+              >
+                {busyId === 'open-local' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                ) : (
+                  <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
+                )}
+                <span>{t.openLocalFolder}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => zipInputRef.current?.click()}
@@ -442,6 +509,15 @@ export function ProjectsView({ locale, projects, loading, onRefresh, onOpenProje
                           <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
                           <span>{t.web}</span>
                         </span>
+                        {proj.localFolderPath && (
+                          <span
+                            title={proj.localFolderPath}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[11px] text-[var(--text)]"
+                          >
+                            <FolderOpen className="w-3 h-3" strokeWidth={1.5} />
+                            <span>{t.localFolderBadge}</span>
+                          </span>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className="tabular-nums">{formatDateTime(proj.updatedAt, locale)}</span>
                       </div>
@@ -561,14 +637,25 @@ export function ProjectsView({ locale, projects, loading, onRefresh, onOpenProje
                               />
                             </form>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => onOpenProject(proj.id)}
-                              title={proj.name}
-                              className="hover:underline text-left truncate max-w-full block cursor-pointer"
-                            >
-                              {proj.name}
-                            </button>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() => onOpenProject(proj.id)}
+                                title={proj.name}
+                                className="hover:underline text-left truncate min-w-0 cursor-pointer"
+                              >
+                                {proj.name}
+                              </button>
+                              {proj.localFolderPath && (
+                                <span
+                                  title={proj.localFolderPath}
+                                  className="inline-flex items-center gap-1 shrink-0 px-1.5 py-0.5 rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[11px] text-[var(--text-muted)]"
+                                >
+                                  <FolderOpen className="w-3 h-3" strokeWidth={1.5} />
+                                  <span>{t.localFolderBadge}</span>
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-[var(--text-muted)] whitespace-nowrap">
@@ -785,6 +872,84 @@ export function ProjectsView({ locale, projects, loading, onRefresh, onOpenProje
             >
               {busyId === 'import-gh' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{locale === 'id' ? 'Impor' : 'Import'}</span>
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+
+      {/* Open Local Folder Modal (fallback when native Electron dialog unavailable) */}
+      <ModalShell
+        open={localFolderOpen}
+        ariaLabelledBy={localFolderTitleId}
+        busy={busyId === 'open-local'}
+        onClose={() => setLocalFolderOpen(false)}
+        maxWidthClass="max-w-md"
+        className="p-5"
+      >
+        <form onSubmit={handleLocalFolderSubmit} className="space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 id={localFolderTitleId} className="text-[15px] font-semibold text-[var(--text)]">
+              {t.openLocalFolderTitle}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setLocalFolderOpen(false)}
+              className="w-8 h-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+              aria-label={t.close}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-[12px] text-[var(--text-muted)] leading-relaxed">
+            {t.openLocalFolderDesc}
+          </p>
+          <div>
+            <label htmlFor="local-folder-path" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+              Path Folder
+            </label>
+            <input
+              id="local-folder-path"
+              required
+              autoFocus
+              value={localFolderPath}
+              onChange={(e) => setLocalFolderPath(e.target.value)}
+              placeholder={t.openLocalFolderPlaceholder}
+              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)]"
+            />
+          </div>
+          <div>
+            <label htmlFor="local-folder-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+              {t.projectNameLabel} ({locale === 'id' ? 'opsional' : 'optional'})
+            </label>
+            <input
+              id="local-folder-name"
+              value={localFolderName}
+              onChange={(e) => setLocalFolderName(e.target.value)}
+              placeholder="Auto"
+              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] text-[var(--text)]"
+            />
+          </div>
+          {localFolderError && (
+            <div role="alert" className="rounded-[6px] border border-[var(--error)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--error-text)]">
+              {localFolderError}
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={busyId === 'open-local'}
+              onClick={() => setLocalFolderOpen(false)}
+              className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+            >
+              {t.cancel}
+            </button>
+            <button
+              type="submit"
+              disabled={busyId === 'open-local' || !localFolderPath.trim()}
+              className="h-8 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            >
+              {busyId === 'open-local' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{t.open}</span>
             </button>
           </div>
         </form>
