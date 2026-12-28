@@ -491,4 +491,144 @@ describe('Audit Fixes Verification (Dynamic NODE_OPTIONS, Tenant DATABASE_URL, S
       await asyncDb.run(`UPDATE projects SET permission_mode = NULL WHERE id = ?`, projectId);
     }
   });
+
+  it('Fix 4: deduplicates repeated identical schema.sql [dev] error logs while preserving ok:false and resetting on change/success', async () => {
+    const upsertSchema = async (content: string) => {
+      const now = new Date().toISOString();
+      const hash = crypto.createHash('sha256').update(content).digest('hex');
+      const existing = await asyncDb.get<{ id: string }>(
+        'SELECT id FROM project_files WHERE project_id = ? AND path = ?',
+        projectId,
+        'schema.sql'
+      );
+      if (existing) {
+        await asyncDb.run(
+          'UPDATE project_files SET content = ?, hash = ?, updated_at = ? WHERE id = ?',
+          content,
+          hash,
+          now,
+          existing.id
+        );
+      } else {
+        await asyncDb.run(
+          `INSERT INTO project_files (id, project_id, path, content, hash, updated_at)
+           VALUES (?, ?, 'schema.sql', ?, ?, ?)`,
+          `pf_${crypto.randomUUID()}`,
+          projectId,
+          content,
+          hash,
+          now
+        );
+      }
+    };
+
+    const getDevErrorLogs = () =>
+      projectRuntime.getLogs(projectId).filter((l) => l.process === 'dev' && l.level === 'error');
+
+    try {
+      // 1) Same blocked schema repeated 4x -> ok:false each time, logged only once
+      await upsertSchema('START TRANSACTION; SELECT 1;');
+      const baseErrCount = getDevErrorLogs().length;
+      for (let i = 0; i < 4; i += 1) {
+        const res = await projectRuntime.syncSchemaAsync(projectId);
+        assert.equal(res.ok, false, `Attempt ${i + 1} must still fail`);
+        assert.match(res.error || '', /START|transaksi|isolasi/i);
+      }
+      assert.equal(getDevErrorLogs().length, baseErrCount + 1, 'Identical failing schema.sql must log only once');
+
+      // 2) Different failing schema logs once more (stays +2 on repeat)
+      await upsertSchema('BEGIN; SELECT 1;');
+      assert.equal((await projectRuntime.syncSchemaAsync(projectId)).ok, false);
+      assert.equal((await projectRuntime.syncSchemaAsync(projectId)).ok, false);
+      assert.equal(getDevErrorLogs().length, baseErrCount + 2, 'Changed failing schema.sql must log once');
+
+      // 3) Valid schema with CREATE SEQUENCE ... START WITH succeeds and resets dedup state
+      await upsertSchema(
+        [
+          'CREATE SEQUENCE IF NOT EXISTS invoice_seq START WITH 1;',
+          'CREATE TABLE IF NOT EXISTS invoices (',
+          '  id INT GENERATED ALWAYS AS IDENTITY (START WITH 1) PRIMARY KEY,',
+          '  code TEXT NOT NULL',
+          ');',
+        ].join('\n')
+      );
+      const okRes = await projectRuntime.syncSchemaAsync(projectId);
+      assert.equal(okRes.ok, true, `Valid sequence/identity DDL must succeed: ${okRes.error}`);
+
+      // 4) Re-introducing the earlier failing schema logs again (dedup cleared on success)
+      await upsertSchema('START TRANSACTION; SELECT 1;');
+      assert.equal((await projectRuntime.syncSchemaAsync(projectId)).ok, false);
+      assert.equal(getDevErrorLogs().length, baseErrCount + 3, 'Dedup must reset after schema succeeds');
+    } finally {
+      await asyncDb.run('DELETE FROM project_files WHERE project_id = ? AND path = ?', projectId, 'schema.sql');
+      await projectRuntime.syncSchemaAsync(projectId);
+    }
+  });
+
+  it('Fix 5: ls lists real workspace disk directories (node_modules, node_modules/@types, dist), hides .env, caps output, and blocks traversal/symlinks (exitCode 126)', async () => {
+    const wsDir = await projectRuntime.syncWorkspaceToDiskAsync(projectId);
+    const createdDirs = [
+      path.join(wsDir, 'node_modules', '@types', 'node'),
+      path.join(wsDir, 'node_modules', '@tailwindcss', 'vite'),
+      path.join(wsDir, 'dist', 'many'),
+    ];
+    const escapeLink = path.join(wsDir, 'node_modules', 'escape_etc');
+    try {
+      for (const d of createdDirs) fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(wsDir, 'node_modules', '@types', 'node', 'index.d.ts'), 'export {};\n');
+      fs.writeFileSync(path.join(wsDir, 'node_modules', '@tailwindcss', 'vite', 'index.js'), 'export default {};\n');
+      fs.writeFileSync(path.join(wsDir, 'dist', 'index.html'), '<!doctype html><html></html>\n');
+      fs.writeFileSync(path.join(wsDir, 'dist', '.env'), 'SECRET_KEY=must-stay-hidden\n');
+      fs.writeFileSync(path.join(wsDir, 'dist', '.env.example'), 'PUBLIC_KEY=\n');
+      for (let i = 0; i < 210; i += 1) {
+        fs.writeFileSync(path.join(wsDir, 'dist', 'many', `f_${String(i).padStart(3, '0')}.js`), '// ok\n');
+      }
+      fs.symlinkSync('/etc', escapeLink);
+
+      // Real disk directories are visible even though absent from project_files
+      const lsNm = await projectRuntime.runCommandAsync(projectId, 'ls node_modules', { caller: 'terminal' });
+      assert.equal(lsNm.ok, true);
+      assert.match(lsNm.stdout, /node_modules\/@types\//);
+      assert.match(lsNm.stdout, /node_modules\/@tailwindcss\//);
+      assert.equal(lsNm.stdout.includes('escape_etc'), false, 'Escaping symlink must not be listed');
+
+      const lsTypes = await projectRuntime.runCommandAsync(projectId, 'ls node_modules/@types', { caller: 'terminal' });
+      assert.equal(lsTypes.ok, true);
+      assert.match(lsTypes.stdout, /node_modules\/@types\/node\//);
+
+      const lsDist = await projectRuntime.runCommandAsync(projectId, 'ls dist', { caller: 'terminal' });
+      assert.equal(lsDist.ok, true);
+      assert.match(lsDist.stdout, /dist\/index\.html/);
+      assert.match(lsDist.stdout, /dist\/\.env\.example/);
+      assert.equal(lsDist.stdout.includes('dist/.env\n') || lsDist.stdout.endsWith('dist/.env'), false, '.env must be hidden');
+
+      // Output cap at 200 entries with summary
+      const lsMany = await projectRuntime.runCommandAsync(projectId, 'ls dist/many', { caller: 'terminal' });
+      assert.equal(lsMany.ok, true);
+      const entryLines = lsMany.stdout.split('\n').filter((l) => l.startsWith('dist/many/'));
+      assert.equal(entryLines.length, 200, 'Disk ls output must cap at 200 entries');
+      assert.match(lsMany.stdout, /menampilkan 200 dari 210 entri/i);
+
+      // Dangerous paths & symlink escapes remain hard-blocked with exitCode 126
+      for (const blockedCmd of [
+        'ls /tmp/x',
+        'ls ../',
+        'ls .env',
+        'ls node_modules/escape_etc',
+        'ls node_modules/escape_etc/passwd',
+      ]) {
+        const res = await projectRuntime.runCommandAsync(projectId, blockedCmd, { caller: 'terminal' });
+        assert.equal(res.ok, false, `Must stay blocked: ${blockedCmd}`);
+        assert.equal(res.exitCode, 126, `Must return exitCode 126: ${blockedCmd}`);
+      }
+    } finally {
+      try {
+        fs.unlinkSync(escapeLink);
+      } catch {
+        // ignore
+      }
+      fs.rmSync(path.join(wsDir, 'node_modules'), { recursive: true, force: true });
+      fs.rmSync(path.join(wsDir, 'dist'), { recursive: true, force: true });
+    }
+  });
 });

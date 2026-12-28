@@ -301,7 +301,6 @@ const BLOCKED_TENANT_COMMANDS = new Set([
   'COMMIT',
   'ROLLBACK',
   'BEGIN',
-  'START',
   'ABORT',
   'SAVEPOINT',
   'RELEASE',
@@ -311,6 +310,9 @@ const BLOCKED_STATEMENT_START_COMMANDS = new Set([
   // Procedural anonymous code blocks (`DO $$ ... $$`) occur only at statement start;
   // blocking at statement start preserves standard `ON CONFLICT DO NOTHING / DO UPDATE`.
   'DO',
+  // `START TRANSACTION` occurs only at statement start; blocking at statement start
+  // preserves `CREATE SEQUENCE ... START WITH` and `GENERATED ... AS IDENTITY (START WITH ...)`.
+  'START',
   'SET',
   'RESET',
   'EXECUTE',
@@ -871,6 +873,21 @@ export function validateTenantQuerySql(
         safe: false,
         tenantSchema,
         reason: `Perintah SQL prosedural/sistem (${tok.upper}) diblokir demi isolasi tenant.`,
+      };
+    }
+
+    // 2b. Defense-in-depth: block `START TRANSACTION` even if nested outside statement start,
+    //     while preserving `CREATE SEQUENCE ... START WITH` and identity `START WITH`.
+    if (
+      tok.type === 'word' &&
+      tok.upper === 'START' &&
+      tokens[i + 1]?.type === 'word' &&
+      tokens[i + 1].upper === 'TRANSACTION'
+    ) {
+      return {
+        safe: false,
+        tenantSchema,
+        reason: 'Perintah SQL kontrol transaksi (START TRANSACTION) diblokir demi isolasi tenant.',
       };
     }
 

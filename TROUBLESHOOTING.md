@@ -139,3 +139,18 @@ Inside Docker, `localhost` points to the container—not your host machine.
 
 - **Out-of-memory during large builds/tests:** V8 `--max-old-space-size` is computed dynamically from `SANDBOX_MAX_MEMORY_MB` (~70% for ≥512 MB caps, lower bound 384 MB, ≥128 MB native headroom; `75%` bounded by `mem - 32` with 96 MB floor below 512 MB). Raise `SANDBOX_MAX_MEMORY_MB` (e.g. `1024` or `2048`) instead of setting `NODE_OPTIONS` in project `env_vars` (which is protected and ignored).
 - **Backend project fails reading `process.env.DATABASE_URL`:** Non-install sandbox commands and project backends automatically receive a tenant-scoped `DATABASE_URL` (`options=-c search_path=tenant_<projectId>`, plus `-c role=<CARMEN_PG_TENANT_ROLE>` when configured) over a per-project Unix socket / loopback bridge, with credentials scrubbed (`[REDACTED_KEY]`). If PostgreSQL uses a separate tenant DSN, set `CARMEN_PG_TENANT_DATABASE_URL`. Never commit secrets in `.env`—store project secrets in `env_vars`.
+
+---
+
+## 14. `schema.sql` Sequence/Identity `START WITH` & Deduplicated `[dev]` Error Logs
+
+- **Standard PostgreSQL DDL allowed:** `CREATE SEQUENCE ... START WITH 1`, `START 100`, `GENERATED ALWAYS AS IDENTITY (START WITH 1)`, and `ALTER SEQUENCE ... RESTART WITH` are allowed inside `schema.sql` tenant schemas.
+- **Transaction/session escapes still blocked:** `START TRANSACTION` (at statement start or after `;`), `BEGIN`, `COMMIT`, `ROLLBACK`, `ABORT`, `SAVEPOINT`, `RELEASE`, `DO`, `SET`/`RESET`, and cross-schema/core-table references remain strictly rejected (`safe: false`).
+- **Only seeing one `[dev]` error line while editing other files:** Repeated identical failures for the exact same `schema.sql` content hash and error message are deduplicated in `[dev]` terminal logs while still returning `{ ok: false, error }` internally. Edit `schema.sql`, delete/empty it, or run `db:sync` manually to reset the log state and print a fresh result.
+
+---
+
+## 15. Inspecting `node_modules` and `dist` with `ls` in the Sandbox
+
+- `ls node_modules`, `ls node_modules/@types`, and `ls dist` read directly from the real project workspace on disk when those paths are absent from `project_files`.
+- **Safety limits:** Sensitive files (`.env` / `.env.*` except `.env.example`) are hidden, directory output is capped at **200 entries** (with a truncation summary), and absolute paths (`/`), `~`, `..`, `.env`, and symlinks escaping the project workspace are strictly blocked with `exitCode: 126`.

@@ -1092,6 +1092,36 @@ describe('PostgreSQL Compatibility Layer & Repositories', () => {
     assert.match(connTest.detail, /PGSSLMODE/);
     assert.match(connTest.detail, /PGSSLROOTCERT/);
   });
+
+  it('allows sequence/identity START WITH DDL while still blocking START TRANSACTION and session/tx escapes', () => {
+    const pid = 'prj_start_seq_test';
+
+    for (const allowedSql of [
+      'CREATE SEQUENCE IF NOT EXISTS invoice_seq START WITH 1;',
+      'CREATE SEQUENCE order_seq START 100;',
+      'CREATE TABLE items (id INT GENERATED ALWAYS AS IDENTITY (START WITH 1) PRIMARY KEY, name TEXT);',
+      'ALTER SEQUENCE invoice_seq RESTART WITH 10;',
+    ]) {
+      const check = validateTenantQuerySql(allowedSql, pid);
+      assert.equal(check.safe, true, `Expected valid sequence/identity DDL to pass: ${allowedSql} (${check.reason})`);
+    }
+
+    for (const blockedSql of [
+      'START TRANSACTION;',
+      'START TRANSACTION; SELECT 1;',
+      'SELECT 1; START TRANSACTION;',
+      'BEGIN; SELECT 1',
+      'COMMIT; SELECT 1',
+      'ROLLBACK; SELECT 1',
+      'ABORT; SELECT 1',
+      'SAVEPOINT sp1;',
+      'RELEASE SAVEPOINT sp1;',
+      'DO $$ BEGIN NULL; END $$;',
+      'SET search_path TO public;',
+      'RESET ROLE;',
+    ]) {
+      const check = validateTenantQuerySql(blockedSql, pid);
+      assert.equal(check.safe, false, `Expected tx/session escape to stay blocked: ${blockedSql}`);
+    }
+  });
 });
-
-

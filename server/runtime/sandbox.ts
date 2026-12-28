@@ -558,7 +558,95 @@ function scanFreeWorkspaceDisk(workspaceDir: string, maxFileBytes: number): Scan
   return { textFiles, skippedExistingPaths, allPresentPaths, warnings };
 }
 const lastSyncedSchemaHash = new Map<string, string>();
+const lastSchemaErrorSignature = new Map<string, string>();
 const announcedReadyProjects = new Set<string>();
+
+const MAX_DISK_LS_ENTRIES = 200;
+
+function isSensitiveDiskEntryName(name: string, relPath: string): boolean {
+  if (isSensitiveHostResourcePath(name) || isSensitiveHostResourcePath(relPath)) {
+    return true;
+  }
+  return /^\.env(?:\..+)?$/i.test(name) && name.toLowerCase() !== '.env.example';
+}
+
+type SafeWorkspaceDiskPathResult =
+  | { kind: 'ok'; realPath: string; stat: fs.Stats; wsReal: string }
+  | { kind: 'missing'; wsReal: string }
+  | { kind: 'blocked' };
+
+function isPathInsideBase(target: string, base: string): boolean {
+  return target === base || target.startsWith(`${base}${path.sep}`);
+}
+
+/**
+ * Resolves a normalized relative path inside the project workspace on disk while
+ * strictly blocking path traversal and symlinks that escape the workspace root.
+ */
+function resolveSafeWorkspaceDiskPath(workspaceDir: string, relPath: string): SafeWorkspaceDiskPathResult {
+  let wsReal: string;
+  try {
+    wsReal = fs.realpathSync(workspaceDir);
+  } catch {
+    return { kind: 'blocked' };
+  }
+
+  const candidate = path.resolve(wsReal, relPath);
+  if (!isPathInsideBase(candidate, wsReal)) {
+    return { kind: 'blocked' };
+  }
+
+  const segments = relPath.split('/').filter(Boolean);
+  let cur = wsReal;
+  for (const seg of segments) {
+    cur = path.join(cur, seg);
+    let lst: fs.Stats;
+    try {
+      lst = fs.lstatSync(cur);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        return { kind: 'missing', wsReal };
+      }
+      return { kind: 'blocked' };
+    }
+    if (lst.isSymbolicLink()) {
+      try {
+        const resolved = fs.realpathSync(cur);
+        if (!isPathInsideBase(resolved, wsReal)) {
+          return { kind: 'blocked' };
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+          try {
+            const rawTarget = fs.readlinkSync(cur);
+            const resolvedBroken = path.resolve(path.dirname(cur), rawTarget);
+            if (!isPathInsideBase(resolvedBroken, wsReal)) {
+              return { kind: 'blocked' };
+            }
+            return { kind: 'missing', wsReal };
+          } catch {
+            return { kind: 'blocked' };
+          }
+        }
+        return { kind: 'blocked' };
+      }
+    }
+  }
+
+  try {
+    const finalReal = fs.realpathSync(candidate);
+    if (!isPathInsideBase(finalReal, wsReal)) {
+      return { kind: 'blocked' };
+    }
+    const stat = fs.statSync(finalReal);
+    return { kind: 'ok', realPath: finalReal, stat, wsReal };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { kind: 'missing', wsReal };
+    }
+    return { kind: 'blocked' };
+  }
+}
 
 export interface BackendStopListener {
   stopProject: (projectId: string) => boolean;
@@ -2156,17 +2244,28 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
   ): Promise<{ ok: boolean; error?: string }> {
     if (!schemaContent || !schemaContent.trim()) {
       lastSyncedSchemaHash.delete(projectId);
+      lastSchemaErrorSignature.delete(projectId);
       if (lastRuntimeErrors.get(projectId)?.startsWith('PostgreSQL ')) {
         lastRuntimeErrors.set(projectId, null);
       }
       return { ok: true };
     }
 
+    const rawSchemaHash = crypto.createHash('sha256').update(schemaContent).digest('hex');
+    const appendSchemaErrorOnce = (signature: string, message: string) => {
+      if (lastSchemaErrorSignature.get(projectId) === signature) {
+        return;
+      }
+      lastSchemaErrorSignature.set(projectId, signature);
+      this.appendLog(projectId, 'dev', 'error', message);
+    };
+
     const safety = validateSqlSchemaSafe(schemaContent);
     if (!safety.safe) {
       const errMsg = safety.reason || 'Skema SQL ditolak oleh kebijakan keamanan.';
+      lastSyncedSchemaHash.delete(projectId);
       lastRuntimeErrors.set(projectId, `PostgreSQL security error: ${errMsg}`);
-      this.appendLog(projectId, 'dev', 'error', errMsg);
+      appendSchemaErrorOnce(`${rawSchemaHash}:safety:${errMsg}`, errMsg);
       return { ok: false, error: errMsg };
     }
 
@@ -2174,8 +2273,9 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
     const tenantSafety = validateTenantQuerySql(normalizedSql, projectId);
     if (!tenantSafety.safe) {
       const errMsg = tenantSafety.reason || 'Skema SQL ditolak oleh kebijakan isolasi skema PostgreSQL.';
+      lastSyncedSchemaHash.delete(projectId);
       lastRuntimeErrors.set(projectId, `PostgreSQL security error: ${errMsg}`);
-      this.appendLog(projectId, 'dev', 'error', errMsg);
+      appendSchemaErrorOnce(`${rawSchemaHash}:tenant:${errMsg}`, errMsg);
       return { ok: false, error: errMsg };
     }
 
@@ -2189,6 +2289,7 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
       await asyncDb.ensureTenantSchema(projectId);
       await asyncDb.execTenantSql(projectId, normalizedSql);
       lastSyncedSchemaHash.set(projectId, schemaHash);
+      lastSchemaErrorSignature.delete(projectId);
       if (lastRuntimeErrors.get(projectId)?.startsWith('PostgreSQL ')) {
         lastRuntimeErrors.set(projectId, null);
       }
@@ -2198,7 +2299,7 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
       const message = err instanceof Error ? err.message : String(err);
       lastSyncedSchemaHash.delete(projectId);
       lastRuntimeErrors.set(projectId, `PostgreSQL schema error: ${message}`);
-      this.appendLog(projectId, 'dev', 'error', `Gagal sinkronisasi schema.sql: ${message}`);
+      appendSchemaErrorOnce(`${schemaHash}:exec:${message}`, `Gagal sinkronisasi schema.sql: ${message}`);
       return { ok: false, error: message };
     }
   }
@@ -2321,6 +2422,7 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
     lastSyncedDiskHashes.delete(projectId);
     lastRuntimeErrors.delete(projectId);
     lastSyncedSchemaHash.delete(projectId);
+    lastSchemaErrorSignature.delete(projectId);
     announcedReadyProjects.delete(projectId);
     invalidateDependencyInstallState(projectId);
     void asyncDb.dropTenantSchema(projectId).catch(() => {});
@@ -2932,7 +3034,14 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
         dirFilter = norm;
       }
 
-      await this.syncWorkspaceToDiskAsync(projectId);
+      const workspaceDir = await this.syncWorkspaceToDiskAsync(projectId);
+      const diskTarget = dirFilter ? resolveSafeWorkspaceDiskPath(workspaceDir, dirFilter) : null;
+      if (diskTarget?.kind === 'blocked') {
+        const err = 'Argumen path pada ls ditolak oleh kebijakan keamanan sandbox.';
+        this.appendLog(projectId, processName, 'error', err);
+        return { ok: false, output: err, stdout: '', stderr: err, exitCode: 126, durationMs: Date.now() - start };
+      }
+
       const files = await asyncDb.all<{ path: string; content: string; updated_at: string }>(
         'SELECT path, content, updated_at FROM project_files WHERE project_id = ? ORDER BY path',
         projectId
@@ -2940,17 +3049,75 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
       const filtered = dirFilter
         ? files.filter((f) => f.path === dirFilter || f.path.startsWith(`${dirFilter}/`))
         : files;
-      const out =
-        filtered.length > 0
-          ? filtered
-              .map((f) => {
-                if (!longFormat) return f.path;
-                const bytes = Buffer.byteLength(f.content || '', 'utf8');
-                const ts = String(f.updated_at || '').slice(0, 19).replace('T', ' ') || '-';
-                return `-rw-r--r--  ${String(bytes).padStart(8, ' ')}  ${ts}  ${f.path}`;
-              })
-              .join('\n')
-          : '(kosong)';
+
+      let out = '(kosong)';
+      if (filtered.length > 0) {
+        out = filtered
+          .map((f) => {
+            if (!longFormat) return f.path;
+            const bytes = Buffer.byteLength(f.content || '', 'utf8');
+            const ts = String(f.updated_at || '').slice(0, 19).replace('T', ' ') || '-';
+            return `-rw-r--r--  ${String(bytes).padStart(8, ' ')}  ${ts}  ${f.path}`;
+          })
+          .join('\n');
+      } else if (dirFilter && diskTarget?.kind === 'ok') {
+        if (diskTarget.stat.isFile()) {
+          const baseName = path.posix.basename(dirFilter);
+          if (isSensitiveDiskEntryName(baseName, dirFilter)) {
+            const err = 'Argumen path pada ls ditolak oleh kebijakan keamanan sandbox.';
+            this.appendLog(projectId, processName, 'error', err);
+            return { ok: false, output: err, stdout: '', stderr: err, exitCode: 126, durationMs: Date.now() - start };
+          }
+          if (!longFormat) {
+            out = dirFilter;
+          } else {
+            const ts = diskTarget.stat.mtime.toISOString().slice(0, 19).replace('T', ' ');
+            out = `-rw-r--r--  ${String(diskTarget.stat.size).padStart(8, ' ')}  ${ts}  ${dirFilter}`;
+          }
+        } else if (diskTarget.stat.isDirectory()) {
+          const entries = fs
+            .readdirSync(diskTarget.realPath, { withFileTypes: true })
+            .sort((a, b) => a.name.localeCompare(b.name));
+          const visibleLines: string[] = [];
+          for (const entry of entries) {
+            const relEntry = `${dirFilter}/${entry.name}`;
+            if (isSensitiveDiskEntryName(entry.name, relEntry)) continue;
+            const fullEntry = path.join(diskTarget.realPath, entry.name);
+            let isDir = entry.isDirectory();
+            let entryStat: fs.Stats | null = null;
+            if (entry.isSymbolicLink()) {
+              try {
+                const resolvedEntry = fs.realpathSync(fullEntry);
+                if (!isPathInsideBase(resolvedEntry, diskTarget.wsReal)) continue;
+                entryStat = fs.statSync(resolvedEntry);
+                isDir = entryStat.isDirectory();
+              } catch {
+                continue;
+              }
+            } else if (longFormat) {
+              try {
+                entryStat = fs.lstatSync(fullEntry);
+              } catch {
+                continue;
+              }
+            }
+            const displayPath = isDir ? `${relEntry}/` : relEntry;
+            if (!longFormat) {
+              visibleLines.push(displayPath);
+            } else {
+              const mode = isDir ? 'drwxr-xr-x' : '-rw-r--r--';
+              const bytes = entryStat ? entryStat.size : 0;
+              const ts = entryStat ? entryStat.mtime.toISOString().slice(0, 19).replace('T', ' ') : '-';
+              visibleLines.push(`${mode}  ${String(bytes).padStart(8, ' ')}  ${ts}  ${displayPath}`);
+            }
+          }
+          if (visibleLines.length > MAX_DISK_LS_ENTRIES) {
+            out = `${visibleLines.slice(0, MAX_DISK_LS_ENTRIES).join('\n')}\n... (menampilkan ${MAX_DISK_LS_ENTRIES} dari ${visibleLines.length} entri; gunakan path lebih spesifik)`;
+          } else if (visibleLines.length > 0) {
+            out = visibleLines.join('\n');
+          }
+        }
+      }
       this.appendLog(projectId, processName, 'info', out);
       return { ok: true, output: out, stdout: out, stderr: '', exitCode: 0, durationMs: Date.now() - start };
     }
@@ -3018,6 +3185,7 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
 
     if (trimmed.startsWith('sqlite') || trimmed.startsWith('db:sync')) {
       lastSyncedSchemaHash.delete(projectId);
+      lastSchemaErrorSignature.delete(projectId);
       const sync = await this.syncSchemaAsync(projectId);
       const out = sync.ok ? 'Skema PostgreSQL berhasil disinkronkan.' : sync.error || 'Error PostgreSQL';
       return {
@@ -4352,5 +4520,6 @@ function triggerInstallFromWorkspaceDir(
 export function closeAllSandboxDbs(): void {
   // Per-project databases run on PostgreSQL tenant_<id> schemas managed by the shared platform pool.
   lastSyncedSchemaHash.clear();
+  lastSchemaErrorSignature.clear();
 }
 
