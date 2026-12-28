@@ -55,6 +55,29 @@ test('buildAgentSystemPrompt includes direct write_file instruction in build mod
   assert.match(prompt, /multi-file/);
 });
 
+test('buildAgentSystemPrompt enforces No-Redirect Preview Bridge and sandbox/.env hygiene rules', () => {
+  const prompt = buildAgentSystemPrompt({
+    projectName: 'Fullstack API',
+    projectType: 'web',
+    stack: 'React + Express + PostgreSQL',
+    filePaths: ['package.json', 'server/index.ts'],
+    rules: '',
+    lastError: null,
+    mode: 'build',
+    useStructuredFallback: false,
+  });
+
+  assert.match(prompt, /ATURAN NO-REDIRECT PREVIEW BRIDGE/i);
+  assert.match(prompt, /redirect:\s*"manual"/i);
+  assert.match(prompt, /300–399/);
+  assert.match(prompt, /res\.redirect\(\)/);
+  assert.match(prompt, /client-side routing/i);
+  assert.match(prompt, /ATURAN PERINTAH SANDBOX & `\.env`/i);
+  assert.match(prompt, /curl.*wget.*node -e.*python -c/i);
+  assert.match(prompt, /\.env\.example/);
+  assert.match(prompt, /env_vars/);
+});
+
 test('buildGeminiContents preserves thoughtSignature on functionCall parts and groups tool responses', () => {
   const contents = buildGeminiContents([
     { role: 'user', content: 'buatkan kalkulator sederhana' },

@@ -92,9 +92,11 @@ Or mount a read-only host folder to `/app/skills` and set `CARMEN_BUILTIN_SKILLS
 
 - **`app` container hardening**:
   - `USER node` (non-root), `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true, seccomp=./docker/seccomp-unshare.json]`, `init: true`, `stop_grace_period: 30s`.
-- **Workspace Sandbox (`linux-namespace`)**:
+- **Workspace Sandbox (`linux-namespace`):**
   - Uses unprivileged user + mount + network + PID namespaces (`unshare -Urnm -pf --kill-child`), private `/tmp` `tmpfs`, overmounts `/app` and `/app/data`, overmounts `/proc` read-only (fail-closed verified with `test ! -e /proc/1`), applies `prlimit` CPU/FSIZE/NOFILE quotas, and drops capabilities via `setpriv --no-new-privs`.
-- **Headless Chromium Browser Verification (`verify_browser`)**:
+  - **Dynamic `NODE_OPTIONS`:** Computes V8 `--max-old-space-size` dynamically from `SANDBOX_MAX_MEMORY_MB` (~70% for ≥512 MB caps, lower bound 384 MB, ≥128 MB native headroom) while blocking project `env_vars` overrides of `NODE_OPTIONS` and platform secrets.
+  - **Isolated Tenant PG Socket Bridge:** For non-install commands and project backends, CARMEN mounts a per-project Unix domain socket (`.s.PGSQL.5432` / `pg.sock`, mapped to `/run/carmen` in OCI containers or its `0700` temp path in `linux-namespace`) and bridges backend traffic via loopback `127.0.0.1:5432` with `options=-c search_path=tenant_<projectId>` (plus optional `-c role=<CARMEN_PG_TENANT_ROLE>`). All tenant `DATABASE_URL` values and passwords are scrubbed from logs/output.
+- **Headless Chromium Browser Verification (`verify_browser`):**
   - `shm_size: "512m"` prevents Chromium shared-memory crashes in Docker's default 64 MB `/dev/shm`.
 
 ---

@@ -759,6 +759,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
   let currentStateWebCalls = 0;
   let readCacheHits = 0;
   const permissionDenialCounts = new Map<string, number>();
+  const policyDenialPatternCounts = new Map<string, number>();
   // Per-turn read cache for pure read-only workspace tools. A hit is only honoured while no mutation happened
   // since the cached call and the earlier result is still recent in the loop context.
   const READ_CACHEABLE_TOOLS = new Set(['read_file', 'list_files', 'search_files', 'glob_files', 'inspect_dependencies']);
@@ -812,6 +813,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         for (const [k, v] of Object.entries(ls.failedCallCounts || {})) failedCallCounts.set(k, v);
         for (const [k, v] of Object.entries(ls.repeatedReadCounts || {})) repeatedReadCounts.set(k, v);
         for (const [k, v] of Object.entries(ls.permissionDenialCounts || {})) permissionDenialCounts.set(k, v);
+        for (const [k, v] of Object.entries(ls.policyDenialPatternCounts || {})) policyDenialPatternCounts.set(k, v);
         for (const sig of ls.attemptedRepairSignatures || []) attemptedRepairSignatures.add(sig);
         if (Array.isArray(ls.recentToolActionWindow)) {
           recentToolActionWindow.push(...ls.recentToolActionWindow.slice(-12));
@@ -837,6 +839,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         attemptedRepairSignatures: Array.from(attemptedRepairSignatures.values()),
         failedVerificationCycles,
         permissionDenialCounts: Object.fromEntries(permissionDenialCounts.entries()),
+        policyDenialPatternCounts: Object.fromEntries(policyDenialPatternCounts.entries()),
         consecutiveInspectionCalls,
       };
       const cpId = await saveTurnCheckpointAsync({
@@ -980,6 +983,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     mutated: boolean;
     isVerificationCmd?: boolean;
     errorClass?: AgentErrorClass;
+    policyDenialCategory?: string;
   };
 
   interface UnifiedToolCallSpec {
@@ -1517,6 +1521,16 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       if (errClass === 'permission') {
         const nextPermCount = (permissionDenialCounts.get(tc.name) || 0) + 1;
         permissionDenialCounts.set(tc.name, nextPermCount);
+        if (execRes.policyDenialCategory) {
+          const patternKey = `${tc.name}:${execRes.policyDenialCategory}`;
+          const nextPatternCount = (policyDenialPatternCounts.get(patternKey) || 0) + 1;
+          policyDenialPatternCounts.set(patternKey, nextPatternCount);
+          if (nextPatternCount >= 2) {
+            loopBrokenReason = `Eksekusi tool "${tc.name}" dihentikan otomatis karena mengulang pola penolakan keamanan "${execRes.policyDenialCategory}" sebanyak ${nextPatternCount}x dalam satu giliran. Gunakan tool bawaan CARMEN yang disarankan pada [ALTERNATIF WAJIB].`;
+            emit('status', { warning: loopBrokenReason });
+            return false;
+          }
+        }
       }
       if (errClass === 'permission' && nextFailCount >= 2) {
         loopBrokenReason = `Eksekusi tool "${tc.name}" dihentikan karena penolakan izin/keamanan berulang (${execRes.result.slice(0, 120)}).`;

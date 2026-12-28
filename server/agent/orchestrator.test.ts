@@ -2832,12 +2832,12 @@ test('Stage 2A/2B: 3 rejected compound commands show clarified message, >12 insp
     nowIso
   );
 
-  // 13 consecutive inspection calls (includes 3 distinct rejected compound commands with free mode OFF)
+  // 13 consecutive inspection calls (includes 3 distinct rejected commands with free mode OFF)
   const inspectionPlan: Array<{ name: string; args: Record<string, unknown> }> = [
     { name: 'list_files', args: {} },
-    { name: 'run_command', args: { cmd: 'ls; pwd' } },
+    { name: 'run_command', args: { cmd: 'ls > out.txt' } },
     { name: 'read_file', args: { path: 'index.html' } },
-    { name: 'run_command', args: { cmd: 'ls || pwd' } },
+    { name: 'run_command', args: { cmd: 'node -v $(id)' } },
     { name: 'read_file', args: { path: 'README.md' } },
     { name: 'run_command', args: { cmd: 'ls | cat' } },
     { name: 'inspect_dependencies', args: {} },
@@ -2975,7 +2975,7 @@ test('Stage 2C: run_command verification cycle classification and BLOCKED verify
   assert.equal(rejectedRes.ok, false);
   assert.equal(rejectedRes.isVerificationCmd, false);
 
-  const rejectedCompound = await executeTool(projectId, 'run_command', { cmd: 'ls; pwd' }, []);
+  const rejectedCompound = await executeTool(projectId, 'run_command', { cmd: 'ls | cat' }, []);
   assert.equal(rejectedCompound.ok, false);
   assert.equal(rejectedCompound.isVerificationCmd, false);
 

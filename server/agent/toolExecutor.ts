@@ -197,6 +197,77 @@ export async function findProjectLockedPathAsync(projectId: string, rawTargetPat
   return null;
 }
 
+export type SandboxPolicyDenialCategory =
+  | 'network_tool'
+  | 'inline_eval'
+  | 'sensitive_path'
+  | 'subshell'
+  | 'file_redirect'
+  | 'unsupported_pipe'
+  | 'shell_operator'
+  | 'disallowed_binary'
+  | 'sandbox_unavailable'
+  | 'generic_policy';
+
+export function classifySandboxPolicyDenialPattern(cmd: string, output: string): SandboxPolicyDenialCategory {
+  const c = String(cmd || '').trim();
+  const o = String(output || '');
+  if (/SANDBOX_ISOLATION_UNAVAILABLE/i.test(o)) return 'sandbox_unavailable';
+  if (/(?:^|[\s;|&])(curl|wget|fetch|nc|netcat|ssh|scp|sftp)\b/i.test(c)) return 'network_tool';
+  if (
+    /^node\s+(?:.*\s)?(?:-(?:e|p|r)\b|--(?:eval|print|require|import|loader|experimental-loader|inspect|env-file)\b)/i.test(c) ||
+    /(?:^|[\s;|&])node\s+.*\s-(?:e|p|r)\b/i.test(c) ||
+    /(?:^|[\s;|&])python3?\s+.*(?:-c|--command)\b/i.test(c) ||
+    /(?:^|[\s;|&])php\s+.*-[rBERF]\b/i.test(c)
+  ) {
+    return 'inline_eval';
+  }
+  if (
+    /\/etc\/|\/etc\b|\/proc\/|\/proc\b|\/sys\/|\/sys\b|\/var\/run\/|docker\.sock|carmen\.db|\.\.\//i.test(c) ||
+    /(?:^|[\s/'"])\.env(?!\.example\b)(?:\.[a-z0-9_-]+)?(?=$|[\s'"])/i.test(c)
+  ) {
+    return 'sensitive_path';
+  }
+  if (c.includes('$(') || c.includes('`')) return 'subshell';
+  if (/(?:^|[\s])(?:1?>|>>|<)\s*\S/.test(c.replace(/\b2>\s*\/dev\/null\b/g, '').replace(/\b2>&1\b/g, ''))) {
+    return 'file_redirect';
+  }
+  if (/[^|]\|[^|]/.test(c)) return 'unsupported_pipe';
+  if (/[;&]|(\|\|)/.test(c)) return 'shell_operator';
+  if (/tidak termasuk (?:dalam )?(?:daftar )?binar/i.test(o)) return 'disallowed_binary';
+  return 'generic_policy';
+}
+
+export function buildSandboxPolicyAlternativeHint(
+  cmd: string,
+  output: string
+): { category: SandboxPolicyDenialCategory; hint: string } {
+  const category = classifySandboxPolicyDenialPattern(cmd, output);
+  const hints: Record<SandboxPolicyDenialCategory, string> = {
+    network_tool:
+      '[ALTERNATIF WAJIB] `curl`/`wget`/tool jaringan diblokir keras di sandbox (`exitCode=126`). Gunakan `verify_browser` / `browser_action` untuk menguji aplikasi lokal, `web_fetch` / `web_search` untuk membaca dokumen web eksternal, atau `write_file` + `run_tests` (`npm test` / `node <file>.mjs`) untuk menguji handler API secara lokal.',
+    inline_eval:
+      '[ALTERNATIF WAJIB] Eksekusi inline (`node -e`, `python3 -c`, `php -r`) diblokir keras di sandbox (`exitCode=126`). Tulis skrip sementara dengan `write_file` (mis. `scripts/check.mjs`) lalu jalankan `run_command("node scripts/check.mjs")` atau gunakan `run_tests`.',
+    sensitive_path:
+      '[ALTERNATIF WAJIB] Akses ke `.env`, `/etc`, `/proc`, `/sys`, `docker.sock`, atau traversal `../` diblokir keras (`exitCode=126`). Simpan rahasia proyek melalui tabel `env_vars`, gunakan `.env.example` hanya untuk template, dan baca file proyek dengan `read_file`, `list_files`, `search_files`, atau `glob_files`.',
+    subshell:
+      '[ALTERNATIF WAJIB] Subshell (`$(...)` atau backtick) diblokir keras di sandbox (`exitCode=126`). Jalankan satu perintah sederhana per panggilan `run_command`, atau tulis skrip dengan `write_file` lalu jalankan `node <file>.mjs`.',
+    file_redirect:
+      '[ALTERNATIF WAJIB] Redirection tulis/baca file (`>`, `>>`, `<`) diblokir keras di sandbox (`exitCode=126`). Gunakan `write_file`, `edit_file`, atau `apply_patch` untuk membuat/mengubah file proyek, dan `read_file` untuk membacanya.',
+    unsupported_pipe:
+      '[ALTERNATIF WAJIB] Pipe umum (`|`) diblokir keras di sandbox (`exitCode=126`; hanya `| head -n <N>` / `| tail -n <N>` yang dinormalisasi otomatis). Gunakan `search_files` / `glob_files` / `read_file` dengan rentang baris (`start_line`/`end_line`) untuk menyaring output.',
+    shell_operator:
+      '[ALTERNATIF WAJIB] Kombinasi operator shell tidak valid atau melebihi batas 5 segmen (`exitCode=126`). Pecah menjadi panggilan `run_command` terpisah satu per satu, atau gunakan tool file bawaan (`list_files`, `read_file`, `search_files`, `write_file`, `edit_file`).',
+    disallowed_binary:
+      '[ALTERNATIF WAJIB] Binari ini tidak diizinkan di sandbox (`exitCode=126`). Gunakan tool bawaan CARMEN (`list_files`, `read_file`, `search_files`, `glob_files`, `write_file`, `edit_file`, `apply_patch`, `run_tests`, `build_project`, `verify_browser`) atau perintah `node`/`npm`/`npx`/`python3`/`go` yang diizinkan.',
+    sandbox_unavailable:
+      '[ALTERNATIF WAJIB] Isolasi OS sandbox tidak tersedia di host ini (fail-closed). Jangan mengulang perintah; laporkan kondisi infrastruktur sandbox kepada pengguna.',
+    generic_policy:
+      '[ALTERNATIF WAJIB] Perintah ditolak oleh kebijakan keamanan sandbox (`exitCode=126`). Gunakan tool bawaan CARMEN (`read_file`, `write_file`, `edit_file`, `list_files`, `search_files`, `run_tests`, `build_project`, `verify_browser`) alih-alih mengulang perintah shell yang sama.',
+  };
+  return { category, hint: hints[category] };
+}
+
 export async function executeTool(
   projectId: string,
   name: string,
@@ -212,6 +283,7 @@ export async function executeTool(
   mutated: boolean;
   isVerificationCmd?: boolean;
   errorClass?: AgentErrorClass;
+  policyDenialCategory?: SandboxPolicyDenialCategory;
 }> {
   if (signal?.aborted) {
     return { ok: false, target: name, result: 'Eksekusi tool dibatalkan oleh pengguna.', mutated: false, errorClass: 'cancelled' };
@@ -713,7 +785,20 @@ export async function executeTool(
           ? 'cancelled'
           : undefined
       : undefined;
-    if (!res.ok && isBuildOrTestVerificationCommand(cmd)) {
+    let policyDenialCategory: SandboxPolicyDenialCategory | undefined;
+    const isPolicyDenial =
+      !res.ok &&
+      res.exitCode === 126 &&
+      /kebijakan|ditolak|diblokir|tidak diizinkan|tidak termasuk|terlarang|SANDBOX_ISOLATION_UNAVAILABLE/i.test(formatted);
+    if (isPolicyDenial) {
+      errorClass = 'permission';
+      const alt = buildSandboxPolicyAlternativeHint(cmd, formatted);
+      policyDenialCategory = alt.category;
+      if (alt.category !== 'sandbox_unavailable') {
+        resultText = `${resultText}\n${alt.hint}`;
+      }
+    }
+    if (!res.ok && !isPolicyDenial && isBuildOrTestVerificationCommand(cmd)) {
       const workspaceDir = await projectRuntime.syncWorkspaceToDiskAsync(projectId);
       if (isMissingDependenciesRuntimeFailure(scrubbed, workspaceDir)) {
         const depInfo = inspectMissingBuildDependencies(workspaceDir);
@@ -731,6 +816,7 @@ export async function executeTool(
       ),
       isVerificationCmd: res.exitCode !== 126 && isBuildOrTestVerificationCommand(cmd),
       ...(errorClass ? { errorClass } : {}),
+      ...(policyDenialCategory ? { policyDenialCategory } : {}),
     };
   }
 
@@ -892,7 +978,7 @@ export async function executeTool(
       }
       const isPolicyDenial =
         res.exitCode === 126 &&
-        /kebijakan|ditolak|tidak diizinkan|terlarang|SANDBOX_ISOLATION_UNAVAILABLE/i.test(formatted);
+        /kebijakan|ditolak|diblokir|tidak diizinkan|tidak termasuk|terlarang|SANDBOX_ISOLATION_UNAVAILABLE/i.test(formatted);
       const errorClass: AgentErrorClass = res.timedOut
         ? 'transient'
         : res.killed
@@ -900,13 +986,23 @@ export async function executeTool(
           : isPolicyDenial
             ? 'permission'
             : 'fatal';
+      let resultText = formatted.slice(0, 8000);
+      let policyDenialCategory: SandboxPolicyDenialCategory | undefined;
+      if (isPolicyDenial) {
+        const alt = buildSandboxPolicyAlternativeHint(targetCmd, formatted);
+        policyDenialCategory = alt.category;
+        if (alt.category !== 'sandbox_unavailable') {
+          resultText = `${resultText}\n${alt.hint}`;
+        }
+      }
       return {
         ok: false,
         target: targetCmd,
-        result: formatted.slice(0, 8000),
+        result: resultText,
         mutated: installedDeps,
         isVerificationCmd: true,
         errorClass,
+        ...(policyDenialCategory ? { policyDenialCategory } : {}),
       };
     }
     return {

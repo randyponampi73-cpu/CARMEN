@@ -1,12 +1,15 @@
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import type { DatabaseTableInfo, TerminalLogEntry } from '../../src/types';
 import { asyncDb, DATA_DIR, SANDBOX_DIR } from '../db';
 import {
   getTenantSchemaName,
   normalizeLegacyProjectSchemaSql,
+  resolveTenantDbRole,
   validateTenantQuerySql,
 } from '../db/postgres';
 import {
@@ -26,6 +29,7 @@ import {
   detectSandboxIsolation,
   ensureContainerImageReadyAsync,
   getSandboxInstallMemoryLimitMb,
+  getSandboxResourceLimits,
   getSandboxTmpfsSizeMb,
   processRegistry,
   spawnIsolatedProcess,
@@ -315,6 +319,7 @@ export interface CommandExecutionResult {
   syncedFiles?: string[];
   deletedFiles?: string[];
   syncWarnings?: string[];
+  autoFallbackApplied?: boolean;
 }
 
 export interface SandboxDatabaseIsolationStatus {
@@ -854,6 +859,12 @@ const PROTECTED_RUNTIME_ENV_EXACT = new Set([
   'PODMAN_IGNORE_CGROUPSV1_WARNING',
   'KUBECONFIG',
   'XDG_RUNTIME_DIR',
+  'ENCRYPTION_SECRET',
+  'SESSION_SECRET',
+  'ADMIN_PASSWORD',
+  'DIRECT_URL',
+  'DATABASE_DIRECT_URL',
+  'PG_TENANT_SCHEMA',
 ]);
 
 const PROTECTED_RUNTIME_ENV_PREFIXES = [
@@ -910,13 +921,223 @@ export function sanitizeChildPath(
   return filtered.length > 0 ? filtered.join(path.delimiter) : DEFAULT_CHILD_PATH;
 }
 
+/**
+ * Computes V8 `--max-old-space-size` dynamically from the active sandbox memory cap (`SANDBOX_MAX_MEMORY_MB`):
+ * - For >= 512 MB caps: ~70% of limit with safe lower bound 384 MB and at least 128 MB native headroom below the cap.
+ * - For < 512 MB caps: 75% bounded at `mem - 32` (floor 96 MB) so V8 heap stays safely inside the container cap.
+ */
+export function computeSandboxNodeMaxOldSpaceMb(
+  memoryLimitMb?: number,
+  env: NodeJS.ProcessEnv = process.env
+): number {
+  const rawLimit = memoryLimitMb ?? getSandboxResourceLimits(env).memoryLimitMb;
+  const mem = Number.isFinite(rawLimit)
+    ? Math.max(128, Math.min(8192, Math.floor(rawLimit)))
+    : getSandboxResourceLimits(env).memoryLimitMb;
+  if (mem >= 512) {
+    return Math.min(Math.max(384, mem - 128), Math.max(384, Math.floor(mem * 0.7)));
+  }
+  return Math.max(96, Math.min(Math.floor(mem * 0.75), mem - 32));
+}
+
+export interface IsolatedTenantDbConfig {
+  databaseUrl: string;
+  tenantSchema: string;
+  pgHost: string;
+  pgPort: number;
+  tenantRole: string | null;
+  secretValues: string[];
+}
+
+/**
+ * Builds a project-scoped PostgreSQL `DATABASE_URL` locked to `tenant_<projectId>` via startup `options`
+ * (and optional `role=<CARMEN_PG_TENANT_ROLE>` when configured).
+ * Always returns secret values (full URL, raw source URL, password) so callers scrub them from logs/output.
+ */
+export function buildIsolatedTenantDatabaseUrl(
+  projectId: string,
+  options?: {
+    hostOverride?: string;
+    portOverride?: number;
+    socketDirOverride?: string;
+    env?: NodeJS.ProcessEnv;
+  }
+): IsolatedTenantDbConfig | null {
+  const env = options?.env ?? process.env;
+  const rawUrl = String(env.CARMEN_PG_TENANT_DATABASE_URL || env.DATABASE_URL || '').trim();
+  if (!rawUrl) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    return null;
+  }
+
+  let tenantSchema: string;
+  try {
+    tenantSchema = getTenantSchemaName(projectId);
+  } catch {
+    return null;
+  }
+
+  let tenantRole: string | null;
+  try {
+    tenantRole = resolveTenantDbRole(env);
+  } catch {
+    tenantRole = null;
+  }
+
+  const pgHost = parsed.hostname || '127.0.0.1';
+  const pgPort = Number(parsed.port || 5432) || 5432;
+  const pgOpts = tenantRole
+    ? `-c search_path=${tenantSchema} -c role=${tenantRole}`
+    : `-c search_path=${tenantSchema}`;
+
+  const sslModeParam = parsed.searchParams.get('sslmode');
+  const applySslDisable = !sslModeParam && (env.PGSSLMODE || '').trim().toLowerCase() === 'disable';
+
+  let databaseUrl: string;
+  if (options?.socketDirOverride) {
+    const authPart = parsed.username
+      ? parsed.password
+        ? `${parsed.username}:${parsed.password}@`
+        : `${parsed.username}@`
+      : '';
+    const dbPath = parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '/postgres';
+    const qs = new URLSearchParams();
+    for (const [k, v] of parsed.searchParams.entries()) {
+      if (k === 'host' || k === 'port' || k === 'options') continue;
+      qs.set(k, v);
+    }
+    if (applySslDisable) qs.set('sslmode', 'disable');
+    qs.set('host', options.socketDirOverride);
+    qs.set('port', String(options.portOverride ?? pgPort));
+    qs.set('options', pgOpts);
+    databaseUrl = `postgresql://${authPart}${dbPath}?${qs.toString()}`;
+  } else {
+    const scoped = new URL(parsed.toString());
+    if (options?.hostOverride) scoped.hostname = options.hostOverride;
+    if (options?.portOverride !== undefined) scoped.port = String(options.portOverride);
+    if (applySslDisable) scoped.searchParams.set('sslmode', 'disable');
+    scoped.searchParams.set('options', pgOpts);
+    databaseUrl = scoped.toString();
+  }
+
+  const secretSet = new Set<string>();
+  secretSet.add(databaseUrl);
+  secretSet.add(rawUrl);
+  try {
+    const decodedPass = decodeURIComponent(parsed.password || '');
+    if (decodedPass.length >= 4) secretSet.add(decodedPass);
+  } catch {
+    if (parsed.password && parsed.password.length >= 4) secretSet.add(parsed.password);
+  }
+
+  return {
+    databaseUrl,
+    tenantSchema,
+    pgHost,
+    pgPort,
+    tenantRole,
+    secretValues: Array.from(secretSet),
+  };
+}
+
+export interface TenantPostgresSocketBridge {
+  server: net.Server;
+  socketPath: string;
+  close: () => void;
+}
+
+/**
+ * Starts a per-project Unix domain socket bridge forwarding strictly to the configured PostgreSQL host:port
+ * so network-isolated sandboxes (`allowNetwork: false`) can reach only the tenant-scoped database.
+ */
+export async function startTenantPostgresSocketBridge(
+  targetHost: string,
+  targetPort: number,
+  bridgeDir: string,
+  socketFileName = 'pg.sock'
+): Promise<TenantPostgresSocketBridge> {
+  fs.mkdirSync(bridgeDir, { recursive: true });
+  const socketPath = path.join(bridgeDir, socketFileName);
+  try {
+    fs.unlinkSync(socketPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+      // Ignore best-effort stale socket cleanup
+    }
+  }
+
+  const server = net.createServer((client) => {
+    const upstream = net.connect({ host: targetHost, port: targetPort });
+    client.pipe(upstream);
+    upstream.pipe(client);
+    const tearDown = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    client.on('error', tearDown);
+    upstream.on('error', tearDown);
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+  });
+  server.unref();
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(socketPath, () => {
+      server.removeListener('error', reject);
+      try {
+        // Inside a 0o700 per-project bridgeDir, allow the isolated sandbox UID/container user to connect.
+        fs.chmodSync(socketPath, 0o666);
+      } catch {
+        // Best-effort chmod
+      }
+      resolve();
+    });
+  });
+
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    try {
+      server.close();
+    } catch {
+      // Best-effort close
+    }
+    try {
+      fs.unlinkSync(socketPath);
+    } catch {
+      // Best-effort unlink
+    }
+  };
+
+  return { server, socketPath, close };
+}
+
+export interface BuildSanitizedChildEnvOptions {
+  memoryLimitMb?: number;
+  envSource?: NodeJS.ProcessEnv;
+  tenantDatabaseUrl?: string | null;
+  tenantSchema?: string | null;
+  tenantSecretValues?: string[];
+}
+
 export function buildSanitizedChildEnvFromRows(
   rows: Array<{ key: string; encrypted_value: string }>,
   workspaceDir: string,
   tmpDir: string,
-  npmCacheDir: string
+  npmCacheDir: string,
+  options?: BuildSanitizedChildEnvOptions
 ): { env: NodeJS.ProcessEnv; secretValues: string[] } {
   const secretValues: string[] = [];
+  const maxOldSpaceMb = computeSandboxNodeMaxOldSpaceMb(options?.memoryLimitMb, options?.envSource);
   const env: NodeJS.ProcessEnv = {
     PATH: sanitizeChildPath(process.env.PATH),
     HOME: workspaceDir,
@@ -924,7 +1145,7 @@ export function buildSanitizedChildEnvFromRows(
     TEMP: tmpDir,
     TMP: tmpDir,
     NODE_ENV: 'development',
-    NODE_OPTIONS: '--max-old-space-size=256',
+    NODE_OPTIONS: `--max-old-space-size=${maxOldSpaceMb}`,
     CI: 'true',
     NO_COLOR: '1',
     npm_config_cache: npmCacheDir,
@@ -949,6 +1170,19 @@ export function buildSanitizedChildEnvFromRows(
     }
   }
 
+  if (options?.tenantSchema) {
+    env.PG_TENANT_SCHEMA = options.tenantSchema;
+  }
+  if (options?.tenantDatabaseUrl && !env.DATABASE_URL) {
+    env.DATABASE_URL = options.tenantDatabaseUrl;
+    secretValues.push(options.tenantDatabaseUrl);
+    if (options.tenantSecretValues?.length) {
+      for (const s of options.tenantSecretValues) {
+        if (s && !secretValues.includes(s)) secretValues.push(s);
+      }
+    }
+  }
+
   return { env, secretValues };
 }
 
@@ -956,7 +1190,14 @@ export async function buildSanitizedChildEnvAsync(
   projectId: string,
   workspaceDir: string,
   tmpDir: string,
-  npmCacheDir: string
+  npmCacheDir: string,
+  options?: {
+    memoryLimitMb?: number;
+    pgHostOverride?: string;
+    pgPortOverride?: number;
+    pgSocketDirOverride?: string;
+    injectTenantDatabaseUrl?: boolean;
+  }
 ): Promise<{ env: NodeJS.ProcessEnv; secretValues: string[] }> {
   const rows = isMasterKeyConfigured()
     ? await asyncDb.all<{ key: string; encrypted_value: string }>(
@@ -964,7 +1205,26 @@ export async function buildSanitizedChildEnvAsync(
         projectId
       )
     : [];
-  return buildSanitizedChildEnvFromRows(rows, workspaceDir, tmpDir, npmCacheDir);
+  let tenantSchema: string | null;
+  try {
+    tenantSchema = getTenantSchemaName(projectId);
+  } catch {
+    tenantSchema = null;
+  }
+  const tenantDb =
+    options?.injectTenantDatabaseUrl === false
+      ? null
+      : buildIsolatedTenantDatabaseUrl(projectId, {
+          hostOverride: options?.pgHostOverride,
+          portOverride: options?.pgPortOverride,
+          socketDirOverride: options?.pgSocketDirOverride,
+        });
+  return buildSanitizedChildEnvFromRows(rows, workspaceDir, tmpDir, npmCacheDir, {
+    memoryLimitMb: options?.memoryLimitMb,
+    tenantSchema,
+    tenantDatabaseUrl: tenantDb?.databaseUrl ?? null,
+    tenantSecretValues: tenantDb?.secretValues ?? [],
+  });
 }
 
 const DISALLOWED_NODE_FLAGS = new Set([
@@ -1287,6 +1547,267 @@ export function validateParsedCommand(tokens: string[]): { allowed: boolean; bin
     allowed: false,
     reason: `Perintah "${bin}" tidak termasuk binary sandbox yang diizinkan (ls, pwd, db:sync, node, npm, npx, python3, pytest, go, php, composer, java, javac, mvn, cargo, rustc, dotnet, git status/diff).`,
   };
+}
+
+const MAX_AUTO_FALLBACK_SEGMENTS = 5;
+const MAX_LINE_SLICE_COUNT = 500;
+const BUILTIN_FALLBACK_PREFIXES = new Set(['ls', 'cat', 'pwd', 'sqlite', 'db:sync']);
+
+export type SafeFallbackStderrMode = 'keep' | 'devnull' | 'merge';
+
+export type SafeFallbackPlan =
+  | {
+      kind: 'stderr-redirect';
+      cleanedCmd: string;
+      stderrMode: Exclude<SafeFallbackStderrMode, 'keep'>;
+      reason: string;
+    }
+  | {
+      kind: 'line-slice';
+      leftCmd: string;
+      sliceMode: 'head' | 'tail';
+      sliceLines: number;
+      stderrMode: SafeFallbackStderrMode;
+      reason: string;
+    }
+  | {
+      kind: 'sequence' | 'or-fallback';
+      segments: string[];
+      stderrMode: SafeFallbackStderrMode;
+      reason: string;
+    };
+
+function isSafeFallbackSegment(seg: string): boolean {
+  const trimmed = seg.trim();
+  if (!trimmed) return false;
+  if (!validateSandboxCommand(trimmed).allowed) return false;
+  if (trimmed.includes('&')) {
+    const andSegs = splitSafeAndChain(trimmed);
+    if (!andSegs) return false;
+    return andSegs.every((sub) => isSafeFallbackSegment(sub));
+  }
+  const tokens = tokenizeCommand(trimmed);
+  if (!tokens || tokens.length === 0) return false;
+  if (BUILTIN_FALLBACK_PREFIXES.has(tokens[0])) return true;
+  return validateParsedCommand(tokens).allowed;
+}
+
+function stripSafeStderrRedirectsOutsideQuotes(
+  input: string
+): { cleaned: string; stderrMode: SafeFallbackStderrMode } | null {
+  let out = '';
+  let quote: '"' | "'" | null = null;
+  let stderrMode: SafeFallbackStderrMode = 'keep';
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (quote) {
+      out += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === '2' && input[i + 1] === '>') {
+      const prev = i === 0 ? ' ' : input[i - 1];
+      const isBoundaryBefore = /\s|[;|]/.test(prev);
+      if (isBoundaryBefore) {
+        const rest = input.slice(i);
+        const mDevNull = rest.match(/^2>\s*\/dev\/null(?=$|\s|[;|])/);
+        if (mDevNull) {
+          stderrMode = 'devnull';
+          i += mDevNull[0].length - 1;
+          out += ' ';
+          continue;
+        }
+        const mMerge = rest.match(/^2>&1(?=$|\s|[;|])/);
+        if (mMerge) {
+          if (stderrMode === 'keep') stderrMode = 'merge';
+          i += mMerge[0].length - 1;
+          out += ' ';
+          continue;
+        }
+      }
+      // Any other 2> redirection (e.g. file write) is strictly disallowed
+      return null;
+    }
+    out += ch;
+  }
+
+  if (quote) return null;
+  return { cleaned: out.replace(/\s{2,}/g, ' ').trim(), stderrMode };
+}
+
+function hasDisallowedMetaOutsideQuotes(input: string): boolean {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '`' || ch === '<' || ch === '>') return true;
+    if (ch === '$' && input[i + 1] === '(') return true;
+    if (ch === '&') {
+      if (input[i + 1] === '&') {
+        i += 1;
+        continue;
+      }
+      return true;
+    }
+  }
+  return Boolean(quote);
+}
+
+function splitUnquotedOperator(input: string, op: ';' | '||' | '|'): string[] | null {
+  const parts: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (op === ';') {
+      if (ch === ';') {
+        parts.push(cur.trim());
+        cur = '';
+        continue;
+      }
+    } else if (op === '||') {
+      if (ch === '|' && input[i + 1] === '|') {
+        parts.push(cur.trim());
+        cur = '';
+        i += 1;
+        continue;
+      }
+    } else if (op === '|') {
+      if (ch === '|') {
+        if (input[i + 1] === '|') return null; // caller handles || separately
+        parts.push(cur.trim());
+        cur = '';
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  if (quote) return null;
+  parts.push(cur.trim());
+  return parts;
+}
+
+function parseTrailingLineSlicer(rawRight: string): { mode: 'head' | 'tail'; lines: number } | null {
+  const m = rawRight.trim().match(/^(head|tail)(?:\s+-n\s*(\d+)|\s+-(\d+))?$/);
+  if (!m) return null;
+  const mode = m[1] as 'head' | 'tail';
+  const rawCount = m[2] ?? m[3];
+  const lines = rawCount !== undefined ? Number(rawCount) : 10;
+  if (!Number.isInteger(lines) || lines < 1) return null;
+  return { mode, lines: Math.min(MAX_LINE_SLICE_COUNT, lines) };
+}
+
+/**
+ * Plans a safe shell-free auto-fallback for common benign agent idioms that `validateSandboxCommand()` rejects:
+ * - Standalone `2>/dev/null` or `2>&1` stderr normalization (no other redirections allowed)
+ * - Simple `;` or `||` chains (max 5 segments, every segment independently passing full sandbox allowlist)
+ * - Single pipe strictly to `head` / `tail` line slicer executed in Node.js (never a shell pipe)
+ *
+ * Returns `null` for ALL risky patterns (`curl`, `wget`, `node -e`, `python -c`, subshells, file write redirections,
+ * `.env`, `/etc`, `/proc`, `/sys`, `docker.sock`, `../`, general pipes, etc.) so they remain hard-blocked with exitCode 126.
+ */
+export function planSafeSandboxCommandFallback(rawCmd: string): SafeFallbackPlan | null {
+  const trimmed = String(rawCmd || '').trim();
+  if (!trimmed || trimmed.length > 500 || /[\r\n\0]/.test(trimmed)) return null;
+
+  // Immediately reject any subshell marker anywhere (even inside double quotes)
+  if (trimmed.includes('`') || trimmed.includes('$(')) return null;
+
+  const stripped = stripSafeStderrRedirectsOutsideQuotes(trimmed);
+  if (!stripped || !stripped.cleaned) return null;
+  const { cleaned, stderrMode } = stripped;
+
+  if (hasDisallowedMetaOutsideQuotes(cleaned)) return null;
+
+  // Case 1: Only stderr redirect needed stripping
+  if (stderrMode !== 'keep' && isSafeFallbackSegment(cleaned)) {
+    return {
+      kind: 'stderr-redirect',
+      cleanedCmd: cleaned,
+      stderrMode,
+      reason:
+        stderrMode === 'devnull'
+          ? 'menormalisasi 2>/dev/null secara aman tanpa shell'
+          : 'menormalisasi 2>&1 secara aman tanpa shell',
+    };
+  }
+
+  const semiParts = splitUnquotedOperator(cleaned, ';');
+  const orParts = splitUnquotedOperator(cleaned, '||');
+  const hasSemi = Boolean(semiParts && semiParts.length > 1);
+  const hasOr = Boolean(orParts && orParts.length > 1);
+
+  // Do not mix `;` and `||` in a single auto-fallback plan
+  if (hasSemi && hasOr) return null;
+
+  // Case 2: Simple single pipe to `head` / `tail` line slicer (no `;` or `||`)
+  if (!hasSemi && !hasOr) {
+    const pipeParts = splitUnquotedOperator(cleaned, '|');
+    if (pipeParts && pipeParts.length === 2) {
+      const [leftCmd, rightCmd] = pipeParts;
+      const slicer = parseTrailingLineSlicer(rightCmd);
+      if (!slicer || !leftCmd || !isSafeFallbackSegment(leftCmd)) return null;
+      return {
+        kind: 'line-slice',
+        leftCmd,
+        sliceMode: slicer.mode,
+        sliceLines: slicer.lines,
+        stderrMode,
+        reason: `menjalankan "${leftCmd}" di sandbox normal lalu memotong ${slicer.mode} -n ${slicer.lines} di Node.js`,
+      };
+    }
+    if (pipeParts && pipeParts.length > 2) return null;
+  }
+
+  // Case 3: Safe `;` sequential chain (max 5 segments, all validated)
+  if (hasSemi && semiParts) {
+    if (semiParts.length > MAX_AUTO_FALLBACK_SEGMENTS) return null;
+    if (cleaned.includes('|')) return null;
+    if (semiParts.some((seg) => !seg || !isSafeFallbackSegment(seg))) return null;
+    return {
+      kind: 'sequence',
+      segments: semiParts,
+      stderrMode,
+      reason: `memecah rantai ";" menjadi ${semiParts.length} perintah tervalidasi`,
+    };
+  }
+
+  // Case 4: Safe `||` fallback chain (max 5 segments, all validated)
+  if (hasOr && orParts) {
+    if (orParts.length > MAX_AUTO_FALLBACK_SEGMENTS) return null;
+    if (orParts.some((seg) => !seg || seg.includes('|') || !isSafeFallbackSegment(seg))) return null;
+    return {
+      kind: 'or-fallback',
+      segments: orParts,
+      stderrMode,
+      reason: `memecah rantai "||" menjadi ${orParts.length} perintah tervalidasi`,
+    };
+  }
+
+  return null;
 }
 
 class IsolatedSandboxRuntime implements ProjectRuntime {
@@ -2158,14 +2679,142 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
       };
     }
 
+    const trimmed = cmd.trim();
     const check = validateSandboxCommand(cmd);
     if (!check.allowed) {
-      const reason = check.reason || 'Perintah ditolak.';
-      this.appendLog(projectId, 'build', 'error', `$ ${cmd} -> ${reason}`);
-      return { ok: false, output: reason, stdout: '', stderr: reason, exitCode: 126, durationMs: 0 };
+      const fallbackPlan = planSafeSandboxCommandFallback(trimmed);
+      if (!fallbackPlan) {
+        const reason = check.reason || 'Perintah ditolak.';
+        this.appendLog(projectId, 'build', 'error', `$ ${cmd} -> ${reason}`);
+        return { ok: false, output: reason, stdout: '', stderr: reason, exitCode: 126, durationMs: 0 };
+      }
+
+      const fallbackTag = `[AUTO-FALLBACK] ${fallbackPlan.reason}.`;
+      this.appendLog(projectId, 'build', 'info', `${fallbackTag} ($ ${trimmed})`);
+
+      const applyStderrMode = (res: CommandExecutionResult, mode: SafeFallbackStderrMode): CommandExecutionResult => {
+        if (mode === 'devnull') {
+          return {
+            ...res,
+            stderr: '',
+            output: res.stdout || `(selesai dengan kode keluar ${res.exitCode})`,
+          };
+        }
+        return res;
+      };
+
+      if (fallbackPlan.kind === 'stderr-redirect') {
+        const inner = applyStderrMode(
+          await this.runCommandOnce(projectId, fallbackPlan.cleanedCmd, options),
+          fallbackPlan.stderrMode
+        );
+        return {
+          ...inner,
+          output: `${fallbackTag}\n${inner.output}`.trim(),
+          durationMs: Date.now() - start,
+          autoFallbackApplied: true,
+        };
+      }
+
+      if (fallbackPlan.kind === 'line-slice') {
+        const inner = applyStderrMode(
+          await this.runCommandOnce(projectId, fallbackPlan.leftCmd, options),
+          fallbackPlan.stderrMode
+        );
+        const sourceText =
+          fallbackPlan.stderrMode === 'merge' ? inner.output : inner.stdout || inner.output;
+        const normalizedText = sourceText ? sourceText.replace(/\r?\n$/, '') : '';
+        const rawLines = normalizedText ? normalizedText.split(/\r?\n/) : [];
+        const slicedLines =
+          fallbackPlan.sliceMode === 'head'
+            ? rawLines.slice(0, fallbackPlan.sliceLines)
+            : rawLines.slice(-fallbackPlan.sliceLines);
+        const slicedText = slicedLines.join('\n');
+        const combinedOut =
+          fallbackPlan.stderrMode === 'devnull' || fallbackPlan.stderrMode === 'merge' || !inner.stderr
+            ? slicedText
+            : [slicedText, inner.stderr].filter(Boolean).join('\n');
+        return {
+          ...inner,
+          stdout: slicedText,
+          stderr: fallbackPlan.stderrMode === 'devnull' ? '' : inner.stderr,
+          output: `${fallbackTag}\n${combinedOut}`.trim(),
+          durationMs: Date.now() - start,
+          autoFallbackApplied: true,
+        };
+      }
+
+      // sequence (`;`) or or-fallback (`||`) — max 5 validated segments, never invokes a shell
+      const stdouts: string[] = [];
+      const stderrs: string[] = [];
+      const outputs: string[] = [];
+      const syncedSet = new Set<string>();
+      let lastDriver: SandboxIsolationDriver | undefined;
+      let lastExitCode = 0;
+      let timedOut = false;
+      let killed = false;
+      const deadline = options.timeoutMs ? Date.now() + options.timeoutMs : undefined;
+
+      for (const seg of fallbackPlan.segments) {
+        if (options.signal?.aborted) {
+          killed = true;
+          lastExitCode = 130;
+          stderrs.push('[Proses dihentikan]');
+          outputs.push('[Proses dihentikan]');
+          break;
+        }
+        if (deadline !== undefined && Date.now() >= deadline) {
+          timedOut = true;
+          lastExitCode = 124;
+          const timeoutMsg = '[Timeout: proses dihentikan karena melampaui batas waktu eksekusi]';
+          stderrs.push(timeoutMsg);
+          outputs.push(timeoutMsg);
+          break;
+        }
+        const remainingMs = deadline !== undefined ? Math.max(1, deadline - Date.now()) : options.timeoutMs;
+        const rawRes = await this.runCommandOnce(projectId, seg, {
+          ...options,
+          timeoutMs: remainingMs,
+        });
+        const res = applyStderrMode(rawRes, fallbackPlan.stderrMode);
+        if (res.stdout) stdouts.push(res.stdout);
+        if (res.stderr) stderrs.push(res.stderr);
+        if (res.output) outputs.push(res.output);
+        if (res.syncedFiles) {
+          for (const f of res.syncedFiles) syncedSet.add(f);
+        }
+        if (res.isolationDriver) lastDriver = res.isolationDriver;
+        lastExitCode = res.exitCode;
+        timedOut = Boolean(res.timedOut);
+        killed = Boolean(res.killed);
+
+        if (fallbackPlan.kind === 'or-fallback' && res.ok) {
+          break;
+        }
+        if (timedOut || killed) {
+          break;
+        }
+      }
+
+      const combinedOut = stdouts.join('\n').trim();
+      const combinedErr = stderrs.join('\n').trim();
+      const combinedBody = outputs.join('\n').trim() || `(selesai dengan kode keluar ${lastExitCode})`;
+      const ok = lastExitCode === 0 && !timedOut && !killed;
+      return {
+        ok,
+        output: `${fallbackTag}\n${combinedBody}`.trim(),
+        stdout: combinedOut,
+        stderr: combinedErr,
+        exitCode: lastExitCode,
+        durationMs: Date.now() - start,
+        timedOut,
+        killed,
+        autoFallbackApplied: true,
+        ...(lastDriver ? { isolationDriver: lastDriver } : {}),
+        ...(syncedSet.size > 0 ? { syncedFiles: Array.from(syncedSet) } : {}),
+      };
     }
 
-    const trimmed = cmd.trim();
     if (trimmed.includes('&')) {
       const segments = splitSafeAndChain(trimmed);
       if (!segments || segments.length === 0) {
@@ -2396,9 +3045,22 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
     }
 
     // Ensure workspace files are up to date on disk before spawning isolated process
+    const finalBin = parsed.bin!;
+    const finalArgs = [...parsed.args!];
+    const isNpmInstall =
+      finalBin === 'npm' && (finalArgs[0] === 'install' || finalArgs[0] === 'i' || finalArgs[0] === 'ci');
+    const isBunInstall = finalBin === 'bun' && finalArgs[0] === 'install';
+    const isPkgInstall = isNpmInstall || isBunInstall;
+    const effectiveMemoryLimitMb = isPkgInstall
+      ? getSandboxInstallMemoryLimitMb()
+      : getSandboxResourceLimits().memoryLimitMb;
+
     const workspaceDir = await this.syncWorkspaceToDiskAsync(projectId);
     const { tmpDir, npmCacheDir } = getWorkspacePaths(projectId);
-    const { env, secretValues } = await buildSanitizedChildEnvAsync(projectId, workspaceDir, tmpDir, npmCacheDir);
+    const { env, secretValues } = await buildSanitizedChildEnvAsync(projectId, workspaceDir, tmpDir, npmCacheDir, {
+      memoryLimitMb: effectiveMemoryLimitMb,
+      injectTenantDatabaseUrl: !isPkgInstall,
+    });
 
     // Serialize command execution per project so terminal/run and agent commands never kill each other mid-flight
     const activeCmd = activeProjectCommands.get(projectId);
@@ -2417,13 +3079,6 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
 
     const callerLabel = options.caller || processName;
     activeProjectCommands.set(projectId, { caller: callerLabel, command: trimmed, startedAt: Date.now() });
-
-    const finalBin = parsed.bin!;
-    const finalArgs = [...parsed.args!];
-    const isNpmInstall =
-      finalBin === 'npm' && (finalArgs[0] === 'install' || finalArgs[0] === 'i' || finalArgs[0] === 'ci');
-    const isBunInstall = finalBin === 'bun' && finalArgs[0] === 'install';
-    const isPkgInstall = isNpmInstall || isBunInstall;
 
     // Prevent untrusted lifecycle scripts (preinstall/postinstall) from running unless explicitly allowed
     if (isPkgInstall && process.env.CARMEN_SANDBOX_ALLOW_NPM_SCRIPTS !== '1') {
@@ -2467,9 +3122,60 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
     const allowNetwork = isPkgInstall && process.env.CARMEN_SANDBOX_OFFLINE_ONLY !== '1';
     const forcedRegistry = 'https://registry.npmjs.org/';
     let egressProxy: RegistryEgressProxyHandle | null = null;
+    let pgBridge: TenantPostgresSocketBridge | null = null;
+    let pgBridgeDir: string | null = null;
     const effectiveEnv: NodeJS.ProcessEnv = { ...env };
     const activeIsolation = detectSandboxIsolation();
     let installReadOnlyMounts: SandboxReadOnlyMount[] = [];
+
+    if (!isPkgInstall) {
+      const baseTenantDb = buildIsolatedTenantDatabaseUrl(projectId);
+      if (baseTenantDb) {
+        try {
+          await asyncDb.ensureTenantSchema(projectId).catch(() => {});
+          const safeProj = projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'proj';
+          pgBridgeDir = fs.mkdtempSync(path.join(os.tmpdir(), `carmen-pg-${safeProj}-`));
+          fs.chmodSync(pgBridgeDir, 0o700);
+          pgBridge = await startTenantPostgresSocketBridge(
+            baseTenantDb.pgHost,
+            baseTenantDb.pgPort,
+            pgBridgeDir,
+            '.s.PGSQL.5432'
+          );
+          const sandboxPgSocketDir =
+            activeIsolation.driver === 'docker' || activeIsolation.driver === 'podman'
+              ? '/run/carmen'
+              : pgBridgeDir;
+          const scopedSocketDb = buildIsolatedTenantDatabaseUrl(projectId, {
+            socketDirOverride: sandboxPgSocketDir,
+            portOverride: 5432,
+          });
+          if (scopedSocketDb) {
+            effectiveEnv.DATABASE_URL = scopedSocketDb.databaseUrl;
+            effectiveEnv.PGHOST = sandboxPgSocketDir;
+            effectiveEnv.PGPORT = '5432';
+            effectiveEnv.PG_TENANT_SCHEMA = scopedSocketDb.tenantSchema;
+            for (const s of scopedSocketDb.secretValues) {
+              if (s && !secretValues.includes(s)) secretValues.push(s);
+            }
+          }
+        } catch {
+          // Best-effort bridge so non-DB commands remain unaffected if socket creation fails
+          if (pgBridge) {
+            pgBridge.close();
+            pgBridge = null;
+          }
+          if (pgBridgeDir) {
+            try {
+              fs.rmSync(pgBridgeDir, { recursive: true, force: true });
+            } catch {
+              // ignore
+            }
+            pgBridgeDir = null;
+          }
+        }
+      }
+    }
 
     if (isPkgInstall) {
       effectiveEnv.npm_config_registry = forcedRegistry;
@@ -2550,6 +3256,18 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
           egressProxy = null;
           void proxyToClose.close().catch(() => {});
         }
+        if (pgBridge) {
+          pgBridge.close();
+          pgBridge = null;
+        }
+        if (pgBridgeDir) {
+          try {
+            fs.rmSync(pgBridgeDir, { recursive: true, force: true });
+          } catch {
+            // ignore
+          }
+          pgBridgeDir = null;
+        }
         throw imgErr;
       }
       if (!imageReady.ready) {
@@ -2558,6 +3276,18 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
           const proxyToClose = egressProxy;
           egressProxy = null;
           void proxyToClose.close().catch(() => {});
+        }
+        if (pgBridge) {
+          pgBridge.close();
+          pgBridge = null;
+        }
+        if (pgBridgeDir) {
+          try {
+            fs.rmSync(pgBridgeDir, { recursive: true, force: true });
+          } catch {
+            // ignore
+          }
+          pgBridgeDir = null;
         }
         const reason =
           imageReady.error ||
@@ -2591,6 +3321,18 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
           egressProxy = null;
           void proxyToClose.close().catch(() => {});
         }
+        if (pgBridge) {
+          pgBridge.close();
+          pgBridge = null;
+        }
+        if (pgBridgeDir) {
+          try {
+            fs.rmSync(pgBridgeDir, { recursive: true, force: true });
+          } catch {
+            // ignore
+          }
+          pgBridgeDir = null;
+        }
       };
 
       let handle: ReturnType<typeof spawnIsolatedProcess>;
@@ -2604,9 +3346,10 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
           env: effectiveEnv,
           timeoutMs,
           allowNetwork,
+          ...(pgBridgeDir ? { hostBridgeDir: pgBridgeDir } : {}),
           ...(installReadOnlyMounts.length > 0 ? { readOnlyMounts: installReadOnlyMounts } : {}),
           tmpfsSizeMb: getSandboxTmpfsSizeMb(process.env, isPkgInstall),
-          ...(isPkgInstall ? { memoryLimitMb: getSandboxInstallMemoryLimitMb() } : {}),
+          memoryLimitMb: effectiveMemoryLimitMb,
           label: trimmed,
         });
       } catch (err) {

@@ -3,6 +3,28 @@
 All notable changes to CARMEN are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - 2026-12-28
+
+### Fixed
+- **Audit Hardening (4 Perbaikan Utama tanpa Melonggarkan Keamanan Sandbox / `.env` / *No Silent Downgrade*):**
+  1. **Dynamic `NODE_OPTIONS` di Sandbox ([`server/runtime/sandbox.ts`](server/runtime/sandbox.ts)):**
+     - Mengganti batas statis `--max-old-space-size=256` dengan perhitungan dinamis [`computeSandboxNodeMaxOldSpaceMb()`](server/runtime/sandbox.ts) berdasarkan `SANDBOX_MAX_MEMORY_MB` (~70% untuk batas ≥512 MB dengan batas bawah 384 MB dan ruang native minimal 128 MB; 75% dibatasi `mem - 32` dengan floor 96 MB untuk batas <512 MB).
+     - Mempertahankan `NODE_OPTIONS`, `ENCRYPTION_SECRET`, `SESSION_SECRET`, `ADMIN_PASSWORD`, `DIRECT_URL`, `DATABASE_DIRECT_URL`, dan `PG_TENANT_SCHEMA` sebagai kunci runtime terproteksi agar tidak dapat ditimpa melalui `env_vars` proyek.
+  2. **Akses Terisolasi `DATABASE_URL` untuk Skema Tenant Proyek ([`server/runtime/sandbox.ts`](server/runtime/sandbox.ts), [`server/runtime/backendRuntime.ts`](server/runtime/backendRuntime.ts)):**
+     - Menyediakan jembatan Unix domain socket PostgreSQL per proyek (`pg.sock` / `.s.PGSQL.5432`) serta jembatan loopback TCP→Unix (`127.0.0.1:5432`) di `launcher.mjs` agar proses sandbox `linux-namespace`/Docker dan backend proyek menerima `DATABASE_URL` yang dibatasi ke skema `tenant_<projectId>` (`options=-c search_path=tenant_<projectId>` dan opsional `-c role=<CARMEN_PG_TENANT_ROLE>`).
+     - Mendukung override opsional `CARMEN_PG_TENANT_DATABASE_URL`, memasukkan `DATABASE_URL` tenant (dan password ≥8 karakter / pola URL ber-kredensial) ke `secretValues` agar disensor otomatis (`[REDACTED_KEY]`), mencegah kebocoran rahasia host/platform, dan tetap memblokir file `.env` (hanya `.env.example` yang diizinkan di `server/security/paths.ts`).
+  3. **Safe Command Auto-Fallback, `[ALTERNATIF WAJIB]`, & Anti-Loop ([`server/runtime/sandbox.ts`](server/runtime/sandbox.ts), [`server/runtime/runtimeAdapter.ts`](server/runtime/runtimeAdapter.ts), [`server/agent/toolExecutor.ts`](server/agent/toolExecutor.ts), [`server/agent/turnCheckpoint.ts`](server/agent/turnCheckpoint.ts), [`server/agent/orchestrator.ts`](server/agent/orchestrator.ts)):**
+     - Menambahkan jalur auto-fallback tanpa shell (`[AUTO-FALLBACK]`) yang seluruh segmennya tetap melewati validator allowlist sandbox: normalisasi `2>/dev/null` / `2>&1`, rantai `;` atau `||` (maksimal 5 segmen, tidak dicampur), serta pipe tunggal `| head -n <N>` / `| tail -n <N>` yang dipotong di sisi Node.js (termasuk normalisasi trailing newline ala POSIX).
+     - Mempertahankan blokir keras `exitCode: 126` tanpa eksekusi untuk perintah berisiko (`curl`, `wget`, `node -e`, `python3 -c`, subshell `$(...)`/backtick, redirection tulis file `>`/`>>`, `.env`, `/etc`, `/proc`, `/sys`, `docker.sock`, `../`, pipe umum, dan rantai >5 segmen).
+     - Memperluas deteksi `isPolicyDenial` (`diblokir|tidak termasuk`), menambahkan blok `[ALTERNATIF WAJIB]` yang spesifik sesuai kategori penolakan, serta memutus loop otomatis bila pola penolakan keamanan yang sama (`<tool>:<kategori>`) berulang ≥2 kali dalam satu giliran (terpersistensi di checkpoint).
+  4. **Aturan No-Redirect Preview Bridge & Higienitas Sandbox di System Prompt ([`server/agent/parser.ts`](server/agent/parser.ts)):**
+     - Menginstruksikan agen secara eksplisit agar endpoint API backend membalas JSON (`200`/`201`/`4xx`) dan memakai *client-side routing* (tanpa `res.redirect()` / HTTP `300–399` karena `PreviewPane.tsx` tetap mempertahankan `redirect: 'manual'`), serta mengutamakan tool file bawaan, perintah tunggal, `npm test` / skrip Node, dan larangan membuat file `.env` selain `.env.example`.
+- **Verifikasi Penuh (2 Run Berturut-turut Identik, tanpa perubahan kode di antara Run 1 & Run 2):**
+  - **Run 1:** `typecheck` lulus, `lint` lulus (0 error), `build` lulus (`7.77s`), `test:all` **577/577 lulus** (`0` gagal, `0` skipped, `0` dibatalkan).
+  - **Run 2:** `typecheck` lulus, `lint` lulus (0 error), `build` lulus (`7.76s`), `test:all` **577/577 lulus** (`0` gagal, `0` skipped, `0` dibatalkan).
+  - Rincian per suite pada kedua run: `test:unit` 363/363, `test:skills` 25/25, `test:runtime` 29/29 (termasuk `server/runtime/auditFixes.test.ts` 5/5), `test:security` 34/34, `test:git` 10/10, `test:benchmark` 5/5, `test:competitive` 21/21, `test:reliability` 3/3, `test:concurrency` 7/7, `test:integration` 47/47, `test:acceptance` 2/2, `test:postgres` 23/23 (live PostgreSQL 16+), `test:e2e` 8/8 (Playwright Chromium).
+  - Catatan jujur lingkungan lokal: `server/security/paths.ts` dan `src/components/workspace/PreviewPane.tsx` tidak diubah; `test:skills` dijalankan menggunakan fixture sintetis lokal apabila repo privat `CARMEN-skills` tidak ter-mount.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

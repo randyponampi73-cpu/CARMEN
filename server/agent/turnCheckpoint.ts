@@ -18,6 +18,7 @@ export interface SerializedLoopDetectionState {
   attemptedRepairSignatures: string[];
   failedVerificationCycles: number;
   permissionDenialCounts: Record<string, number>;
+  policyDenialPatternCounts?: Record<string, number>;
   consecutiveInspectionCalls: number;
 }
 

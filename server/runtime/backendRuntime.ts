@@ -8,6 +8,7 @@ import * as esbuild from 'esbuild';
 import type { Request, Response } from 'express';
 import type { BackendRuntimeStatus } from '../../src/types';
 import { asyncDb, SANDBOX_DIR } from '../db';
+import { getTenantSchemaName } from '../db/postgres';
 import { normalizeProjectPath, scrubSecrets, validateTenantWorkspacePath } from '../security';
 import {
   detectSandboxIsolation,
@@ -22,13 +23,16 @@ import {
 import { runtimeManager } from './runtimeAdapter';
 import { detectProjectRuntimeAdapter, type ProjectRuntimeAdapterId } from './projectRuntimeAdapters';
 import {
+  buildIsolatedTenantDatabaseUrl,
   buildSanitizedChildEnvAsync,
   ensureProjectDependenciesInstalled,
   formatNpmInstallDiagnostics,
   getWorkspacePaths,
   projectRuntime,
   registerBackendLifecycleHooks,
+  startTenantPostgresSocketBridge,
   type DependencyInstallResult,
+  type TenantPostgresSocketBridge,
 } from './sandbox';
 
 const BACKEND_ENTRY_CANDIDATES = [
@@ -74,6 +78,7 @@ export interface InternalBackendRecord {
   port: number | null;
   socketPath: string | null;
   bridgeDir: string | null;
+  pgBridgeClose: (() => void) | null;
   entryPoint: string | null;
   builtEntry: string | null;
   startedAt: string | null;
@@ -405,10 +410,38 @@ import { pathToFileURL } from 'node:url';
 const targetPort = Number(process.argv[2]);
 const sockPath = process.argv[3];
 const entryRel = process.argv[4];
+const pgSockPath = process.argv[5] || '';
+const pgLocalPort = Number(process.argv[6] || 0);
 const entryAbs = path.resolve(process.cwd(), entryRel);
 
 try { fs.unlinkSync(sockPath); } catch (err) { if (err?.code !== 'ENOENT') console.error('[carmen-launcher] unlink stale socket failed:', err?.message || err); }
 try { fs.mkdirSync(path.resolve(process.cwd(), 'data'), { recursive: true }); } catch (err) { console.error('[carmen-launcher] mkdir data failed:', err?.message || err); }
+
+let pgTcpBridge = null;
+if (pgSockPath && pgLocalPort > 0) {
+  pgTcpBridge = net.createServer((client) => {
+    const upstream = net.connect({ path: pgSockPath });
+    client.pipe(upstream);
+    upstream.pipe(client);
+    const tearDown = () => {
+      client.destroy();
+      upstream.destroy();
+    };
+    client.on('error', tearDown);
+    upstream.on('error', tearDown);
+    client.on('close', () => upstream.destroy());
+    upstream.on('close', () => client.destroy());
+  });
+  pgTcpBridge.on('error', (err) => {
+    console.error('[carmen-launcher] pg bridge error:', err?.message || err);
+  });
+  pgTcpBridge.unref();
+  await new Promise((resolve) => {
+    pgTcpBridge.once('listening', resolve);
+    pgTcpBridge.once('error', resolve);
+    pgTcpBridge.listen(pgLocalPort, '127.0.0.1');
+  });
+}
 
 const bridge = net.createServer((client) => {
   const connectTcp = (host, canFallback) => {
@@ -443,6 +476,7 @@ bridge.unref();
 bridge.listen(sockPath);
 
 const shutdown = () => {
+  if (pgTcpBridge) { try { pgTcpBridge.close(); } catch { /* ignore */ } }
   try { bridge.close(); } catch (err) { console.error('[carmen-launcher] bridge close failed:', err?.message || err); }
   try { fs.unlinkSync(sockPath); } catch (err) { if (err?.code !== 'ENOENT') console.error('[carmen-launcher] unlink socket failed:', err?.message || err); }
   process.exit(0);
@@ -751,6 +785,14 @@ export class BackendRuntimeManager {
         rec.handle = null;
       }
     }
+    if (rec.pgBridgeClose) {
+      try {
+        rec.pgBridgeClose();
+      } catch {
+        // Best effort
+      }
+      rec.pgBridgeClose = null;
+    }
     cleanupBridgeDir(rec.bridgeDir);
     rec.bridgeDir = null;
     rec.socketPath = null;
@@ -980,6 +1022,7 @@ export class BackendRuntimeManager {
       port: null,
       socketPath: null,
       bridgeDir: null,
+      pgBridgeClose: null,
       entryPoint: entryRel,
       builtEntry: null,
       startedAt: prevRec?.startedAt ?? null,
@@ -1006,6 +1049,8 @@ export class BackendRuntimeManager {
       appendBackendLog(rec, 'error', errMsg);
       return toPublicStatus(rec);
     }
+    // Ensure isolated tenant schema exists even when the project does not ship a schema.sql yet
+    await asyncDb.ensureTenantSchema(projectId).catch(() => {});
 
     // 2. Install isolated dependencies when package.json declares missing runtime packages
     const pkgHash = pkgRow?.hash ?? null;
@@ -1070,6 +1115,11 @@ export class BackendRuntimeManager {
     // 4. Allocate unique internal port & isolated Unix domain bridge dir
     const port = await allocateUniqueBackendPort(projectId);
     const bridgeDir = fs.mkdtempSync(path.join(os.tmpdir(), `carmen-run-${projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16)}-`));
+    try {
+      fs.chmodSync(bridgeDir, 0o700);
+    } catch {
+      // Best effort
+    }
     const hostSockPath = path.join(bridgeDir, 'backend.sock');
     const caps = detectSandboxIsolation();
     const containerSockPath =
@@ -1094,12 +1144,17 @@ export class BackendRuntimeManager {
     }
 
     const { tmpDir, npmCacheDir } = getWorkspacePaths(projectId);
+    const limits = getSandboxResourceLimits();
+    const maxProcs = getSandboxProcessLimit();
     let baseEnv: NodeJS.ProcessEnv;
     let secretValues: string[];
     try {
-      const built = await buildSanitizedChildEnvAsync(projectId, workspaceDir, tmpDir, npmCacheDir);
+      const built = await buildSanitizedChildEnvAsync(projectId, workspaceDir, tmpDir, npmCacheDir, {
+        memoryLimitMb: limits.memoryLimitMb,
+        injectTenantDatabaseUrl: false,
+      });
       baseEnv = built.env;
-      secretValues = built.secretValues;
+      secretValues = [...built.secretValues];
     } catch (envErr) {
       cleanupBridgeDir(bridgeDir);
       rec.bridgeDir = null;
@@ -1111,13 +1166,58 @@ export class BackendRuntimeManager {
       appendBackendLog(rec, 'error', rec.lastError);
       throw envErr;
     }
+
+    let tenantSchemaName: string;
+    try {
+      tenantSchemaName = getTenantSchemaName(projectId);
+    } catch {
+      tenantSchemaName = `tenant_${projectId.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+|_+$/g, '').slice(0, 48)}`;
+    }
+
+    let pgBridge: TenantPostgresSocketBridge | null = null;
+    let launcherPgArgs: string[] = [];
+    let injectedTenantDbUrl: string | undefined;
+
+    if (!baseEnv.DATABASE_URL) {
+      const pgInfo = buildIsolatedTenantDatabaseUrl(projectId);
+      if (pgInfo) {
+        try {
+          const pgLocalPort = 5432;
+          pgBridge = await startTenantPostgresSocketBridge(pgInfo.pgHost, pgInfo.pgPort, bridgeDir, 'pg.sock');
+          const containerPgSockPath =
+            caps.driver === 'docker' || caps.driver === 'podman' ? '/run/carmen/pg.sock' : pgBridge.socketPath;
+          const scopedLoopbackDb = buildIsolatedTenantDatabaseUrl(projectId, {
+            hostOverride: '127.0.0.1',
+            portOverride: pgLocalPort,
+          });
+          if (scopedLoopbackDb) {
+            injectedTenantDbUrl = scopedLoopbackDb.databaseUrl;
+            for (const s of scopedLoopbackDb.secretValues) {
+              if (s && !secretValues.includes(s)) secretValues.push(s);
+            }
+            launcherPgArgs = [containerPgSockPath, String(pgLocalPort)];
+          } else {
+            pgBridge.close();
+            pgBridge = null;
+          }
+        } catch {
+          if (pgBridge) {
+            pgBridge.close();
+            pgBridge = null;
+          }
+        }
+      }
+    }
+
     rec.secretValues = secretValues;
+    rec.pgBridgeClose = pgBridge ? pgBridge.close : null;
 
     const childEnv: NodeJS.ProcessEnv = {
       ...baseEnv,
       PORT: String(port),
       HOST: '127.0.0.1',
-      PG_TENANT_SCHEMA: `tenant_${projectId.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^_+|_+$/g, '').slice(0, 48)}`,
+      PG_TENANT_SCHEMA: tenantSchemaName,
+      ...(injectedTenantDbUrl ? { DATABASE_URL: injectedTenantDbUrl } : {}),
     };
 
     rec.port = port;
@@ -1125,6 +1225,10 @@ export class BackendRuntimeManager {
     rec.socketPath = hostSockPath;
 
     if (rec.stopping || activeBackends.get(projectId) !== rec) {
+      if (rec.pgBridgeClose) {
+        rec.pgBridgeClose();
+        rec.pgBridgeClose = null;
+      }
       cleanupBridgeDir(bridgeDir);
       rec.bridgeDir = null;
       rec.socketPath = null;
@@ -1133,15 +1237,12 @@ export class BackendRuntimeManager {
       return toPublicStatus(rec);
     }
 
-    const limits = getSandboxResourceLimits();
-    const maxProcs = getSandboxProcessLimit();
-
     let handle: IsolatedSpawnHandle;
     try {
       handle = spawnIsolatedProcess({
         projectId,
         bin: 'node',
-        args: [launcherRel, String(port), containerSockPath, buildOut.executableRel],
+        args: [launcherRel, String(port), containerSockPath, buildOut.executableRel, ...launcherPgArgs],
         workspaceDir,
         tmpDir,
         env: childEnv,
@@ -1154,6 +1255,10 @@ export class BackendRuntimeManager {
         label: `backend:${entryRel}`,
       });
     } catch (err) {
+      if (rec.pgBridgeClose) {
+        rec.pgBridgeClose();
+        rec.pgBridgeClose = null;
+      }
       cleanupBridgeDir(bridgeDir);
       rec.bridgeDir = null;
       rec.socketPath = null;
@@ -1200,6 +1305,14 @@ export class BackendRuntimeManager {
       }
       if (rec.handle !== null && rec.handle !== handle) {
         return;
+      }
+      if (rec.pgBridgeClose) {
+        try {
+          rec.pgBridgeClose();
+        } catch {
+          // Best effort
+        }
+        rec.pgBridgeClose = null;
       }
       cleanupBridgeDir(rec.bridgeDir);
       rec.bridgeDir = null;
@@ -1263,6 +1376,14 @@ export class BackendRuntimeManager {
           // Best effort
         }
         rec.handle = null;
+      }
+      if (rec.pgBridgeClose) {
+        try {
+          rec.pgBridgeClose();
+        } catch {
+          // Best effort
+        }
+        rec.pgBridgeClose = null;
       }
       cleanupBridgeDir(rec.bridgeDir);
       rec.bridgeDir = null;

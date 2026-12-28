@@ -454,6 +454,9 @@ export class RemoteRuntimeAdapter implements RuntimeAdapter {
         timedOut: Boolean(parsed.timedOut),
         killed: Boolean(parsed.killed),
         isolationDriver: parsed.isolationDriver || (ok ? 'linux-namespace' : 'restricted-host'),
+        ...(typeof parsed.autoFallbackApplied === 'boolean'
+          ? { autoFallbackApplied: parsed.autoFallbackApplied }
+          : {}),
         ...(Array.isArray(parsed.syncedFiles)
           ? { syncedFiles: parsed.syncedFiles.filter((f): f is string => typeof f === 'string') }
           : {}),

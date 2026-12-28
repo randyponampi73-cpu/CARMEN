@@ -116,3 +116,26 @@ Inside Docker, `localhost` points to the container—not your host machine.
 
 - **Checksum mismatch on restore:** Do not bypass `SHA256SUMS` verification—the archive was modified or truncated.
 - **Cannot decrypt saved API keys/secrets after migration:** Ensure you copied the original `ENCRYPTION_SECRET` (or supplied the old key via `ENCRYPTION_SECRET_PREVIOUS`).
+
+---
+
+## 11. Preview Bridge Error: `Redirect pada bridge API pratinjau tidak diizinkan`
+
+**Cause:** `src/components/workspace/PreviewPane.tsx` intentionally uses `redirect: 'manual'` and rejects HTTP `300–399` responses on the preview API bridge for security isolation.
+
+**Fix:** Return JSON (`200`/`201`/`4xx`) from project backend API endpoints and perform navigation with client-side routing in the frontend instead of `res.redirect()` or HTTP `301`/`302`.
+
+---
+
+## 12. Sandbox Command Blocked (`exitCode: 126`), `[AUTO-FALLBACK]`, or Anti-Loop Stop
+
+- **Safe patterns normalized automatically (`[AUTO-FALLBACK]`):** `2>/dev/null`, `2>&1`, `;` or `||` chains (up to 5 validated segments, not mixed), and a single `| head -n <N>` / `| tail -n <N>` (sliced in Node.js without invoking a shell).
+- **Hard-blocked patterns (`exitCode: 126` + `[ALTERNATIF WAJIB]`):** `curl`, `wget`, `node -e`, `python3 -c`, subshells (`$(...)`, backticks), file write redirections (`>`, `>>`), `.env` (only `.env.example` is allowed), `/etc`, `/proc`, `/sys`, `docker.sock`, `../`, general pipes, and chains >5 segments. Follow the `[ALTERNATIF WAJIB]` tool guidance (`write_file` + `run_command("node <file>.mjs")` / `run_tests`, built-in file tools, `verify_browser`).
+- **Anti-loop stop:** Repeating the same denial pattern (`<tool>:<category>`) ≥2 times in a single turn stops execution automatically so the agent switches to a safe built-in tool.
+
+---
+
+## 13. Sandbox Heap Memory (`NODE_OPTIONS`) & Tenant `DATABASE_URL`
+
+- **Out-of-memory during large builds/tests:** V8 `--max-old-space-size` is computed dynamically from `SANDBOX_MAX_MEMORY_MB` (~70% for ≥512 MB caps, lower bound 384 MB, ≥128 MB native headroom; `75%` bounded by `mem - 32` with 96 MB floor below 512 MB). Raise `SANDBOX_MAX_MEMORY_MB` (e.g. `1024` or `2048`) instead of setting `NODE_OPTIONS` in project `env_vars` (which is protected and ignored).
+- **Backend project fails reading `process.env.DATABASE_URL`:** Non-install sandbox commands and project backends automatically receive a tenant-scoped `DATABASE_URL` (`options=-c search_path=tenant_<projectId>`, plus `-c role=<CARMEN_PG_TENANT_ROLE>` when configured) over a per-project Unix socket / loopback bridge, with credentials scrubbed (`[REDACTED_KEY]`). If PostgreSQL uses a separate tenant DSN, set `CARMEN_PG_TENANT_DATABASE_URL`. Never commit secrets in `.env`—store project secrets in `env_vars`.
