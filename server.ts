@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import express, { type Request } from 'express';
-import { createServer as createViteServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import { stopAllAgentSessions } from './server/agent/orchestrator';
 import { markInterruptedCheckpointsOnStartupAsync } from './server/agent/turnCheckpoint';
 import { formatEnvironmentStartupReport, validateEnvironmentConfig } from './server/config/envConfig';
@@ -280,7 +280,7 @@ async function startServer() {
   await ensureBuiltinSkillsSyncedAsync();
   const { port: PORT, host: HOST } = resolveServerListenOptions();
   const httpServer = http.createServer(app);
-  let viteServer: Awaited<ReturnType<typeof createViteServer>> | null = null;
+  let viteServer: ViteDevServer | null = null;
 
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(process.cwd(), 'dist');
@@ -292,6 +292,7 @@ async function startServer() {
     const disableHmr =
       process.env.ENABLE_HMR !== 'true' &&
       (process.env.DISABLE_HMR === 'true' || Boolean(process.env.APPLET_ID || process.env.K_SERVICE));
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,

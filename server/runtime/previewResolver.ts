@@ -72,7 +72,11 @@ export const BLOCKED_NODE_BUILTINS = new Set([
   'zlib',
 ]);
 
-const hostRequire = createRequire(import.meta.url);
+const hostRequire = createRequire(
+  typeof import.meta?.url === 'string' && import.meta.url
+    ? import.meta.url
+    : path.join(process.cwd(), 'package.json')
+);
 
 export function isInsideDir(target: string, root: string): boolean {
   return target === root || target.startsWith(root + path.sep);

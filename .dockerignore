@@ -3,6 +3,7 @@ dist
 data
 desktop
 desktop/bundled-skills
+desktop/bundled-server
 .env
 .env.*
 !.env.example

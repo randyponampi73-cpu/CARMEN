@@ -23,6 +23,14 @@ async function defaultHealthCheck(url: string): Promise<boolean> {
   }
 }
 
+export function resolveDefaultServerEntry(appRootDir: string): string {
+  const bundledServer = path.join(appRootDir, 'server.cjs');
+  if (fs.existsSync(bundledServer)) {
+    return bundledServer;
+  }
+  return path.join(appRootDir, 'server.ts');
+}
+
 export class DesktopLifecycleManager {
   private readonly cfg: DesktopConfig;
   private readonly pgManager: Pick<EmbeddedPostgresManager, 'start' | 'stop'>;
@@ -46,7 +54,7 @@ export class DesktopLifecycleManager {
     this.spawnFn = deps.spawnFn ?? defaultSpawn;
     this.healthCheckFn = deps.healthCheckFn ?? defaultHealthCheck;
     this.startupTimeoutMs = deps.startupTimeoutMs ?? 30_000;
-    this.serverEntry = deps.serverEntry ?? path.join(cfg.appRootDir, 'server.ts');
+    this.serverEntry = deps.serverEntry ?? resolveDefaultServerEntry(cfg.appRootDir);
     this.baseEnv = deps.baseEnv ?? process.env;
   }
 
@@ -58,15 +66,15 @@ export class DesktopLifecycleManager {
     return this.backendChild?.pid ?? null;
   }
 
-  private resolveBackendCommand(): { command: string; args: string[] } {
+  private resolveBackendCommand(): { command: string; args: string[]; useElectronAsNode: boolean } {
     if (this.serverEntry.endsWith('.js') || this.serverEntry.endsWith('.mjs') || this.serverEntry.endsWith('.cjs')) {
-      return { command: process.execPath, args: [this.serverEntry] };
+      return { command: process.execPath, args: [this.serverEntry], useElectronAsNode: true };
     }
     const localTsx = path.join(this.cfg.appRootDir, 'node_modules', '.bin', process.platform === 'win32' ? 'tsx.cmd' : 'tsx');
     if (fs.existsSync(localTsx)) {
-      return { command: localTsx, args: [this.serverEntry] };
+      return { command: localTsx, args: [this.serverEntry], useElectronAsNode: false };
     }
-    return { command: 'npx', args: ['tsx', this.serverEntry] };
+    return { command: 'npx', args: ['tsx', this.serverEntry], useElectronAsNode: false };
   }
 
   async start(): Promise<{ appUrl: string; dbMode: 'external' | 'embedded' }> {
@@ -77,12 +85,15 @@ export class DesktopLifecycleManager {
     const pgResult = await this.pgManager.start();
     const appUrl = buildLoopbackUrl(this.cfg.port);
     const backendEnv = buildDesktopBackendEnv(this.cfg, pgResult.databaseUrl, this.baseEnv);
-    const { command, args } = this.resolveBackendCommand();
+    const { command, args, useElectronAsNode } = this.resolveBackendCommand();
+    const childEnv: NodeJS.ProcessEnv = useElectronAsNode
+      ? { ...backendEnv, ELECTRON_RUN_AS_NODE: '1' }
+      : backendEnv;
 
     let exitInfo = '';
     const child = this.spawnFn(command, args, {
       cwd: this.cfg.appRootDir,
-      env: backendEnv,
+      env: childEnv,
       stdio: 'pipe',
     });
     this.backendChild = child;

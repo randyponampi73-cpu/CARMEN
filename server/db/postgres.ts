@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Pool as PgPool } from 'pg';
 import { tokenizeSqlForValidation, type SqlToken } from './sqlLexer';
 
 export interface PostgresPoolConfig {
@@ -1620,7 +1621,9 @@ export function getDatabaseDriverStatus(env: NodeJS.ProcessEnv = process.env): D
   const pgBouncerEnvNorm = (env.PGBOUNCER_ENABLED || '').trim().toLowerCase();
   const pgBouncerEnabled = parsedPool?.pgBouncer ?? (pgBouncerEnvNorm === '1' || pgBouncerEnvNorm === 'true');
 
-  const pgPackageInstalled = fs.existsSync(path.resolve(process.cwd(), 'node_modules/pg/package.json'));
+  const pgPackageInstalled =
+    typeof PgPool === 'function' ||
+    fs.existsSync(path.resolve(process.cwd(), 'node_modules/pg/package.json'));
   const compatibilityLayerReady = schemaReady && pgPackageInstalled;
   let tenantRoleConfigured: boolean;
   try {

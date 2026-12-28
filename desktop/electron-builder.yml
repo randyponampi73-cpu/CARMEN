@@ -13,20 +13,24 @@ extraResources:
     to: app/dist
     filter:
       - "**/*"
-  - from: ../server.ts
-    to: app/server.ts
-  - from: ../server
-    to: app/server
-    filter:
-      - "**/*"
-      - "!**/*.test.ts"
-  - from: ../shared
-    to: app/shared
-    filter:
-      - "**/*"
-      - "!**/*.test.ts"
+  - from: bundled-server/server.cjs
+    to: app/server.cjs
+  - from: ../server/db/postgres-schema.sql
+    to: app/server/db/postgres-schema.sql
   - from: ../package.json
     to: app/package.json
+  - from: ../node_modules/playwright-core
+    to: app/node_modules/playwright-core
+    filter:
+      - "**/*"
+  - from: ../node_modules/esbuild
+    to: app/node_modules/esbuild
+    filter:
+      - "**/*"
+  - from: ../node_modules/@esbuild
+    to: app/node_modules/@esbuild
+    filter:
+      - "**/*"
   - from: bundled-skills
     to: builtin-skills
     filter:

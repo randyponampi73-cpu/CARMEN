@@ -154,7 +154,7 @@ Hasil verifikasi terakhir pada devbox Linux (`2` putaran penuh berturut-turut ta
 | `desktop/` (`tsc --noEmit && tsc && tsx --test`) | 8/8 | 8/8 | 0 / 0 / 0 |
 | **Total** | **595/595** | **595/595** | **0 / 0 / 0** |
 
-Setelah penyelarasan overload `dialog.showOpenDialog` untuk Electron 35 pada `desktop/src/main.ts` dan `desktop/src/electron-types.d.ts`, pemeriksaan lanjutan `npm run typecheck`, `npm run lint`, serta typecheck, kompilasi, dan tes `desktop/` (8/8) kembali lulus dua putaran berturut-turut tanpa perubahan kode di antaranya. Packaging installer native (`.exe`, `.dmg`, `.AppImage`, `.deb`) dijalankan terpisah melalui runner OS native di `.github/workflows/desktop-release.yml`.
+Pembaruan lanjutan untuk **CARMEN Desktop** menambahkan bundle backend mandiri `desktop/bundled-server/server.cjs` (`npm run build:desktop-server`, dijalankan dengan `ELECTRON_RUN_AS_NODE=1`), penyertaan `playwright-core` dan `esbuild`, deteksi otomatis browser OS (Edge/Chrome/Brave/Chromium) ke `CHROMIUM_PATH`, deteksi `pg` terbundel, dan penanganan TLS loopback untuk PostgreSQL lokal. Smoke test terisolasi `server.cjs` (`16.3mb`) tanpa `express`/`pg`/`cookie-parser`/`tsx`/`vite` mengembalikan HTTP `200` pada `/api/health` dan `/`. Pemeriksaan lanjutan `npm run typecheck`, `npm run lint`, `desktop/` (`tsc --noEmit`, `tsc`, **10/10** tes), `envConfig.test.ts` (8/8), dan `postgres.test.ts` lulus dua putaran berturut-turut tanpa perubahan kode di antaranya. Packaging installer native (`.exe`, `.dmg`, `.AppImage`, `.deb`) dijalankan terpisah melalui runner OS native di `.github/workflows/desktop-release.yml`.
 
 ---
 

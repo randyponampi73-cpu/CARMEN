@@ -43,6 +43,9 @@ jobs:
       - name: Build web frontend bundle
         run: npm run build
 
+      - name: Build standalone desktop backend bundle
+        run: npm run build:desktop-server
+
       - name: Install desktop Electron dependencies
         working-directory: desktop
         run: npm install --no-audit --no-fund

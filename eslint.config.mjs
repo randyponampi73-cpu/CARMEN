@@ -13,6 +13,8 @@ export default tseslint.config(
       'desktop/dist/**',
       'desktop/release/**',
       'desktop/node_modules/**',
+      'desktop/bundled-server/**',
+      'desktop/bundled-skills/**',
     ],
   },
   js.configs.recommended,

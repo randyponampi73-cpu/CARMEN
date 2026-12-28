@@ -10,8 +10,10 @@ import {
   buildDesktopBackendEnv,
   buildDesktopConfig,
   buildLoopbackUrl,
+  getOsChromiumCandidates,
   pickFreeLoopbackPort,
   resolveDesktopBuiltinSkillsEnv,
+  resolveDesktopChromiumPath,
 } from '../src/config';
 import { EmbeddedPostgresManager } from '../src/embeddedPostgres';
 import {
@@ -20,7 +22,7 @@ import {
   registerDesktopIpcHandlers,
   validatePickedFolderPath,
 } from '../src/ipcHandlers';
-import { DesktopLifecycleManager } from '../src/lifecycle';
+import { DesktopLifecycleManager, resolveDefaultServerEntry } from '../src/lifecycle';
 import { DesktopSecretStore } from '../src/secretStore';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-desktop-test-'));
@@ -54,6 +56,13 @@ describe('CARMEN Desktop module', () => {
     assert.equal(env.CARMEN_ENABLE_DEMO, '0');
     assert.equal(env.CARMEN_TRUST_PROXY, '0');
     assert.equal(env.OLLAMA_BASE_URL, 'http://127.0.0.1:11434');
+    assert.equal(env.PGSSL_ALLOW_INSECURE_IN_PROD, '1');
+    const remoteEnv = buildDesktopBackendEnv(
+      cfg,
+      'postgresql://carmen:secret@db.example.com:5432/carmen?sslmode=disable',
+      {}
+    );
+    assert.equal(remoteEnv.PGSSL_ALLOW_INSECURE_IN_PROD, undefined);
     assert.throws(() => buildLoopbackUrl(0), /Port desktop tidak valid/);
   });
 
@@ -440,5 +449,137 @@ process.on('SIGTERM', () => server.close(() => process.exit(0)));
     });
     assert.equal(customEnv.CARMEN_BUILTIN_SKILLS_REPO_URL, customRepoUrl);
     assert.equal(customEnv.CARMEN_BUILTIN_SKILLS_REPO_BRANCH, 'release');
+  });
+
+  it('prefers server.cjs over server.ts automatically and passes ELECTRON_RUN_AS_NODE=1 to the child process', async () => {
+    const appDirWithTsOnly = path.join(tmpRoot, 'app-ts-only');
+    fs.mkdirSync(appDirWithTsOnly, { recursive: true });
+    assert.equal(resolveDefaultServerEntry(appDirWithTsOnly), path.join(appDirWithTsOnly, 'server.ts'));
+
+    const appDirWithCjs = path.join(tmpRoot, 'app-with-cjs');
+    fs.mkdirSync(appDirWithCjs, { recursive: true });
+    fs.writeFileSync(path.join(appDirWithCjs, 'server.ts'), '// dev fallback\n');
+    const cjsEntry = path.join(appDirWithCjs, 'server.cjs');
+    fs.writeFileSync(
+      cjsEntry,
+      `const http = require('http');
+const port = Number(process.env.PORT);
+const server = http.createServer((req, res) => {
+  if (req.url === '/api/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true,
+      electronRunAsNode: process.env.ELECTRON_RUN_AS_NODE || null,
+    }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+server.listen(port, '127.0.0.1');
+process.on('SIGTERM', () => server.close(() => process.exit(0)));
+`
+    );
+    assert.equal(resolveDefaultServerEntry(appDirWithCjs), cjsEntry);
+
+    const port = await pickFreeLoopbackPort();
+    const cfg = buildDesktopConfig({
+      userDataDir: path.join(tmpRoot, 'ud-cjs'),
+      appRootDir: appDirWithCjs,
+      port,
+      pgPort: await pickFreeLoopbackPort(),
+    });
+    const manager = new DesktopLifecycleManager(
+      cfg,
+      {
+        start: async () => ({
+          mode: 'external' as const,
+          databaseUrl: 'postgresql://u:p@127.0.0.1:5432/carmen',
+          port: null,
+          pgDataDir: cfg.pgDataDir,
+          startedByUs: false,
+        }),
+        stop: async () => true,
+      },
+      {
+        startupTimeoutMs: 10_000,
+        baseEnv: {},
+      }
+    );
+
+    try {
+      const started = await manager.start();
+      const body = await new Promise<string>((resolve, reject) => {
+        http.get(`${started.appUrl}/api/health`, (r) => {
+          let data = '';
+          r.on('data', (chunk) => { data += String(chunk); });
+          r.on('end', () => resolve(data));
+        }).on('error', reject);
+      });
+      const parsed = JSON.parse(body) as { ok: boolean; electronRunAsNode: string | null };
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.electronRunAsNode, '1');
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it('resolveDesktopChromiumPath respects override, detects OS browser candidates, and omits CHROMIUM_PATH safely when absent', () => {
+    const customChrome = '/custom/bin/my-chromium';
+    assert.equal(
+      resolveDesktopChromiumPath({ CHROMIUM_PATH: customChrome }, { platform: 'linux', existsSyncFn: () => false }),
+      customChrome
+    );
+
+    const winCandidates = getOsChromiumCandidates('win32', {
+      'ProgramFiles(x86)': 'C:\\PF86',
+      ProgramFiles: 'C:\\PF',
+      LOCALAPPDATA: 'C:\\Users\\Demo\\AppData\\Local',
+    });
+    assert.ok(winCandidates.some((c) => c.endsWith('msedge.exe')));
+    assert.ok(winCandidates.some((c) => c.endsWith('chrome.exe')));
+    assert.equal(
+      resolveDesktopChromiumPath(
+        { 'ProgramFiles(x86)': 'C:\\PF86', ProgramFiles: 'C:\\PF' },
+        { platform: 'win32', existsSyncFn: (p) => p === 'C:\\PF\\Google\\Chrome\\Application\\chrome.exe' }
+      ),
+      'C:\\PF\\Google\\Chrome\\Application\\chrome.exe'
+    );
+
+    const macEdge = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
+    assert.equal(
+      resolveDesktopChromiumPath({}, { platform: 'darwin', existsSyncFn: (p) => p === macEdge }),
+      macEdge
+    );
+
+    assert.equal(
+      resolveDesktopChromiumPath({}, { platform: 'linux', existsSyncFn: (p) => p === '/usr/bin/google-chrome' }),
+      '/usr/bin/google-chrome'
+    );
+
+    assert.equal(
+      resolveDesktopChromiumPath({}, { platform: 'linux', existsSyncFn: () => false }),
+      null
+    );
+
+    const cfg = buildDesktopConfig({
+      userDataDir: path.join(tmpRoot, 'ud-chrome'),
+      appRootDir: tmpRoot,
+      port: 34570,
+      pgPort: 54570,
+    });
+    const envWithExplicit = buildDesktopBackendEnv(cfg, 'postgresql://u:p@127.0.0.1:5432/carmen', {
+      CHROMIUM_PATH: customChrome,
+    });
+    assert.equal(envWithExplicit.CHROMIUM_PATH, customChrome);
+    const envWithBlank = buildDesktopBackendEnv(cfg, 'postgresql://u:p@127.0.0.1:5432/carmen', {
+      CHROMIUM_PATH: '   ',
+    });
+    const expectedDetected = resolveDesktopChromiumPath({});
+    if (expectedDetected) {
+      assert.equal(envWithBlank.CHROMIUM_PATH, expectedDetected);
+    } else {
+      assert.equal(envWithBlank.CHROMIUM_PATH, undefined);
+    }
   });
 });

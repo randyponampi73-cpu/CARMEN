@@ -106,6 +106,24 @@ Set `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` only if you point `CARMEN_BUILTIN_SKILLS_R
 
 ---
 
+## CARMEN Desktop (No Docker Required)
+
+For single-user local usage without Docker, CARMEN provides an Electron desktop wrapper in [`desktop/`](desktop/package.json). Release installers bundle:
+
+- A standalone `server.cjs` backend (built with `esbuild` via `npm run build:desktop-server`), executed using Electron's built-in Node runtime (`ELECTRON_RUN_AS_NODE=1`) without requiring `npx tsx`.
+- `playwright-core` (JS client only, no bundled 300 MB Chromium binary) plus `esbuild` for preview and backend project builds, paired with automatic detection of existing OS Chromium browsers (Edge, Chrome, Brave, or Chromium) via `CHROMIUM_PATH`.
+- Offline `CARMEN-skills` copied into `resources/builtin-skills` during CI builds.
+
+Host prerequisites still required on the user's machine:
+
+- **PostgreSQL 16+** installed locally (`initdb`, `pg_ctl`, `postgres`) for the local cluster under `<userData>/postgres-data`, or an external connection string in `CARMEN_DESKTOP_DATABASE_URL` / `DATABASE_URL`.
+- **Node.js and Git** on the OS so projects created by the agent can run installs, builds, tests, and Git commands.
+- **An installed Chromium-based browser** (Edge, Chrome, Brave, or Chromium) if you want automated visual checks (`verify_browser`).
+
+See [docs/DESKTOP.md](docs/DESKTOP.md) for development, testing, and installer workflow details.
+
+---
+
 ## Daily Operations
 
 | Action | Linux / macOS | Windows (PowerShell) |
