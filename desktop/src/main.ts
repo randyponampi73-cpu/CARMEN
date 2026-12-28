@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, type OpenDialogOptions } from 'electron';
 import { buildDesktopConfig, pickFreeLoopbackPort } from './config.js';
 import { EmbeddedPostgresManager } from './embeddedPostgres.js';
 import { buildSecureBrowserWindowOptions, registerDesktopIpcHandlers } from './ipcHandlers.js';
@@ -62,11 +62,16 @@ async function createDesktopApp(): Promise<void> {
 
   unregisterIpc = registerDesktopIpcHandlers({
     ipcMain,
-    openDialog: () =>
-      dialog.showOpenDialog(mainWindow, {
+    openDialog: () => {
+      const options: OpenDialogOptions = {
         title: 'Pilih Folder Proyek Lokal',
         properties: ['openDirectory'],
-      }),
+      };
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        return dialog.showOpenDialog(mainWindow, options);
+      }
+      return dialog.showOpenDialog(options);
+    },
     secretStore,
   });
 

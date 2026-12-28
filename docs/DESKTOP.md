@@ -92,9 +92,11 @@ Installer native Windows (`.exe`) dan macOS (`.dmg`) perlu dibangun pada runner 
 
 ## Status Pengujian dan Batasan Saat Ini
 
-Pengujian di devbox Linux dijalankan dua kali berturut-turut dan lulus seluruhnya: `tsc --noEmit`, kompilasi `desktop/tsconfig.json`, serta 8/8 pengujian di `desktop/tests/desktop.test.ts` (konfigurasi loopback, `DesktopSecretStore`, hardening `BrowserWindow` dan IPC Open Folder, `EmbeddedPostgresManager` mode override/missing-binary/mock lifecycle, `DesktopLifecycleManager` HTTP spawn/health/crash/shutdown, serta 3 skenario resolusi `CARMEN-skills` termasuk propagasi env ke child process).
+Pengujian di devbox Linux dijalankan dua kali berturut-turut dan lulus seluruhnya: `npm run typecheck`, `npm run lint`, `tsc -p desktop/tsconfig.json --noEmit`, kompilasi `desktop/tsconfig.json`, serta 8/8 pengujian di `desktop/tests/desktop.test.ts` (konfigurasi loopback, `DesktopSecretStore`, hardening `BrowserWindow` dan IPC Open Folder, `EmbeddedPostgresManager` mode override/missing-binary/mock lifecycle, `DesktopLifecycleManager` HTTP spawn/health/crash/shutdown, serta 3 skenario resolusi `CARMEN-skills` termasuk propagasi env ke child process).
+
+Pemanggilan `dialog.showOpenDialog` di `desktop/src/main.ts` dan deklarasi `Dialog.showOpenDialog` di `desktop/src/electron-types.d.ts` sudah disesuaikan dengan dua overload asli Electron 35 (`(window: BrowserWindow, options)` dan `(options)`, tanpa `| null`) agar tidak gagal saat `typecheck` di CI lintas OS.
 
 Dua hal belum dijalankan langsung di devbox ini:
 
 1. Binary PostgreSQL sistem (`initdb`, `pg_ctl`, `postgres`) tidak tersedia pada `PATH` devbox, sehingga alur binary lokal diuji lewat mock (sementara pengujian PostgreSQL 16 nyata tetap berjalan di container Docker pada `npm run test:postgres`).
-2. Step clone `desktop/bundled-skills` dan packaging installer `.exe`/`.dmg`/`.AppImage`/`.deb` tidak dieksekusi di devbox dan ditangani oleh runner native pada `.github/workflows/desktop-release.yml`.
+2. Step clone `desktop/bundled-skills` dan packaging installer `.exe`/`.dmg`/`.AppImage`/`.deb` tidak dieksekusi di devbox; status lulus installer native ditentukan oleh eksekusi runner `ubuntu-24.04`, `windows-latest`, dan `macos-15` pada `.github/workflows/desktop-release.yml`.

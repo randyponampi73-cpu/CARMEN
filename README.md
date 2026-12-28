@@ -154,6 +154,8 @@ Hasil verifikasi terakhir pada devbox Linux (`2` putaran penuh berturut-turut ta
 | `desktop/` (`tsc --noEmit && tsc && tsx --test`) | 8/8 | 8/8 | 0 / 0 / 0 |
 | **Total** | **595/595** | **595/595** | **0 / 0 / 0** |
 
+Setelah penyelarasan overload `dialog.showOpenDialog` untuk Electron 35 pada `desktop/src/main.ts` dan `desktop/src/electron-types.d.ts`, pemeriksaan lanjutan `npm run typecheck`, `npm run lint`, serta typecheck, kompilasi, dan tes `desktop/` (8/8) kembali lulus dua putaran berturut-turut tanpa perubahan kode di antaranya. Packaging installer native (`.exe`, `.dmg`, `.AppImage`, `.deb`) dijalankan terpisah melalui runner OS native di `.github/workflows/desktop-release.yml`.
+
 ---
 
 ## Benchmark Fase 8 (Model Asli)

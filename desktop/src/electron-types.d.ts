@@ -83,8 +83,11 @@ declare module 'electron' {
 
   export interface Dialog {
     showOpenDialog(
-      window?: BrowserWindow | null,
-      options?: OpenDialogOptions
+      window: BrowserWindow,
+      options: OpenDialogOptions
+    ): Promise<OpenDialogReturnValue>;
+    showOpenDialog(
+      options: OpenDialogOptions
     ): Promise<OpenDialogReturnValue>;
     showErrorBox(title: string, content: string): void;
   }
