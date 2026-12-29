@@ -83,53 +83,61 @@ export class DesktopLifecycleManager {
     fs.mkdirSync(this.cfg.dataDir, { recursive: true });
 
     const pgResult = await this.pgManager.start();
-    const appUrl = buildLoopbackUrl(this.cfg.port);
-    const backendEnv = buildDesktopBackendEnv(this.cfg, pgResult.databaseUrl, this.baseEnv);
-    const { command, args, useElectronAsNode } = this.resolveBackendCommand();
-    const childEnv: NodeJS.ProcessEnv = useElectronAsNode
-      ? { ...backendEnv, ELECTRON_RUN_AS_NODE: '1' }
-      : backendEnv;
 
-    let exitInfo = '';
-    const child = this.spawnFn(command, args, {
-      cwd: this.cfg.appRootDir,
-      env: childEnv,
-      stdio: 'pipe',
-    });
-    this.backendChild = child;
+    try {
+      const appUrl = buildLoopbackUrl(this.cfg.port);
+      const backendEnv = buildDesktopBackendEnv(this.cfg, pgResult.databaseUrl, this.baseEnv);
+      const { command, args, useElectronAsNode } = this.resolveBackendCommand();
+      const childEnv: NodeJS.ProcessEnv = useElectronAsNode
+        ? { ...backendEnv, ELECTRON_RUN_AS_NODE: '1' }
+        : backendEnv;
 
-    let stderrBuf = '';
-    child.stderr?.on('data', (chunk) => {
-      stderrBuf = `${stderrBuf}${String(chunk)}`.slice(-4000);
-    });
-    child.once('exit', (code, signal) => {
-      this.backendExitedEarly = true;
-      exitInfo = `code=${code ?? 'null'} signal=${signal ?? 'null'}`;
-      this.backendChild = null;
-    });
+      let exitInfo = '';
+      const child = this.spawnFn(command, args, {
+        cwd: this.cfg.appRootDir,
+        env: childEnv,
+        stdio: 'pipe',
+      });
+      this.backendChild = child;
 
-    const deadline = Date.now() + this.startupTimeoutMs;
-    while (Date.now() < deadline) {
-      if (this.shuttingDown) {
-        await this.stop();
-        throw new Error('Startup CARMEN Desktop dibatalkan.');
+      let stderrBuf = '';
+      child.stderr?.on('data', (chunk) => {
+        stderrBuf = `${stderrBuf}${String(chunk)}`.slice(-4000);
+      });
+      child.once('error', (spawnErr) => {
+        this.backendExitedEarly = true;
+        exitInfo = `error=${spawnErr.message}`;
+        this.backendChild = null;
+      });
+      child.once('exit', (code, signal) => {
+        this.backendExitedEarly = true;
+        exitInfo = `code=${code ?? 'null'} signal=${signal ?? 'null'}`;
+        this.backendChild = null;
+      });
+
+      const deadline = Date.now() + this.startupTimeoutMs;
+      while (Date.now() < deadline) {
+        if (this.shuttingDown) {
+          throw new Error('Startup CARMEN Desktop dibatalkan.');
+        }
+        if (this.backendExitedEarly) {
+          throw new Error(
+            `Backend lokal CARMEN berhenti terlalu cepat (${exitInfo}). ${stderrBuf.trim()}`.trim()
+          );
+        }
+        const healthy = await this.healthCheckFn(appUrl);
+        if (healthy) {
+          this.appUrl = appUrl;
+          return { appUrl, dbMode: pgResult.mode };
+        }
+        await new Promise((r) => setTimeout(r, 150));
       }
-      if (this.backendExitedEarly) {
-        await this.pgManager.stop().catch(() => {});
-        throw new Error(
-          `Backend lokal CARMEN berhenti terlalu cepat (${exitInfo}). ${stderrBuf.trim()}`.trim()
-        );
-      }
-      const healthy = await this.healthCheckFn(appUrl);
-      if (healthy) {
-        this.appUrl = appUrl;
-        return { appUrl, dbMode: pgResult.mode };
-      }
-      await new Promise((r) => setTimeout(r, 150));
+
+      throw new Error(`Timeout menunggu backend lokal CARMEN siap di ${appUrl}/api/health.`);
+    } catch (err) {
+      await this.stop().catch(() => {});
+      throw err;
     }
-
-    await this.stop();
-    throw new Error(`Timeout menunggu backend lokal CARMEN siap di ${appUrl}/api/health.`);
   }
 
   async stop(): Promise<void> {

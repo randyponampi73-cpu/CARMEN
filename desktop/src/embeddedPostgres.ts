@@ -125,6 +125,21 @@ export function buildEmbeddedPostgresOptions(
   return `-h 127.0.0.1 -p ${port} -k "${socketDir}"`;
 }
 
+export function ensureLoopbackTrustPgHba(
+  dataDir: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const lines = ['# CARMEN Desktop local embedded PostgreSQL (loopback-only)'];
+  if (platform !== 'win32') {
+    lines.push('local   all             all                                     trust');
+  }
+  lines.push('host    all             all             127.0.0.1/32            trust');
+  lines.push('host    all             all             ::1/128                 trust');
+  const hbaPath = path.join(dataDir, 'pg_hba.conf');
+  fs.writeFileSync(hbaPath, `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  return hbaPath;
+}
+
 function readLogTail(logFile: string, maxLines = 20): string {
   try {
     if (!fs.existsSync(logFile)) return '';
@@ -199,93 +214,80 @@ export class EmbeddedPostgresManager {
     const dataDir = path.resolve(this.opts.pgDataDir);
     fs.mkdirSync(dataDir, { recursive: true });
     const logFile = path.join(path.dirname(dataDir), 'embedded-postgres.log');
-    const pwFile = path.join(path.dirname(dataDir), '.pg-desktop-pw.tmp');
+    const platform = this.opts.platform ?? process.platform;
 
-    try {
-      const pgVersionFile = path.join(dataDir, 'PG_VERSION');
-      if (!fs.existsSync(pgVersionFile)) {
-        fs.writeFileSync(pwFile, `${this.password}\n`, { encoding: 'utf8', mode: 0o600 });
-        const initRes = this.spawnSyncFn(bins.initdb, [
-          '-D',
-          dataDir,
-          '-U',
-          this.dbUser,
-          '--pwfile',
-          pwFile,
-          '--auth=scram-sha-256',
-          '--encoding=UTF8',
-          '--locale=C',
-        ], { timeout: 60_000 });
-        if (initRes.error || initRes.status !== 0) {
-          throw new Error(
-            `Gagal menginisialisasi klaster PostgreSQL lokal: ${initRes.stderr || initRes.error?.message || `exit ${initRes.status}`}`
-          );
-        }
-      }
-
-      const pidFile = path.join(dataDir, 'postmaster.pid');
-      if (fs.existsSync(pidFile)) {
-        const statusRes = this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, 'status'], {
-          timeout: 5_000,
-          stdio: 'ignore',
-        });
-        if (!statusRes.error && statusRes.status === 0) {
-          this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'fast', 'stop'], {
-            timeout: 10_000,
-            stdio: 'ignore',
-          });
-        } else {
-          try {
-            fs.unlinkSync(pidFile);
-          } catch {
-            // Best-effort stale PID cleanup
-          }
-        }
-      }
-
-      const pgOpts = buildEmbeddedPostgresOptions(this.opts.port, dataDir, this.opts.platform ?? process.platform);
-      const startRes = this.spawnSyncFn(
-        bins.pgCtl,
-        ['-D', dataDir, '-l', logFile, '-o', pgOpts, '-w', 'start'],
-        { timeout: 30_000, stdio: 'ignore' }
+    const pgVersionFile = path.join(dataDir, 'PG_VERSION');
+    if (!fs.existsSync(pgVersionFile)) {
+      const initRes = this.spawnSyncFn(
+        bins.initdb,
+        ['-D', dataDir, '-U', this.dbUser, '--auth=trust', '--encoding=UTF8', '--locale=C'],
+        { timeout: 60_000 }
       );
-      if (startRes.error || startRes.status !== 0) {
-        const detail = startRes.stderr || startRes.error?.message || `exit ${startRes.status}`;
-        const logTail = readLogTail(logFile, 20);
+      if (initRes.error || initRes.status !== 0) {
         throw new Error(
-          `Gagal menjalankan PostgreSQL lokal: ${detail}${logTail ? `\nLog PostgreSQL:\n${logTail}` : ''}`
+          `Gagal menginisialisasi klaster PostgreSQL lokal: ${initRes.stderr || initRes.error?.message || `exit ${initRes.status}`}`
         );
       }
+    }
 
-      const probe = this.opts.readinessProbeFn ?? ((p: number) => defaultWaitForTcpPort(p));
-      const ready = await probe(this.opts.port);
-      if (!ready) {
-        this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'immediate', 'stop'], {
+    const pidFile = path.join(dataDir, 'postmaster.pid');
+    if (fs.existsSync(pidFile)) {
+      const statusRes = this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, 'status'], {
+        timeout: 5_000,
+        stdio: 'ignore',
+      });
+      if (!statusRes.error && statusRes.status === 0) {
+        this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'fast', 'stop'], {
           timeout: 10_000,
           stdio: 'ignore',
         });
-        const logTail = readLogTail(logFile, 20);
-        throw new Error(
-          `Timeout menunggu PostgreSQL lokal siap pada 127.0.0.1:${this.opts.port}.${logTail ? `\nLog PostgreSQL:\n${logTail}` : ''}`
-        );
-      }
-
-      this.activeBinaries = bins;
-      this.running = true;
-      return {
-        mode: 'embedded',
-        databaseUrl: this.getConnectionUrl(),
-        port: this.opts.port,
-        pgDataDir: dataDir,
-        startedByUs: true,
-      };
-    } finally {
-      try {
-        if (fs.existsSync(pwFile)) fs.unlinkSync(pwFile);
-      } catch {
-        // Best-effort cleanup of temp password file
+      } else {
+        try {
+          fs.unlinkSync(pidFile);
+        } catch {
+          // Best-effort stale PID cleanup
+        }
       }
     }
+
+    ensureLoopbackTrustPgHba(dataDir, platform);
+
+    const pgOpts = buildEmbeddedPostgresOptions(this.opts.port, dataDir, platform);
+    const startRes = this.spawnSyncFn(
+      bins.pgCtl,
+      ['-D', dataDir, '-l', logFile, '-o', pgOpts, '-w', 'start'],
+      { timeout: 30_000, stdio: 'ignore' }
+    );
+    if (startRes.error || startRes.status !== 0) {
+      const detail = startRes.stderr || startRes.error?.message || `exit ${startRes.status}`;
+      const logTail = readLogTail(logFile, 20);
+      throw new Error(
+        `Gagal menjalankan PostgreSQL lokal: ${detail}${logTail ? `\nLog PostgreSQL:\n${logTail}` : ''}`
+      );
+    }
+
+    const probe = this.opts.readinessProbeFn ?? ((p: number) => defaultWaitForTcpPort(p));
+    const ready = await probe(this.opts.port);
+    if (!ready) {
+      this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'immediate', 'stop'], {
+        timeout: 10_000,
+        stdio: 'ignore',
+      });
+      const logTail = readLogTail(logFile, 20);
+      throw new Error(
+        `Timeout menunggu PostgreSQL lokal siap pada 127.0.0.1:${this.opts.port}.${logTail ? `\nLog PostgreSQL:\n${logTail}` : ''}`
+      );
+    }
+
+    this.activeBinaries = bins;
+    this.running = true;
+    return {
+      mode: 'embedded',
+      databaseUrl: this.getConnectionUrl(),
+      port: this.opts.port,
+      pgDataDir: dataDir,
+      startedByUs: true,
+    };
   }
 
   async stop(): Promise<boolean> {

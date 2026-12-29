@@ -15,7 +15,11 @@ import {
   resolveDesktopBuiltinSkillsEnv,
   resolveDesktopChromiumPath,
 } from '../src/config';
-import { EmbeddedPostgresManager, buildEmbeddedPostgresOptions } from '../src/embeddedPostgres';
+import {
+  EmbeddedPostgresManager,
+  buildEmbeddedPostgresOptions,
+  ensureLoopbackTrustPgHba,
+} from '../src/embeddedPostgres';
 import {
   DESKTOP_IPC_CHANNELS,
   buildSecureBrowserWindowOptions,
@@ -209,14 +213,69 @@ describe('CARMEN Desktop module', () => {
     assert.equal(started.startedByUs, true);
     assert.equal(started.databaseUrl, 'postgresql://carmen:mock-desktop-pg-pass@127.0.0.1:55434/postgres?sslmode=disable');
     assert.equal(mockPg.isRunning(), true);
-    assert.equal(calls.some((c) => c.startsWith('initdb')), true);
+    const initCall = calls.find((c) => c.startsWith('initdb'));
+    assert.ok(initCall, 'initdb must be invoked for a fresh data directory');
+    assert.ok(initCall.includes('--auth=trust'), 'initdb must use --auth=trust for loopback embedded PG');
+    assert.equal(initCall.includes('--pwfile'), false, 'initdb must not use --pwfile');
+    const hbaContent = fs.readFileSync(path.join(mockPgData, 'pg_hba.conf'), 'utf8');
+    assert.ok(hbaContent.includes('127.0.0.1/32') && hbaContent.includes('trust'));
+    assert.ok(hbaContent.includes('::1/128') && hbaContent.includes('trust'));
+    assert.equal(hbaContent.includes('0.0.0.0/0'), false);
+    assert.equal(hbaContent.includes('scram-sha-256'), false);
     const startIdx = calls.findIndex((c) => c.includes('-w start'));
     assert.ok(startIdx >= 0, 'pg_ctl start must include -w flag');
     assert.equal(callOptions[startIdx].stdio, 'ignore', 'pg_ctl start must use stdio: ignore');
-    assert.equal(fs.existsSync(path.join(tmpRoot, '.pg-desktop-pw.tmp')), false, 'Temp pw file must be removed');
+    assert.equal(fs.existsSync(path.join(tmpRoot, '.pg-desktop-pw.tmp')), false, 'Temp pw file must not be created');
     assert.equal(await mockPg.stop(), true);
     assert.equal(mockPg.isRunning(), false);
     assert.equal(calls.some((c) => c.includes('stop')), true);
+
+    // Direct ensureLoopbackTrustPgHba checks for POSIX vs Windows
+    const posixHbaDir = path.join(tmpRoot, 'hba-posix');
+    const winHbaDir = path.join(tmpRoot, 'hba-win');
+    fs.mkdirSync(posixHbaDir, { recursive: true });
+    fs.mkdirSync(winHbaDir, { recursive: true });
+    const posixHbaPath = ensureLoopbackTrustPgHba(posixHbaDir, 'linux');
+    const posixHba = fs.readFileSync(posixHbaPath, 'utf8');
+    assert.match(posixHba, /^local\s+all\s+all\s+trust$/m);
+    assert.match(posixHba, /^host\s+all\s+all\s+127\.0\.0\.1\/32\s+trust$/m);
+    assert.match(posixHba, /^host\s+all\s+all\s+::1\/128\s+trust$/m);
+    assert.equal(posixHba.includes('0.0.0.0/0'), false);
+
+    const winHbaPath = ensureLoopbackTrustPgHba(winHbaDir, 'win32');
+    const winHba = fs.readFileSync(winHbaPath, 'utf8');
+    assert.equal(winHba.includes('local   all'), false);
+    assert.match(winHba, /^host\s+all\s+all\s+127\.0\.0\.1\/32\s+trust$/m);
+    assert.match(winHba, /^host\s+all\s+all\s+::1\/128\s+trust$/m);
+    assert.equal(winHba.includes('0.0.0.0/0'), false);
+
+    // Existing cluster with legacy scram-sha-256 pg_hba.conf is auto-healed before pg_ctl start
+    const legacyDir = path.join(tmpRoot, 'pg-legacy');
+    const legacyDataDir = path.join(legacyDir, 'postgres-data');
+    fs.mkdirSync(legacyDataDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyDataDir, 'PG_VERSION'), '16\n');
+    const legacyHbaPath = path.join(legacyDataDir, 'pg_hba.conf');
+    fs.writeFileSync(legacyHbaPath, 'host all all 127.0.0.1/32 scram-sha-256\n');
+    const legacyCalls: string[] = [];
+    const legacyPg = new EmbeddedPostgresManager({
+      pgDataDir: legacyDataDir,
+      port: 55436,
+      platform: 'win32',
+      findBinariesFn: () => ({ initdb: 'initdb', pgCtl: 'pg_ctl', postgres: 'postgres' }),
+      readinessProbeFn: async () => true,
+      spawnSyncFn: (cmd, args) => {
+        legacyCalls.push(`${path.basename(cmd)} ${args.join(' ')}`);
+        return { status: 0, stdout: 'ok', stderr: '' };
+      },
+    });
+    await legacyPg.start();
+    assert.equal(legacyCalls.some((c) => c.startsWith('initdb')), false, 'Existing cluster must skip initdb');
+    const healedHba = fs.readFileSync(legacyHbaPath, 'utf8');
+    assert.equal(healedHba.includes('scram-sha-256'), false, 'Legacy scram-sha-256 rule must be replaced');
+    assert.match(healedHba, /^host\s+all\s+all\s+127\.0\.0\.1\/32\s+trust$/m);
+    assert.match(healedHba, /^host\s+all\s+all\s+::1\/128\s+trust$/m);
+    assert.equal(healedHba.includes('local   all'), false);
+    await legacyPg.stop();
 
     // Stale postmaster.pid cleanup and embedded-postgres.log tail on start failure
     const staleDir = path.join(tmpRoot, 'pg-stale');
@@ -318,6 +377,33 @@ process.on('SIGTERM', () => server.close(() => process.exit(0)));
     );
     await assert.rejects(() => crashManager.start(), /berhenti terlalu cepat.*boom/i);
     assert.equal(pgStopped, 2, 'Crash must also trigger pgManager.stop() cleanup');
+
+    // Timeout failure stops backend child and cleans up PostgreSQL
+    const hangScript = path.join(tmpRoot, 'hang-server.js');
+    fs.writeFileSync(hangScript, `setInterval(() => {}, 1000);\n`);
+    const timeoutManager = new DesktopLifecycleManager(
+      { ...cfg, port: await pickFreeLoopbackPort() },
+      fakePg,
+      { serverEntry: hangScript, startupTimeoutMs: 400 }
+    );
+    await assert.rejects(() => timeoutManager.start(), /Timeout/i);
+    assert.equal(pgStopped, 3, 'Timeout must trigger pgManager.stop() cleanup once');
+    assert.equal(timeoutManager.getBackendPid(), null, 'Timeout must stop backend child');
+
+    // Synchronous spawn error still cleans up PostgreSQL
+    const spawnErrManager = new DesktopLifecycleManager(
+      { ...cfg, port: await pickFreeLoopbackPort() },
+      fakePg,
+      {
+        serverEntry: serverScript,
+        startupTimeoutMs: 1_000,
+        spawnFn: (() => {
+          throw new Error('synthetic spawn failure');
+        }) as unknown as NonNullable<ConstructorParameters<typeof DesktopLifecycleManager>[2]>['spawnFn'],
+      }
+    );
+    await assert.rejects(() => spawnErrManager.start(), /synthetic spawn failure/i);
+    assert.equal(pgStopped, 4, 'Spawn error must trigger pgManager.stop() cleanup once');
   });
 
   it('respects explicit CARMEN_BUILTIN_SKILLS_DIR override even when packaged bundled skills exist', () => {
