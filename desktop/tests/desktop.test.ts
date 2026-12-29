@@ -28,7 +28,7 @@ import { DesktopSecretStore } from '../src/secretStore';
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-desktop-test-'));
 
 after(() => {
-  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe('CARMEN Desktop module', () => {
@@ -150,26 +150,12 @@ describe('CARMEN Desktop module', () => {
     assert.equal(await extPg.stop(), false);
 
     // Missing binaries fail closed with clear message
-    const emptyBinDir = path.join(tmpRoot, 'empty-bin');
-    fs.mkdirSync(emptyBinDir, { recursive: true });
-    const origPath = process.env.PATH;
-    if (
-      !fs.existsSync('/usr/lib/postgresql/16/bin/initdb') &&
-      !fs.existsSync('/usr/lib/postgresql/17/bin/initdb') &&
-      !fs.existsSync('/usr/lib/postgresql/15/bin/initdb')
-    ) {
-      process.env.PATH = emptyBinDir;
-      try {
-        const missingPg = new EmbeddedPostgresManager({
-          pgDataDir: path.join(tmpRoot, 'pg-missing'),
-          port: 55433,
-          binarySearchDirs: [emptyBinDir],
-        });
-        await assert.rejects(() => missingPg.start(), /tidak ditemukan|DATABASE_URL/i);
-      } finally {
-        process.env.PATH = origPath;
-      }
-    }
+    const missingPg = new EmbeddedPostgresManager({
+      pgDataDir: path.join(tmpRoot, 'pg-missing'),
+      port: 55433,
+      findBinariesFn: () => null,
+    });
+    await assert.rejects(() => missingPg.start(), /tidak ditemukan|DATABASE_URL/i);
 
     // Mocked binaries verify initdb + pg_ctl start + stop lifecycle
     const mockBinDir = path.join(tmpRoot, 'mock-pg-bin');

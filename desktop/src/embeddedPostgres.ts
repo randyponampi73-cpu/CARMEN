@@ -24,6 +24,7 @@ export interface EmbeddedPostgresOptions {
   dbName?: string;
   dbUser?: string;
   binarySearchDirs?: string[];
+  findBinariesFn?: () => PostgresBinaries | null;
   spawnSyncFn?: SpawnSyncFn;
   readinessProbeFn?: (port: number) => Promise<boolean>;
 }
@@ -158,7 +159,9 @@ export class EmbeddedPostgresManager {
       };
     }
 
-    const bins = findPostgresBinaries(this.opts.binarySearchDirs);
+    const bins = this.opts.findBinariesFn
+      ? this.opts.findBinariesFn()
+      : findPostgresBinaries(this.opts.binarySearchDirs);
     if (!bins) {
       throw new Error(
         'PostgreSQL lokal (initdb, pg_ctl, postgres) tidak ditemukan di sistem. ' +
