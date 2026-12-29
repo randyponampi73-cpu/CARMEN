@@ -5,15 +5,15 @@ import {
   Edit3,
   FolderOpen,
   GitBranch,
-  Globe,
   Loader2,
+  MoreHorizontal,
   Plus,
   Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { COPY, formatDateTime } from '../i18n';
 import { api } from '../lib/api';
 import type { Locale, ProjectSummary } from '../types';
@@ -29,10 +29,20 @@ interface ProjectsViewProps {
   onImportWarning?: (warning: string) => void;
 }
 
-export function ProjectsView({ locale, projects, loading, desktopMode = false, onRefresh, onOpenProject, onImportWarning }: ProjectsViewProps) {
+export function ProjectsView({
+  locale,
+  projects,
+  loading,
+  desktopMode = false,
+  onRefresh,
+  onOpenProject,
+  onImportWarning,
+}: ProjectsViewProps) {
   const t = COPY[locale];
+  const isId = locale === 'id';
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'archived'>('all');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
@@ -61,6 +71,27 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
   const createTitleId = useId();
   const ghImportTitleId = useId();
   const localFolderTitleId = useId();
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-project-menu-root]')) {
+        setOpenMenuId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuId(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openMenuId]);
 
   const activeProjectsCount = useMemo(() => projects.filter((p) => !p.archived).length, [projects]);
   const archivedProjectsCount = useMemo(() => projects.filter((p) => p.archived).length, [projects]);
@@ -273,12 +304,12 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
   }
 
   return (
-    <main className="flex-1 overflow-y-auto px-4 sm:px-8 pt-5 pb-24 sm:py-8">
-      <div className="mx-auto max-w-[1160px] space-y-5 carmen-fade-in">
+    <main className="flex-1 overflow-y-auto px-4 sm:px-8 pt-6 pb-24 sm:py-8">
+      <div className="mx-auto max-w-[1200px] space-y-5 carmen-fade-in">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-[20px] font-semibold text-[var(--text)]">{t.projectsTitle}</h1>
-            <p className="text-[13px] text-[var(--text-muted)] tabular-nums">
+          <div className="min-w-0">
+            <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text)]">{t.projectsTitle}</h1>
+            <p className="text-[12.5px] text-[var(--text-muted)] tabular-nums mt-0.5">
               {filter === 'archived'
                 ? `${archivedProjectsCount} ${t.archivedProjectsCount}`
                 : `${activeProjectsCount} ${t.savedProjectsCount}`}
@@ -292,22 +323,22 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
                 setGhImportError(null);
                 setGithubImportOpen(true);
               }}
-              className="h-10 sm:h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="h-9 px-3 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             >
-              <GitBranch className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>{locale === 'id' ? 'Impor GitHub' : 'Import GitHub'}</span>
+              <GitBranch className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <span>{isId ? 'Impor GitHub' : 'Import GitHub'}</span>
             </button>
             {desktopMode && (
               <button
                 type="button"
                 disabled={busyId === 'open-local'}
                 onClick={() => void handleOpenLocalFolderClick()}
-                className="h-10 sm:h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                className="h-9 px-3 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer transition-colors"
               >
                 {busyId === 'open-local' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />
                 ) : (
-                  <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.6} />
                 )}
                 <span>{t.openLocalFolder}</span>
               </button>
@@ -316,12 +347,12 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
               type="button"
               onClick={() => zipInputRef.current?.click()}
               disabled={busyId === 'import'}
-              className="h-10 sm:h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
+              className="h-9 px-3 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer transition-colors"
             >
               {busyId === 'import' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />
               ) : (
-                <Upload className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <Upload className="w-3.5 h-3.5" strokeWidth={1.6} />
               )}
               <span>{t.importZip}</span>
             </button>
@@ -332,20 +363,20 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
                 setNewName('');
                 setCreateOpen(true);
               }}
-              className="h-10 sm:h-8 px-3.5 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-[var(--shadow-xs)]"
+              className="h-9 px-3.5 rounded-[7px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-[var(--shadow-xs)] transition-colors"
             >
-              <Plus className="w-4 h-4" strokeWidth={1.5} />
+              <Plus className="w-4 h-4" strokeWidth={1.8} />
               <span>{t.newProject}</span>
             </button>
           </div>
         </div>
 
-        {/* Search & segmented filter bar */}
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
-          <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-[360px]">
+        {/* Full-width search & compact filter toggle */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <div className="relative flex-1 min-w-0">
             <Search
               className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              strokeWidth={1.5}
+              strokeWidth={1.6}
             />
             <input
               type="search"
@@ -353,14 +384,14 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
               onChange={(e) => setSearch(e.target.value)}
               placeholder={t.searchProjects}
               aria-label={t.searchProjects}
-              className="w-full h-10 sm:h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] pl-9 pr-3 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+              className="w-full h-9 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] pl-9 pr-3 text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
             />
           </div>
 
           <div
             role="group"
             aria-label={t.filterProjectsAria}
-            className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-0.5 overflow-x-auto no-scrollbar max-w-full"
+            className="inline-flex items-center gap-1 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-0.5 self-start sm:self-auto shrink-0"
           >
             {(
               [
@@ -373,7 +404,7 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
                 type="button"
                 aria-pressed={filter === id}
                 onClick={() => setFilter(id)}
-                className={`h-8 sm:h-8 px-2.5 rounded-[5px] text-[12px] font-medium whitespace-nowrap cursor-pointer ${
+                className={`min-h-[32px] px-3 rounded-[6px] text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   filter === id
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
@@ -386,22 +417,34 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
         </div>
 
         {error && (
-          <div role="alert" className="rounded-[var(--radius-md)] border border-[var(--error)] bg-[var(--surface)] px-3 py-2 text-[13px] text-[var(--error-text)]">
+          <div
+            role="alert"
+            className="rounded-[8px] border border-[var(--error)] bg-[var(--error-soft)] px-3.5 py-2.5 text-[13px] text-[var(--error-text)]"
+          >
             {error}
           </div>
         )}
 
         {loading ? (
-          <div className="rounded-[var(--radius-xl)] border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)]">
-            {[1, 2, 3].map((row) => (
-              <div key={row} className="h-12 px-4 flex items-center justify-between animate-pulse">
-                <div className="h-3.5 w-48 rounded-[6px] bg-[var(--surface-2)]" />
-                <div className="h-3.5 w-24 rounded-[6px] bg-[var(--surface-2)]" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((card) => (
+              <div
+                key={card}
+                className="h-[118px] rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3.5 flex flex-col justify-between animate-pulse"
+              >
+                <div className="space-y-2">
+                  <div className="h-4 w-2/3 rounded bg-[var(--surface-2)]" />
+                  <div className="h-5 w-1/2 rounded bg-[var(--surface-2)]" />
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="h-4 w-20 rounded bg-[var(--surface-2)]" />
+                  <div className="h-7 w-14 rounded bg-[var(--surface-2)]" />
+                </div>
               </div>
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="rounded-[var(--radius-xl)] border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
+          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
             <p className="text-[13px] text-[var(--text-muted)] mb-3">
               {baseBucketEmpty && !search.trim() ? t.emptyProjects : t.emptyFilteredProjects}
             </p>
@@ -412,7 +455,7 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
                   setSearch('');
                   setFilter('all');
                 }}
-                className="h-8 px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)] cursor-pointer"
+                className="h-9 px-3.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)] cursor-pointer"
               >
                 {t.clearFilters}
               </button>
@@ -423,322 +466,209 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
                   setCreateError(null);
                   setCreateOpen(true);
                 }}
-                className="h-8 px-3.5 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium cursor-pointer"
+                className="h-9 px-4 rounded-[7px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium cursor-pointer"
               >
                 {t.newProject}
               </button>
             )}
           </div>
         ) : (
-          <>
-            {/* Mobile dedicated project cards — direct unobstructed actions (no overflow-clipped dropdowns) */}
-            <div className="sm:hidden space-y-2.5" aria-label={t.projectsTableAria}>
-              {filtered.map((proj, idx) => {
-                const rowBusy = busyId === proj.id;
-                return (
-                  <article
-                    key={proj.id}
-                    className={`rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-3 ${idx >= 8 ? 'carmen-deferred-item' : ''}`}
-                  >
-                    <div className="space-y-1.5">
-                      {renamingId === proj.id ? (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void handleRenameSubmit(proj.id);
-                          }}
-                          className="flex items-center gap-1.5"
-                        >
-                          <input
-                            autoFocus
-                            value={renameValue}
-                            aria-label={t.projectNameLabel}
-                            onChange={(e) => setRenameValue(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Escape') {
-                                e.preventDefault();
-                                renameSubmittingRef.current = true;
-                                setRenamingId(null);
-                                requestAnimationFrame(() => {
-                                  renameSubmittingRef.current = false;
-                                });
-                              }
-                            }}
-                            className="flex-1 min-w-0 h-9 rounded-[6px] border border-[var(--accent)] bg-[var(--bg)] px-2.5 text-[16px] text-[var(--text)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-                          />
-                          <button
-                            type="submit"
-                            disabled={rowBusy || !renameValue.trim()}
-                            aria-label={t.save}
-                            className="h-9 w-9 rounded-[6px] bg-[var(--accent)] text-white flex items-center justify-center shrink-0 disabled:opacity-50 cursor-pointer"
-                          >
-                            <Check className="w-4 h-4" strokeWidth={1.75} />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={t.cancel}
-                            onClick={() => {
+          <div
+            aria-label={t.projectsTableAria}
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+          >
+            {filtered.map((proj, idx) => {
+              const rowBusy = busyId === proj.id;
+              const isMenuOpen = openMenuId === proj.id;
+              const stackLabel = (proj.stack || t.web).trim();
+              return (
+                <article
+                  key={proj.id}
+                  className={`relative rounded-[10px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                    isMenuOpen ? 'z-20' : ''
+                  } ${idx >= 12 ? 'carmen-deferred-item' : ''}`}
+                >
+                  <div className="space-y-2 min-w-0">
+                    {renamingId === proj.id ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleRenameSubmit(proj.id);
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          autoFocus
+                          value={renameValue}
+                          aria-label={t.projectNameLabel}
+                          onChange={(e) => setRenameValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
                               renameSubmittingRef.current = true;
                               setRenamingId(null);
                               requestAnimationFrame(() => {
                                 renameSubmittingRef.current = false;
                               });
-                            }}
-                            className="h-9 w-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text-muted)] flex items-center justify-center shrink-0 cursor-pointer"
-                          >
-                            <X className="w-4 h-4" strokeWidth={1.75} />
-                          </button>
-                        </form>
-                      ) : (
-                        <div className="flex items-start justify-between gap-2">
+                            }
+                          }}
+                          className="flex-1 min-w-0 h-8 rounded-[6px] border border-[var(--accent)] bg-[var(--bg)] px-2 text-[13px] text-[var(--text)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={rowBusy || !renameValue.trim()}
+                          aria-label={t.save}
+                          className="h-8 w-8 rounded-[6px] bg-[var(--accent)] text-white flex items-center justify-center shrink-0 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t.cancel}
+                          onClick={() => {
+                            renameSubmittingRef.current = true;
+                            setRenamingId(null);
+                            requestAnimationFrame(() => {
+                              renameSubmittingRef.current = false;
+                            });
+                          }}
+                          className="h-8 w-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text-muted)] flex items-center justify-center shrink-0 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" strokeWidth={2} />
+                        </button>
+                      </form>
+                    ) : (
+                      <div className="flex items-start justify-between gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(proj.id)}
+                          title={proj.name}
+                          className="min-h-[32px] text-[14px] font-semibold text-[var(--text)] hover:text-[var(--accent-text)] text-left truncate flex-1 min-w-0 cursor-pointer transition-colors"
+                        >
+                          {proj.name}
+                        </button>
+
+                        <div className="relative shrink-0" data-project-menu-root>
                           <button
                             type="button"
-                            onClick={() => onOpenProject(proj.id)}
-                            className="text-[14px] font-semibold text-[var(--text)] hover:underline text-left truncate min-w-0 flex-1 cursor-pointer"
+                            disabled={rowBusy}
+                            aria-label={`${isId ? 'Menu aksi untuk' : 'Actions for'} ${proj.name}`}
+                            aria-haspopup="menu"
+                            aria-expanded={isMenuOpen}
+                            onClick={() => setOpenMenuId((prev) => (prev === proj.id ? null : proj.id))}
+                            className="h-8 w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer disabled:opacity-50"
                           >
-                            {proj.name}
+                            {rowBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.7} />
+                            ) : (
+                              <MoreHorizontal className="w-4 h-4" strokeWidth={1.7} />
+                            )}
                           </button>
-                          <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums shrink-0 px-1.5 py-0.5 rounded-[4px] border border-[var(--border)] bg-[var(--surface-2)]">
-                            v{proj.versionCount}
-                          </span>
-                        </div>
-                      )}
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-[var(--text-muted)]">
-                        <span className="inline-flex items-center gap-1">
-                          <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          <span>{t.web}</span>
-                        </span>
-                        {proj.localFolderPath && (
-                          <span
-                            title={proj.localFolderPath}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[11px] text-[var(--text)]"
-                          >
-                            <FolderOpen className="w-3 h-3" strokeWidth={1.5} />
-                            <span>{t.localFolderBadge}</span>
-                          </span>
-                        )}
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{formatDateTime(proj.updatedAt, locale)}</span>
-                      </div>
-                    </div>
-
-                    <div className="pt-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        disabled={rowBusy}
-                        onClick={() => onOpenProject(proj.id)}
-                        className="h-9 px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 cursor-pointer"
-                      >
-                        {t.open}
-                      </button>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {rowBusy && (
-                          <Loader2 className="w-4 h-4 animate-spin text-[var(--text-muted)] mr-0.5" strokeWidth={1.5} />
-                        )}
-                        <button
-                          type="button"
-                          disabled={rowBusy}
-                          aria-label={`${t.rename} ${proj.name}`}
-                          title={t.rename}
-                          onClick={() => {
-                            setRenamingId(proj.id);
-                            setRenameValue(proj.name);
-                          }}
-                          className="h-9 w-9 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50 flex items-center justify-center cursor-pointer"
-                        >
-                          <Edit3 className="w-4 h-4" strokeWidth={1.5} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={rowBusy}
-                          aria-label={`${t.duplicate} ${proj.name}`}
-                          title={t.duplicate}
-                          onClick={() => void handleDuplicate(proj)}
-                          className="h-9 w-9 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50 flex items-center justify-center cursor-pointer"
-                        >
-                          <Copy className="w-4 h-4" strokeWidth={1.5} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={rowBusy}
-                          aria-label={`${proj.archived ? t.unarchive : t.archive} ${proj.name}`}
-                          title={proj.archived ? t.unarchive : t.archive}
-                          onClick={() => void handleToggleArchive(proj)}
-                          className="h-9 w-9 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50 flex items-center justify-center cursor-pointer"
-                        >
-                          <Archive className="w-4 h-4" strokeWidth={1.5} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={rowBusy}
-                          aria-label={`${t.delete} ${proj.name}`}
-                          title={t.delete}
-                          onClick={() => {
-                            setDeleteError(null);
-                            setDeleteTarget(proj);
-                          }}
-                          className="h-9 w-9 rounded-[6px] border border-[var(--error)]/40 bg-[var(--surface-2)] text-[var(--error-text)] hover:bg-[var(--error)]/10 disabled:opacity-50 flex items-center justify-center cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" strokeWidth={1.5} />
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-
-            {/* Desktop & Tablet table */}
-            <div className="hidden sm:block rounded-[var(--radius-xl)] border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
-              <table aria-label={t.projectsTableAria} className="w-full text-left border-collapse text-[13px]">
-                <thead>
-                  <tr className="border-b border-[var(--border)] text-[12px] text-[var(--text-muted)]">
-                    <th scope="col" className="py-2.5 px-4 font-medium">{t.colName}</th>
-                    <th scope="col" className="py-2.5 px-3 font-medium">{t.colType}</th>
-                    <th scope="col" className="py-2.5 px-3 font-medium hidden md:table-cell">{t.colStack}</th>
-                    <th scope="col" className="py-2.5 px-3 font-medium text-right tabular-nums">{t.colVersions}</th>
-                    <th scope="col" className="py-2.5 px-3 font-medium tabular-nums">{t.colUpdated}</th>
-                    <th scope="col" className="py-2.5 px-4 font-medium text-right">{t.colActions}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {filtered.map((proj, idx) => {
-                    const rowBusy = busyId === proj.id;
-                    return (
-                      <tr key={proj.id} className={`hover:bg-[var(--surface-hover)] group ${idx >= 8 ? 'carmen-deferred-item' : ''}`}>
-                        <td className="py-2.5 px-4 font-medium text-[var(--text)] max-w-[320px]">
-                          {renamingId === proj.id ? (
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void handleRenameSubmit(proj.id);
-                              }}
-                              className="flex items-center gap-1.5"
+                          {isMenuOpen && (
+                            <div
+                              role="menu"
+                              aria-label={`${isId ? 'Aksi proyek' : 'Project actions'} ${proj.name}`}
+                              className="absolute right-0 top-9 z-30 min-w-[160px] rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-2)] shadow-[var(--shadow-md)] py-1"
                             >
-                              <input
-                                autoFocus
-                                value={renameValue}
-                                aria-label={t.projectNameLabel}
-                                onChange={(e) => setRenameValue(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Escape') {
-                                    e.preventDefault();
-                                    renameSubmittingRef.current = true;
-                                    setRenamingId(null);
-                                    requestAnimationFrame(() => {
-                                      renameSubmittingRef.current = false;
-                                    });
-                                  }
-                                }}
-                                onBlur={() => void handleRenameSubmit(proj.id)}
-                                className="h-8 w-full rounded-[6px] border border-[var(--accent)] bg-[var(--bg)] px-2 text-[13px] text-[var(--text)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-                              />
-                            </form>
-                          ) : (
-                            <div className="flex items-center gap-2 min-w-0">
                               <button
                                 type="button"
-                                onClick={() => onOpenProject(proj.id)}
-                                title={proj.name}
-                                className="hover:underline text-left truncate min-w-0 cursor-pointer"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setRenamingId(proj.id);
+                                  setRenameValue(proj.name);
+                                }}
+                                className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
                               >
-                                {proj.name}
+                                <Edit3 className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+                                <span>{t.rename}</span>
                               </button>
-                              {proj.localFolderPath && (
-                                <span
-                                  title={proj.localFolderPath}
-                                  className="inline-flex items-center gap-1 shrink-0 px-1.5 py-0.5 rounded-[4px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[11px] text-[var(--text-muted)]"
-                                >
-                                  <FolderOpen className="w-3 h-3" strokeWidth={1.5} />
-                                  <span>{t.localFolderBadge}</span>
-                                </span>
-                              )}
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  void handleDuplicate(proj);
+                                }}
+                                className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                              >
+                                <Copy className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+                                <span>{t.duplicate}</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  void handleToggleArchive(proj);
+                                }}
+                                className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                              >
+                                <Archive className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+                                <span>{proj.archived ? t.unarchive : t.archive}</span>
+                              </button>
+                              <div className="my-1 border-t border-[var(--border)]" />
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setDeleteError(null);
+                                  setDeleteTarget(proj);
+                                }}
+                                className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--error-text)] hover:bg-[var(--error-soft)] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+                                <span>{t.delete}</span>
+                              </button>
                             </div>
                           )}
-                        </td>
-                        <td className="py-2.5 px-3 text-[var(--text-muted)] whitespace-nowrap">
-                          <span className="inline-flex items-center gap-1.5">
-                            <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            <span>{t.web}</span>
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-[var(--text-muted)] hidden md:table-cell truncate max-w-[260px]">
-                          {proj.stack}
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono text-[12px] text-[var(--text-muted)] tabular-nums">
-                          v{proj.versionCount}
-                        </td>
-                        <td className="py-2.5 px-3 text-[12px] text-[var(--text-muted)] tabular-nums whitespace-nowrap">
-                          {formatDateTime(proj.updatedAt, locale)}
-                        </td>
-                        <td className="py-2.5 px-4 text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
-                            {rowBusy && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--text-muted)] mr-1" strokeWidth={1.5} />}
-                            <button
-                              type="button"
-                              disabled={rowBusy}
-                              onClick={() => onOpenProject(proj.id)}
-                              className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text)] disabled:opacity-50 cursor-pointer"
-                            >
-                              {t.open}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={rowBusy}
-                              aria-label={`${t.rename} ${proj.name}`}
-                              title={t.rename}
-                              onClick={() => {
-                                setRenamingId(proj.id);
-                                setRenameValue(proj.name);
-                              }}
-                              className="h-8 w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-50 flex items-center justify-center cursor-pointer"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={rowBusy}
-                              aria-label={`${t.duplicate} ${proj.name}`}
-                              title={t.duplicate}
-                              onClick={() => void handleDuplicate(proj)}
-                              className="h-8 w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-50 flex items-center justify-center cursor-pointer"
-                            >
-                              <Copy className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={rowBusy}
-                              aria-label={`${proj.archived ? t.unarchive : t.archive} ${proj.name}`}
-                              title={proj.archived ? t.unarchive : t.archive}
-                              onClick={() => void handleToggleArchive(proj)}
-                              className="h-8 w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-50 flex items-center justify-center cursor-pointer"
-                            >
-                              <Archive className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={rowBusy}
-                              aria-label={`${t.delete} ${proj.name}`}
-                              title={t.delete}
-                              onClick={() => {
-                                setDeleteError(null);
-                                setDeleteTarget(proj);
-                              }}
-                              className="h-8 w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--error-text)] hover:bg-[var(--surface)] disabled:opacity-50 flex items-center justify-center cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span
+                        title={stackLabel}
+                        className="inline-block px-2 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--text-muted)] truncate max-w-full"
+                      >
+                        {stackLabel}
+                      </span>
+                      {proj.localFolderPath && (
+                        <span
+                          title={proj.localFolderPath}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[11px] text-[var(--accent-text)] shrink-0"
+                        >
+                          <FolderOpen className="w-3 h-3" strokeWidth={1.6} />
+                          <span>{t.localFolderBadge}</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]/60">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg)] font-mono text-[11px] text-[var(--text-muted)] tabular-nums shrink-0">
+                        v{proj.versionCount}
+                      </span>
+                      <span className="text-[11px] text-[var(--text-muted)] truncate tabular-nums">
+                        {formatDateTime(proj.updatedAt, locale)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={rowBusy}
+                      onClick={() => onOpenProject(proj.id)}
+                      className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text)] disabled:opacity-50 cursor-pointer shrink-0 transition-colors"
+                    >
+                      {t.open}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
       </div>
 
@@ -749,7 +679,7 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
         busy={busyId === 'create'}
         ariaLabelledBy={createTitleId}
         maxWidthClass="max-w-[440px]"
-        className="p-5"
+        className="p-5 !bg-[var(--surface)] !border-[var(--border)]"
       >
         <h2 id={createTitleId} className="text-[16px] font-semibold text-[var(--text)] mb-4">
           {t.newProject}
@@ -765,14 +695,14 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder={t.projectNamePlaceholder}
-              className="w-full h-10 sm:h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
             />
           </div>
 
           {createError && (
             <div
               role="alert"
-              className="rounded-[6px] border border-[var(--error)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--error-text)]"
+              className="rounded-[6px] border border-[var(--error)] bg-[var(--error-soft)] px-3 py-2 text-[12px] text-[var(--error-text)]"
             >
               {createError}
             </div>
@@ -783,16 +713,16 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
               type="button"
               disabled={busyId === 'create'}
               onClick={() => setCreateOpen(false)}
-              className="h-10 sm:h-8 px-3 rounded-[6px] border border-[var(--border-strong)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50 cursor-pointer"
+              className="h-9 px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50 cursor-pointer"
             >
               {t.cancel}
             </button>
             <button
               type="submit"
               disabled={busyId === 'create' || !newName.trim()}
-              className="h-10 sm:h-8 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="h-9 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
-              {busyId === 'create' && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />}
+              {busyId === 'create' && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />}
               <span>{t.newProject}</span>
             </button>
           </div>
@@ -806,10 +736,10 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
         busy={busyId === 'import-gh'}
         ariaLabelledBy={ghImportTitleId}
         maxWidthClass="max-w-[460px]"
-        className="p-5"
+        className="p-5 !bg-[var(--surface)] !border-[var(--border)]"
       >
         <h2 id={ghImportTitleId} className="text-[16px] font-semibold text-[var(--text)] mb-3">
-          {locale === 'id' ? 'Impor Repositori GitHub' : 'Import GitHub Repository'}
+          {isId ? 'Impor Repositori GitHub' : 'Import GitHub Repository'}
         </h2>
         <form onSubmit={handleImportGitHub} className="space-y-3">
           <div>
@@ -822,37 +752,40 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
               value={ghRepoUrl}
               onChange={(e) => setGhRepoUrl(e.target.value)}
               placeholder="https://github.com/owner/repo"
-              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)]"
+              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label htmlFor="gh-branch" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                Branch ({locale === 'id' ? 'opsional' : 'optional'})
+                Branch ({isId ? 'opsional' : 'optional'})
               </label>
               <input
                 id="gh-branch"
                 value={ghBranch}
                 onChange={(e) => setGhBranch(e.target.value)}
                 placeholder="main"
-                className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)]"
+                className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
               />
             </div>
             <div>
               <label htmlFor="gh-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                {locale === 'id' ? 'Nama proyek' : 'Project name'}
+                {isId ? 'Nama proyek' : 'Project name'}
               </label>
               <input
                 id="gh-name"
                 value={ghProjectName}
                 onChange={(e) => setGhProjectName(e.target.value)}
                 placeholder="Auto"
-                className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] text-[var(--text)]"
+                className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
               />
             </div>
           </div>
           {ghImportError && (
-            <div role="alert" className="rounded-[6px] border border-[var(--error)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--error-text)]">
+            <div
+              role="alert"
+              className="rounded-[6px] border border-[var(--error)] bg-[var(--error-soft)] px-3 py-2 text-[12px] text-[var(--error-text)]"
+            >
               {ghImportError}
             </div>
           )}
@@ -861,17 +794,17 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
               type="button"
               disabled={busyId === 'import-gh'}
               onClick={() => setGithubImportOpen(false)}
-              className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              className="h-9 px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
             >
               {t.cancel}
             </button>
             <button
               type="submit"
               disabled={busyId === 'import-gh' || !ghRepoUrl.trim()}
-              className="h-8 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              className="h-9 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
               {busyId === 'import-gh' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>{locale === 'id' ? 'Impor' : 'Import'}</span>
+              <span>{isId ? 'Impor' : 'Import'}</span>
             </button>
           </div>
         </form>
@@ -884,7 +817,7 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
         busy={busyId === 'open-local'}
         onClose={() => setLocalFolderOpen(false)}
         maxWidthClass="max-w-md"
-        className="p-5"
+        className="p-5 !bg-[var(--surface)] !border-[var(--border)]"
       >
         <form onSubmit={handleLocalFolderSubmit} className="space-y-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -894,7 +827,7 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
             <button
               type="button"
               onClick={() => setLocalFolderOpen(false)}
-              className="w-8 h-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+              className="w-8 h-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
               aria-label={t.close}
             >
               <X className="w-4 h-4" />
@@ -914,23 +847,26 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
               value={localFolderPath}
               onChange={(e) => setLocalFolderPath(e.target.value)}
               placeholder={t.openLocalFolderPlaceholder}
-              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)]"
+              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
             />
           </div>
           <div>
             <label htmlFor="local-folder-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-              {t.projectNameLabel} ({locale === 'id' ? 'opsional' : 'optional'})
+              {t.projectNameLabel} ({isId ? 'opsional' : 'optional'})
             </label>
             <input
               id="local-folder-name"
               value={localFolderName}
               onChange={(e) => setLocalFolderName(e.target.value)}
               placeholder="Auto"
-              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] text-[var(--text)]"
+              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
             />
           </div>
           {localFolderError && (
-            <div role="alert" className="rounded-[6px] border border-[var(--error)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--error-text)]">
+            <div
+              role="alert"
+              className="rounded-[6px] border border-[var(--error)] bg-[var(--error-soft)] px-3 py-2 text-[12px] text-[var(--error-text)]"
+            >
               {localFolderError}
             </div>
           )}
@@ -939,14 +875,14 @@ export function ProjectsView({ locale, projects, loading, desktopMode = false, o
               type="button"
               disabled={busyId === 'open-local'}
               onClick={() => setLocalFolderOpen(false)}
-              className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              className="h-9 px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
             >
               {t.cancel}
             </button>
             <button
               type="submit"
               disabled={busyId === 'open-local' || !localFolderPath.trim()}
-              className="h-8 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              className="h-9 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
               {busyId === 'open-local' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>{t.open}</span>

@@ -969,7 +969,7 @@ export function ChatPanel({
   return (
     <section aria-label={t.chatPanelAria} className="h-full flex flex-col bg-[var(--surface)] min-w-0 relative">
       {/* Mode bar (Build vs Discuss — WS-10) + Skill Mode */}
-      <div className="h-10 px-3 border-b border-[var(--border)] bg-[var(--surface-elevated)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
+      <div className="h-10 px-3 border-b border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-2 shrink-0">
           <div
             role="group"
@@ -1186,43 +1186,45 @@ export function ChatPanel({
         {/* Active streaming state */}
         {streaming && (
           <div className="space-y-2 border-t border-[var(--border)] pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
-              <div className="flex items-center gap-2 min-w-0">
-                <CarmenArcLoader label={t.statusRunningAria} />
+            <div className="flex items-center gap-2 min-w-0 text-[12.5px]">
+              <CarmenArcLoader label={t.statusRunningAria} />
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
                 <ModelIdentityInline
                   identity={fallbackNotice ? undefined : activeModel?.identity}
                   provider={fallbackNotice ? fallbackNotice.toProvider : activeModel?.provider || 'custom'}
                   modelId={fallbackNotice ? fallbackNotice.toModel : activeModel?.id || 'Model'}
                   modelName={fallbackNotice ? fallbackNotice.toModel : activeModel?.name || 'Model'}
                   providerLabel={fallbackNotice ? undefined : activeModel?.providerLabel}
-                  size={14}
+                  size={15}
+                  showProviderRoute={false}
+                  className="shrink-0 max-w-[55%]"
                 />
-                {streamingTaskState !== 'idle' && (
-                  <span className="font-mono text-[11px] font-medium carmen-status-shimmer shrink-0">
-                    {streamingTaskState === 'planning'
-                      ? t.agentStagePlanning
-                      : streamingTaskState === 'executing'
-                        ? t.agentStageExecuting
-                        : streamingTaskState === 'verifying'
-                          ? t.agentStageVerifying
-                          : streamingTaskState === 'repairing'
-                            ? t.agentStageRepairing
-                            : streamingTaskState === 'completed'
-                              ? t.agentStageCompleted
-                              : streamingTaskState === 'failed'
-                                ? t.agentStageFailed
-                                : streamingTaskState === 'cancelled'
-                                  ? t.agentStageCancelled
-                                  : t.agentStageExecuting}
-                  </span>
+                {(streamingStageTarget || streamingTaskState !== 'idle') && (
+                  <>
+                    <span className="text-[var(--text-muted)] shrink-0" aria-hidden="true">·</span>
+                    <span className="text-[12px] font-medium carmen-status-shimmer truncate min-w-0">
+                      {streamingStageTarget
+                        ? streamingStageTarget
+                        : streamingTaskState === 'planning'
+                          ? t.agentStagePlanning
+                          : streamingTaskState === 'executing'
+                            ? t.agentStageExecuting
+                            : streamingTaskState === 'verifying'
+                              ? t.agentStageVerifying
+                              : streamingTaskState === 'repairing'
+                                ? t.agentStageRepairing
+                                : streamingTaskState === 'completed'
+                                  ? t.agentStageCompleted
+                                  : streamingTaskState === 'failed'
+                                    ? t.agentStageFailed
+                                    : streamingTaskState === 'cancelled'
+                                      ? t.agentStageCancelled
+                                      : t.agentStageExecuting}
+                    </span>
+                  </>
                 )}
               </div>
             </div>
-            {streamingStageTarget && (
-              <div className="font-mono text-[11px] text-[var(--text-muted)] truncate">
-                {streamingStageTarget}
-              </div>
-            )}
             {fallbackNotice && (
               <div className="rounded-[6px] border border-[var(--warning)] bg-[var(--surface-2)] px-2.5 py-1.5 text-[12px] text-[var(--warning-text)] flex items-start gap-2">
                 <RefreshCw className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.6} />
@@ -1821,7 +1823,7 @@ export function ChatPanel({
       </div>
 
       {/* Bottom prompt box */}
-      <div className="p-2.5 border-t border-[var(--border)] bg-[var(--surface-elevated)] space-y-1.5 shrink-0 relative">
+      <div className="p-2.5 border-t border-[var(--border)] bg-[var(--surface)] space-y-1.5 shrink-0 relative">
         {!streaming && lastTurnSkillTrace.length > 0 && (
           <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1.5 text-[11px] flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-medium text-[var(--text-muted)]">{t.skillsActiveTraceTitle}:</span>
@@ -1907,7 +1909,7 @@ export function ChatPanel({
             )}
           </div>
         )}
-        <div className="rounded-[16px] border border-[var(--border-strong)] bg-[var(--surface-2)] focus-within:ring-2 focus-within:ring-[var(--accent)] focus-within:border-[var(--accent)] px-1 pt-0.5">
+        <div className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg)] focus-within:ring-2 focus-within:ring-[var(--accent)]/40 focus-within:border-[var(--accent)] px-1 pt-0.5 transition-colors">
           <label htmlFor="workspace-chat-input" className="sr-only">
             {t.promptForAiAria}
           </label>
@@ -1945,6 +1947,7 @@ export function ChatPanel({
                 }
               }
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 e.preventDefault();
                 submit();
               }

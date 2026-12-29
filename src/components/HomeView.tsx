@@ -21,6 +21,7 @@ const HomeVelocityChart = lazy(() =>
 import type {
   ActivityLogEntry,
   DashboardActivityItem,
+  FreeSandboxStatusInfo,
   Locale,
   ProjectSummary,
   ProjectType,
@@ -50,6 +51,7 @@ interface HomeViewProps {
   activityLoading?: boolean;
   templates: TemplateItem[];
   selectedModelKey: string; // `${providerKeyId}::${modelId}`
+  freeSandboxStatus?: FreeSandboxStatusInfo | null;
   onSelectModelKey: (val: string) => void;
   onStartFromPrompt: (params: {
     prompt: string;
@@ -90,6 +92,7 @@ export function HomeView({
   activityLoading = false,
   templates,
   selectedModelKey,
+  freeSandboxStatus = null,
   onSelectModelKey,
   onStartFromPrompt,
   onCreateFromTemplate,
@@ -120,7 +123,16 @@ export function HomeView({
   );
   const canAttachImage = hasValidKey && activeModel?.vision === 'yes';
 
-  const recentProjects = useMemo(() => projects.filter((p) => !p.archived).slice(0, 6), [projects]);
+  const activeProjects = useMemo(() => projects.filter((p) => !p.archived), [projects]);
+  const recentProjects = useMemo(() => activeProjects.slice(0, 4), [activeProjects]);
+  const runtimeLabel = useMemo(() => {
+    const isDesktop =
+      Boolean(freeSandboxStatus?.desktopMode) ||
+      (typeof window !== 'undefined' && Boolean(window.carmenDesktop?.isDesktop));
+    if (isDesktop) return t.homeRuntimeDesktop;
+    if (freeSandboxStatus?.active) return t.homeRuntimeFree;
+    return t.homeRuntimeSandbox;
+  }, [freeSandboxStatus, t.homeRuntimeDesktop, t.homeRuntimeFree, t.homeRuntimeSandbox]);
 
   const { velocityData, totalCreated14d } = useMemo(() => {
     const days = 14;
@@ -183,6 +195,7 @@ export function HomeView({
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       void handleSubmit();
     }
@@ -240,21 +253,14 @@ export function HomeView({
   }
 
   return (
-    <main className="flex-1 overflow-y-auto px-4 sm:px-8 pt-6 pb-24 sm:py-9">
-      <div className="mx-auto max-w-[1160px] space-y-6 carmen-fade-in">
-        {/* Hero heading & Home Dashboard Tabs */}
-        <section className="flex flex-wrap items-end justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="text-[22px] sm:text-[30px] font-bold tracking-tight text-[var(--text)] leading-tight">
-              {t.heroTitle}
-            </h1>
-            <p className="mt-1.5 text-[14px] text-[var(--text-muted)] max-w-[62ch]">{t.heroSub}</p>
-          </div>
-
+    <main className="flex-1 overflow-y-auto px-4 sm:px-8 pt-6 pb-24 sm:py-10">
+      <div className="mx-auto max-w-[1040px] carmen-fade-in">
+        {/* Subtle centered view tabs */}
+        <div className="flex justify-center mb-5 sm:mb-7">
           <div
             role="tablist"
             aria-label={t.homeTabsAria}
-            className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-1 shadow-[var(--shadow-xs)] shrink-0"
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1"
           >
             {(
               [
@@ -268,46 +274,33 @@ export function HomeView({
                 type="button"
                 aria-selected={homeTab === tabId}
                 onClick={() => setHomeTab(tabId)}
-                className={`h-8 px-3 rounded-[var(--radius-sm)] text-[12px] font-medium whitespace-nowrap cursor-pointer ${
+                className={`h-8 px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap cursor-pointer border ${
                   homeTab === tabId
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent-border)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)] border-transparent'
                 }`}
               >
                 {label}
               </button>
             ))}
           </div>
-        </section>
+        </div>
 
         {homeTab === 'overview' ? (
-          <div className="carmen-bento-grid">
-            {/* BENTO TILE 1 (Dominant): Prompt Composer + Suggestions */}
-            <section
-              aria-label={t.heroTitle}
-              className="carmen-bento-prompt bg-[var(--surface)] rounded-[var(--radius-xl)] border border-[var(--border-strong)] p-4 sm:p-5 flex flex-col justify-between gap-3.5 relative"
-            >
-              {!hasValidKey && (
-                <div
-                  role="status"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-3.5 py-2.5 text-[13px]"
-                >
-                  <div className="flex items-center gap-2 text-[var(--text)]">
-                    <Lock className="w-4 h-4 text-[var(--warning-text)] shrink-0" strokeWidth={1.6} />
-                    <span>{t.noKeyBanner}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="h-8 px-3.5 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium whitespace-nowrap cursor-pointer shadow-[var(--shadow-xs)]"
-                  >
-                    {t.connectProvider}
-                  </button>
-                </div>
-              )}
+          <div className="space-y-10">
+            {/* Centered Hero Heading + Prompt Box + 3 Suggestion Chips */}
+            <section aria-label={t.heroTitle} className="max-w-[780px] mx-auto">
+              <div className="text-center mb-6 sm:mb-7 space-y-2">
+                <h1 className="text-[26px] sm:text-[36px] font-semibold tracking-tight text-[var(--text)] leading-tight">
+                  {t.heroTitle}
+                </h1>
+                <p className="text-[14px] sm:text-[15px] text-[var(--text-muted)] max-w-[58ch] mx-auto">
+                  {t.heroSub}
+                </p>
+              </div>
 
-              {/* Elevated Prompt Composer — 1px border, crisp focus ring, subtle shadow */}
-              <div className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface-2)] shadow-[var(--shadow-sm)] focus-within:ring-2 focus-within:ring-[var(--accent)] focus-within:border-[var(--accent)] focus-within:shadow-[var(--shadow-md)] transition-shadow flex-1 flex flex-col justify-between">
+              {/* Hero Prompt Composer — Solid #13151C with Maroon Focus Frame */}
+              <div className="rounded-[var(--radius-lg)] border border-[var(--accent-border)] bg-[var(--surface)] shadow-[var(--shadow-md)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/35 transition-colors flex flex-col">
                 <label htmlFor="home-prompt" className="sr-only">
                   {t.heroTitle}
                 </label>
@@ -323,17 +316,19 @@ export function HomeView({
                   }}
                   onKeyDown={handleKeyDown}
                   placeholder={t.promptPlaceholder}
-                  className="w-full flex-1 resize-none bg-transparent px-3.5 sm:px-4 pt-3.5 pb-2 text-[16px] sm:text-[14px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-60"
+                  className="w-full resize-none bg-transparent px-4 sm:px-5 pt-4 pb-3 text-[16px] sm:text-[14.5px] text-[var(--text)] placeholder:text-[var(--text-muted)]/70 focus:outline-none disabled:opacity-60 min-h-[118px]"
                 />
 
                 {canAttachImage && attachedImage && (
-                  <div className="px-3.5 sm:px-4 pb-2 flex items-center gap-2.5 text-[12px] text-[var(--text-muted)]">
+                  <div className="px-4 sm:px-5 pb-2.5 flex items-center gap-2.5 text-[12px] text-[var(--text-muted)]">
                     <img
                       src={attachedImage.previewUrl}
                       alt={attachedImage.name}
-                      className="w-8 h-8 object-cover rounded-[6px] border border-[var(--border)] shrink-0"
+                      className="w-8 h-8 object-cover rounded-[var(--radius-sm)] border border-[var(--border)] shrink-0"
                     />
-                    <span className="font-mono truncate max-w-[200px] sm:max-w-[260px] text-[var(--text)]">{attachedImage.name}</span>
+                    <span className="font-mono truncate max-w-[200px] sm:max-w-[260px] text-[var(--text)]">
+                      {attachedImage.name}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
@@ -341,17 +336,16 @@ export function HomeView({
                         if (fileInputRef.current) fileInputRef.current.value = '';
                       }}
                       aria-label={t.removeImageAria}
-                      className="h-8 w-8 sm:h-8 sm:w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
+                      className="h-8 w-8 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <X className="w-3.5 h-3.5" strokeWidth={1.6} />
                     </button>
                   </div>
                 )}
 
-                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-2 border-t border-[var(--border)] px-3 py-2.5 sm:py-2">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-t border-[var(--border)] px-3.5 py-2.5">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    {/* Model dropdown */}
-                    <div className="flex-1 min-w-[160px] sm:flex-none sm:w-[250px] max-w-full">
+                    <div className="flex-1 min-w-[160px] sm:flex-none sm:w-[240px] max-w-full">
                       <ModelSelect
                         ariaLabel={t.selectModelLabel}
                         locale={locale}
@@ -359,11 +353,11 @@ export function HomeView({
                         value={activeModel ? `${activeModel.providerKeyId}::${activeModel.id}` : ''}
                         onChange={onSelectModelKey}
                         showTierFilter
+                        triggerClassName="h-8 bg-[var(--surface-2)] border-[var(--border)]"
                         popoverClassName="w-[min(360px,calc(100vw-24px))]"
                       />
                     </div>
 
-                    {/* Attach image (WS-11) */}
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -383,372 +377,366 @@ export function HomeView({
                             : t.attachImage
                       }
                       aria-label={t.attachImage}
-                      className="h-10 w-10 sm:h-8 sm:w-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                      className="h-9 w-9 sm:h-8 sm:w-8 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
                     >
-                      <ImagePlus className="w-4 h-4" strokeWidth={1.5} />
+                      <ImagePlus className="w-4 h-4" strokeWidth={1.6} />
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={!hasValidKey || !prompt.trim() || submitting}
-                    onClick={() => void handleSubmit()}
-                    title={isMac ? t.shortcutHintMac : t.shortcutHintOther}
-                    className="h-10 sm:h-8 w-full sm:w-auto px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer shrink-0 shadow-[var(--shadow-xs)]"
-                  >
-                    {submitting ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                    ) : (
-                      <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    )}
-                    <span>{t.send}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-                  <span>{isMac ? t.shortcutHintMac : t.shortcutHintOther}</span>
-                </div>
-
-                {error && (
-                  <div role="alert" className="flex items-center gap-2 text-[13px] text-[var(--error-text)]">
-                    <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-                    <span>{error}</span>
-                  </div>
-                )}
-
-                {pendingChip && (
-                  <div
-                    role="status"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-[12px]"
-                  >
-                    <span className="text-[var(--text)]">{t.confirmReplacePrompt}</span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setPendingChip(null)}
-                        className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] text-[var(--text)] cursor-pointer"
-                      >
-                        {t.no}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applySuggestion(pendingChip)}
-                        className="h-8 px-2.5 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer"
-                      >
-                        {t.yes}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Prompt suggestion chips (TPL-2) — concrete requests */}
-                <div className="flex flex-wrap gap-2">
-                  {PROMPT_SUGGESTIONS[locale].map((chip) => (
-                    <button
-                      key={chip.label}
-                      type="button"
-                      disabled={!hasValidKey || submitting}
-                      onClick={() => {
-                        if (!hasValidKey || submitting) return;
-                        if (prompt.trim() && prompt.trim() !== chip.prompt.trim()) {
-                          setPendingChip(chip);
-                        } else {
-                          applySuggestion(chip);
-                        }
-                      }}
-                      className="h-8 px-2.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] text-left disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            {/* BENTO TILE 2 (Medium-Large): Recent Projects */}
-            <section className="carmen-bento-recent bg-[var(--surface)] rounded-[var(--radius-xl)] border border-[var(--border)] p-4 sm:p-5 flex flex-col">
-              <div className="flex items-center justify-between gap-2 mb-3.5">
-                <h2 className="text-[15px] font-semibold text-[var(--text)]">{t.recentProjects}</h2>
-                <button
-                  type="button"
-                  onClick={onOpenProjects}
-                  className="text-[12px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
-                >
-                  {t.viewAll}
-                </button>
-              </div>
-
-              {projectsLoading ? (
-                <div
-                  aria-busy="true"
-                  aria-label={t.recentProjects}
-                  className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] divide-y divide-[var(--border)]"
-                >
-                  {[1, 2, 3].map((row) => (
-                    <div key={row} className="h-[46px] px-4 flex items-center justify-between gap-4 animate-pulse">
-                      <div className="flex items-center gap-4 min-w-0">
-                        <div className="h-3.5 w-40 rounded-[6px] bg-[var(--surface-2)]" />
-                        <div className="h-3.5 w-16 rounded-[6px] bg-[var(--surface-2)] hidden sm:block" />
-                        <div className="h-3.5 w-36 rounded-[6px] bg-[var(--surface-2)] hidden md:block" />
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <div className="h-3.5 w-8 rounded-[6px] bg-[var(--surface-2)]" />
-                        <div className="h-8 w-14 rounded-[6px] bg-[var(--surface-2)]" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : recentProjects.length === 0 ? (
-                <div className="flex-1 flex flex-col items-center justify-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-6 text-center">
-                  <p className="text-[13px] text-[var(--text-muted)] mb-3">{t.emptyProjects}</p>
-                  <button
-                    type="button"
-                    disabled={templates.length === 0 || creatingTemplate !== null}
-                    onClick={() => templates[0] && void runCreateTemplate(templates[0].id)}
-                    className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {creatingTemplate !== null && creatingTemplate === templates[0]?.id && (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                    )}
-                    <span>{t.createFirstProject}</span>
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {/* Mobile card list (zero horizontal table scroll on 320px-639px) */}
-                  <div className="sm:hidden rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] divide-y divide-[var(--border)]">
-                    {recentProjects.map((proj) => (
-                      <button
-                        key={proj.id}
-                        type="button"
-                        onClick={() => onOpenProject(proj.id)}
-                        className="w-full px-3.5 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--surface-hover)] cursor-pointer min-h-[56px]"
-                      >
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="text-[13px] font-semibold text-[var(--text)] truncate">{proj.name}</div>
-                          <div className="text-[12px] text-[var(--text-muted)] flex items-center gap-2 font-mono tabular-nums">
-                            <span className="inline-flex items-center gap-1 font-sans">
-                              <Globe className="w-3 h-3" strokeWidth={1.6} />
-                              <span>{t.web}</span>
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>{proj.fileCount} {t.colFile.toLowerCase()}</span>
-                          </div>
-                        </div>
-                        <span className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] font-medium text-[var(--text)] inline-flex items-center shrink-0">
-                          {t.open}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Desktop & Tablet table */}
-                  <div className="hidden sm:block rounded-[var(--radius-md)] border border-[var(--border)] overflow-x-auto">
-                    <table aria-label={t.recentProjectsTableAria} className="w-full text-left border-collapse text-[13px]">
-                      <thead>
-                        <tr className="border-b border-[var(--border)] text-[12px] text-[var(--text-muted)]">
-                          <th scope="col" className="py-2.5 px-3.5 font-medium">{t.colProjectName}</th>
-                          <th scope="col" className="py-2.5 px-3 font-medium">{t.colType}</th>
-                          <th scope="col" className="py-2.5 px-3 font-medium hidden md:table-cell">{t.colStack}</th>
-                          <th scope="col" className="py-2.5 px-3 font-medium text-right tabular-nums">{t.colFile}</th>
-                          <th scope="col" className="py-2.5 px-3.5 font-medium text-right">{t.colAction}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border)]">
-                        {recentProjects.map((proj) => (
-                          <tr key={proj.id} className="hover:bg-[var(--surface-hover)]">
-                            <td className="py-2.5 px-3.5 font-medium text-[var(--text)]">
-                              <button
-                                type="button"
-                                onClick={() => onOpenProject(proj.id)}
-                                className="hover:underline text-left cursor-pointer"
-                              >
-                                {proj.name}
-                              </button>
-                            </td>
-                            <td className="py-2.5 px-3 text-[var(--text-muted)] whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1.5">
-                                <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                <span>{t.web}</span>
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-[var(--text-muted)] hidden md:table-cell truncate max-w-[240px]">
-                              {proj.stack}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono text-[12px] text-[var(--text-muted)] tabular-nums">
-                              {proj.fileCount}
-                            </td>
-                            <td className="py-2.5 px-3.5 text-right">
-                              <button
-                                type="button"
-                                onClick={() => onOpenProject(proj.id)}
-                                className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text)] cursor-pointer"
-                              >
-                                {t.open}
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </section>
-
-            {/* BENTO TILE 4 (Medium): Recent Activity Feed */}
-            <section className="carmen-bento-activity bg-[var(--surface)] rounded-[var(--radius-xl)] border border-[var(--border)] p-4 sm:p-5 flex flex-col">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <h2 className="text-[15px] font-semibold text-[var(--text)] flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.5} />
-                  <span>{t.recentActivityTitle}</span>
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setHomeTab('activity-log')}
-                  className="text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-                >
-                  {t.homeTabActivityLog}
-                </button>
-              </div>
-
-              {activityLoading ? (
-                <div className="divide-y divide-[var(--border)] flex-1">
-                  {[1, 2, 3, 4].map((i) => (
-                    <div key={i} className="py-2.5 flex items-center justify-between gap-3 animate-pulse">
-                      <div className="h-3.5 w-44 rounded-[6px] bg-[var(--surface-2)]" />
-                      <div className="h-3.5 w-16 rounded-[6px] bg-[var(--surface-2)]" />
-                    </div>
-                  ))}
-                </div>
-              ) : recentActivity.length === 0 ? (
-                <div className="flex-1 min-h-[150px] flex items-center justify-center text-center text-[13px] text-[var(--text-muted)] px-4">
-                  {t.recentActivityEmpty}
-                </div>
-              ) : (
-                <div className="divide-y divide-[var(--border)] max-h-[240px] overflow-y-auto -mx-1 px-1">
-                  {recentActivity.slice(0, 8).map((item) => {
-                    const Icon =
-                      item.kind === 'deployment' ? Rocket : GitCommitHorizontal;
-                    const kindText =
-                      item.kind === 'deployment'
-                        ? t.activityKindDeployment
-                        : t.activityKindEdit;
-
-                    return (
-                      <div key={item.id} className="py-2 flex items-start justify-between gap-3 text-[12px]">
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <Icon className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-0.5" strokeWidth={1.5} />
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => onOpenProject(item.projectId)}
-                                className="font-medium text-[var(--text)] hover:underline truncate cursor-pointer text-left"
-                              >
-                                {item.projectName}
-                              </button>
-                              <span className="text-[var(--text-muted)] shrink-0">· {kindText}</span>
-                            </div>
-                            <div className="text-[var(--text-muted)] truncate flex items-center gap-1 mt-0.5">
-                              {item.status === 'success' && (
-                                <CheckCircle2 className="w-3 h-3 text-[var(--success-text)] shrink-0" strokeWidth={1.75} />
-                              )}
-                              {item.status === 'failed' && (
-                                <AlertCircle className="w-3 h-3 text-[var(--error-text)] shrink-0" strokeWidth={1.75} />
-                              )}
-                              {item.status === 'running' && (
-                                <Loader2 className="w-3 h-3 animate-spin text-[var(--accent-text)] shrink-0" strokeWidth={1.75} />
-                              )}
-                              <span className="truncate">{item.title}</span>
-                            </div>
-                          </div>
-                        </div>
-                        <time
-                          dateTime={item.createdAt}
-                          className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums whitespace-nowrap shrink-0"
-                        >
-                          {formatDateTime(item.createdAt, locale)}
-                        </time>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* BENTO TILE 5 (Medium): Project Creation Velocity Widget */}
-            <section className="carmen-bento-velocity bg-[var(--surface)] rounded-[var(--radius-xl)] border border-[var(--border)] p-4 sm:p-5 flex flex-col justify-between gap-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-[15px] font-semibold text-[var(--text)]">{t.velocityTitle}</h2>
-                  <p className="text-[12px] text-[var(--text-muted)]">{t.velocitySubtitle}</p>
-                </div>
-                <div className="text-right">
-                  <span className="text-[20px] font-semibold font-mono tabular-nums text-[var(--accent-text)]">
-                    {totalCreated14d}
-                  </span>
-                  <div className="text-[11px] text-[var(--text-muted)]">{t.velocityProjectsCreated}</div>
-                </div>
-              </div>
-
-              {projectsLoading ? (
-                <div className="h-[190px] w-full rounded-[6px] bg-[var(--surface-2)] animate-pulse" />
-              ) : totalCreated14d === 0 ? (
-                <div className="h-[190px] w-full flex items-center justify-center text-center text-[13px] text-[var(--text-muted)] px-4">
-                  {t.velocityEmpty}
-                </div>
-              ) : (
-                <div className="h-[190px] w-full min-w-0">
-                  <Suspense
-                    fallback={
-                      <div className="h-[190px] w-full rounded-[6px] bg-[var(--surface-2)] animate-pulse" />
-                    }
-                  >
-                    <HomeVelocityChart
-                      data={velocityData}
-                      projectsCreatedLabel={t.velocityProjectsCreated}
-                    />
-                  </Suspense>
-                </div>
-              )}
-            </section>
-
-            {/* BENTO TILE 6 (Wide): Starter Templates (TPL-1) */}
-            <section className="carmen-bento-templates bg-[var(--surface)] rounded-[var(--radius-xl)] border border-[var(--border)] p-4 sm:p-5 flex flex-col gap-3">
-              <h2 className="text-[15px] font-semibold text-[var(--text)]">{t.templates}</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 flex-1">
-                {templates.map((tpl) => (
-                  <div
-                    key={tpl.id}
-                    className="bg-[var(--surface-2)] rounded-[var(--radius-lg)] border border-[var(--border-strong)] p-3.5 flex flex-col justify-between gap-3"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-muted)] mb-1">
-                        <span className="truncate">{tpl.stack}</span>
-                      </div>
-                      <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
-                        {locale === 'id' ? tpl.name : tpl.nameEn}
-                      </h3>
-                      <p className="mt-1 text-[12px] text-[var(--text-muted)] leading-relaxed">
-                        {locale === 'id' ? tpl.description : tpl.descriptionEn}
-                      </p>
-                    </div>
+                  <div className="flex items-center justify-between sm:justify-end gap-3">
+                    <span className="hidden sm:inline text-[11.5px] text-[var(--text-muted)]">
+                      {isMac ? t.shortcutHintMac : t.shortcutHintOther}
+                    </span>
                     <button
                       type="button"
-                      disabled={creatingTemplate !== null}
-                      onClick={() => void runCreateTemplate(tpl.id)}
-                      className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text)] self-start flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      disabled={!hasValidKey || !prompt.trim() || submitting}
+                      onClick={() => void handleSubmit()}
+                      title={isMac ? t.shortcutHintMac : t.shortcutHintOther}
+                      className="h-9 sm:h-8 w-full sm:w-auto px-4 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer shrink-0"
                     >
-                      {creatingTemplate === tpl.id && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />}
-                      <span>{t.useTemplate}</span>
+                      {submitting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.7} />
+                      ) : (
+                        <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.8} />
+                      )}
+                      <span>{t.send}</span>
                     </button>
                   </div>
+                </div>
+              </div>
+
+              {/* 3 Centered Prompt Suggestion Chips */}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {PROMPT_SUGGESTIONS[locale].map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    disabled={!hasValidKey || submitting}
+                    onClick={() => {
+                      if (!hasValidKey || submitting) return;
+                      if (prompt.trim() && prompt.trim() !== chip.prompt.trim()) {
+                        setPendingChip(chip);
+                      } else {
+                        applySuggestion(chip);
+                      }
+                    }}
+                    className="min-h-[32px] px-3.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent-border)] hover:bg-[var(--surface-2)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer text-center"
+                  >
+                    {chip.label}
+                  </button>
                 ))}
               </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-3.5 flex items-center justify-center gap-2 text-[13px] text-[var(--error-text)]"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              {pendingChip && (
+                <div
+                  role="status"
+                  className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-[12px]"
+                >
+                  <span className="text-[var(--text)]">{t.confirmReplacePrompt}</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPendingChip(null)}
+                      className="h-8 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] text-[var(--text)] cursor-pointer"
+                    >
+                      {t.no}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applySuggestion(pendingChip)}
+                      className="h-8 px-3 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer"
+                    >
+                      {t.yes}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!hasValidKey && (
+                <div
+                  role="status"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-4 py-3 text-[13px]"
+                >
+                  <div className="flex items-center gap-2 text-[var(--text)] min-w-0">
+                    <Lock className="w-4 h-4 text-[var(--warning-text)] shrink-0" strokeWidth={1.6} />
+                    <span>{t.noKeyBanner}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="h-8 px-3.5 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium whitespace-nowrap cursor-pointer"
+                  >
+                    {t.connectProvider}
+                  </button>
+                </div>
+              )}
             </section>
+
+            {/* Primary 2-Column Lower Grid: Proyek Terakhir + Status Studio & Aktivitas */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Left Card: Proyek Terakhir */}
+              <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col">
+                <div className="flex items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-[15px] font-semibold text-[var(--text)] truncate">{t.recentProjects}</h2>
+                    <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                      {activeProjects.length}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenProjects}
+                    className="h-8 px-2.5 rounded-[var(--radius-sm)] text-[12px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                  >
+                    {t.viewAll}
+                  </button>
+                </div>
+
+                {projectsLoading ? (
+                  <div aria-busy="true" aria-label={t.recentProjects} className="space-y-2.5">
+                    {[1, 2, 3].map((row) => (
+                      <div
+                        key={row}
+                        className="h-[58px] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] px-3.5 animate-pulse"
+                      />
+                    ))}
+                  </div>
+                ) : recentProjects.length === 0 ? (
+                  <div className="flex-1 min-h-[180px] flex flex-col items-center justify-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-6 text-center">
+                    <p className="text-[13px] text-[var(--text-muted)] mb-3.5">{t.emptyProjects}</p>
+                    <button
+                      type="button"
+                      disabled={templates.length === 0 || creatingTemplate !== null}
+                      onClick={() => templates[0] && void runCreateTemplate(templates[0].id)}
+                      className="h-8 px-3.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[12.5px] font-medium text-[var(--text)] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {creatingTemplate !== null && creatingTemplate === templates[0]?.id && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />
+                      )}
+                      <span>{t.createFirstProject}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)]/40">
+                    {recentProjects.map((proj) => (
+                      <div
+                        key={proj.id}
+                        className="px-3.5 py-3 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)] transition-colors"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenProject(proj.id)}
+                            className="h-8 -my-1.5 inline-flex items-center text-[13.5px] font-semibold text-[var(--text)] hover:text-[var(--accent-text)] truncate max-w-full cursor-pointer text-left"
+                          >
+                            <span className="truncate">{proj.name}</span>
+                          </button>
+                          <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+                            <span className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10.5px]">
+                              <Globe className="w-3 h-3" strokeWidth={1.6} />
+                              <span className="truncate max-w-[160px]">{proj.stack || t.web}</span>
+                            </span>
+                            <span className="font-mono tabular-nums">
+                              {proj.fileCount} {t.colFile.toLowerCase()}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onOpenProject(proj.id)}
+                          className="h-8 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--accent-border)] text-[12px] font-medium text-[var(--text)] shrink-0 cursor-pointer"
+                        >
+                          {t.open}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Right Card: Status Studio & Aktivitas (strictly real API state, zero skill counts) */}
+              <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[15px] font-semibold text-[var(--text)] flex items-center gap-2 min-w-0">
+                    <Activity className="w-4 h-4 text-[var(--accent-text)] shrink-0" strokeWidth={1.7} />
+                    <span className="truncate">{t.homeStudioStatusTitle}</span>
+                  </h2>
+                  <span className="inline-flex items-center rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-mono font-medium text-[var(--accent-text)] whitespace-nowrap shrink-0">
+                    {runtimeLabel}
+                  </span>
+                </div>
+
+                {/* 3 Real Summary Tiles (no built-in skill numbers leaked) */}
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
+                    <div className="text-[18px] font-semibold font-mono tabular-nums text-[var(--text)]">
+                      {keys.length}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                      {t.homeConnectedProviders}
+                    </div>
+                  </div>
+                  <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
+                    <div className="text-[18px] font-semibold font-mono tabular-nums text-[var(--text)]">
+                      {models.length}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                      {t.homeAvailableModels}
+                    </div>
+                  </div>
+                  <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
+                    <div className="text-[18px] font-semibold font-mono tabular-nums text-[var(--text)]">
+                      {activeProjects.length}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                      {t.homeActiveProjects}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Real Recent Activity Feed */}
+                {activityLoading ? (
+                  <div className="space-y-2 flex-1">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="h-10 rounded-[var(--radius-sm)] bg-[var(--surface-2)] animate-pulse" />
+                    ))}
+                  </div>
+                ) : recentActivity.length === 0 ? (
+                  <div className="flex-1 min-h-[112px] flex items-center justify-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)]/40 text-center text-[12.5px] text-[var(--text-muted)] px-4">
+                    {t.homeRecentActivityEmpty}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--border)] flex-1">
+                    {recentActivity.slice(0, 4).map((item) => {
+                      const Icon = item.kind === 'deployment' ? Rocket : GitCommitHorizontal;
+                      const kindText =
+                        item.kind === 'deployment' ? t.activityKindDeployment : t.activityKindEdit;
+                      return (
+                        <div key={item.id} className="py-2.5 flex items-start justify-between gap-3 text-[12px]">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <Icon className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 mt-1" strokeWidth={1.6} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenProject(item.projectId)}
+                                  className="h-8 -my-1.5 inline-flex items-center font-medium text-[var(--text)] hover:text-[var(--accent-text)] truncate cursor-pointer text-left"
+                                >
+                                  <span className="truncate">{item.projectName}</span>
+                                </button>
+                                <span className="text-[var(--text-muted)] shrink-0">· {kindText}</span>
+                              </div>
+                              <div className="text-[var(--text-muted)] truncate flex items-center gap-1 mt-0.5">
+                                {item.status === 'success' && (
+                                  <CheckCircle2 className="w-3 h-3 text-[var(--success-text)] shrink-0" strokeWidth={1.75} />
+                                )}
+                                {item.status === 'failed' && (
+                                  <AlertCircle className="w-3 h-3 text-[var(--error-text)] shrink-0" strokeWidth={1.75} />
+                                )}
+                                {item.status === 'running' && (
+                                  <Loader2 className="w-3 h-3 animate-spin text-[var(--accent-text)] shrink-0" strokeWidth={1.75} />
+                                )}
+                                <span className="truncate">{item.title}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <time
+                            dateTime={item.createdAt}
+                            className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums whitespace-nowrap shrink-0 mt-0.5"
+                          >
+                            {formatDateTime(item.createdAt, locale)}
+                          </time>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Secondary Section: Velocity Chart + Starter Templates */}
+            <div className="space-y-5">
+              <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col justify-between gap-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-[15px] font-semibold text-[var(--text)]">{t.velocityTitle}</h2>
+                    <p className="text-[12px] text-[var(--text-muted)]">{t.velocitySubtitle}</p>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-[20px] font-semibold font-mono tabular-nums text-[var(--accent-text)]">
+                      {totalCreated14d}
+                    </span>
+                    <div className="text-[11px] text-[var(--text-muted)]">{t.velocityProjectsCreated}</div>
+                  </div>
+                </div>
+
+                {projectsLoading ? (
+                  <div className="h-[190px] w-full rounded-[var(--radius-sm)] bg-[var(--surface-2)] animate-pulse" />
+                ) : totalCreated14d === 0 ? (
+                  <div className="h-[140px] w-full flex items-center justify-center text-center text-[13px] text-[var(--text-muted)] px-4">
+                    {t.velocityEmpty}
+                  </div>
+                ) : (
+                  <div className="h-[190px] w-full min-w-0">
+                    <Suspense
+                      fallback={
+                        <div className="h-[190px] w-full rounded-[var(--radius-sm)] bg-[var(--surface-2)] animate-pulse" />
+                      }
+                    >
+                      <HomeVelocityChart
+                        data={velocityData}
+                        projectsCreatedLabel={t.velocityProjectsCreated}
+                      />
+                    </Suspense>
+                  </div>
+                )}
+              </section>
+
+              {templates.length > 0 && (
+                <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col gap-3.5">
+                  <h2 className="text-[15px] font-semibold text-[var(--text)]">{t.templates}</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {templates.map((tpl) => (
+                      <div
+                        key={tpl.id}
+                        className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-4 flex flex-col justify-between gap-3"
+                      >
+                        <div>
+                          <div className="text-[11px] font-mono text-[var(--text-muted)] mb-1 truncate">
+                            {tpl.stack}
+                          </div>
+                          <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
+                            {locale === 'id' ? tpl.name : tpl.nameEn}
+                          </h3>
+                          <p className="mt-1 text-[12px] text-[var(--text-muted)] leading-relaxed">
+                            {locale === 'id' ? tpl.description : tpl.descriptionEn}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={creatingTemplate !== null}
+                          onClick={() => void runCreateTemplate(tpl.id)}
+                          className="h-8 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent-border)] text-[12px] font-medium text-[var(--text)] self-start flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                          {creatingTemplate === tpl.id && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />}
+                          <span>{t.useTemplate}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+            </div>
           </div>
         ) : (
           /* Lightweight Activity Log Tab */

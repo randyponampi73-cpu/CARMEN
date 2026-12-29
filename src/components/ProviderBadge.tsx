@@ -25,7 +25,7 @@ export function ProviderBadge({ provider, label, customLogoUrl }: ProviderBadgeP
   const text = label || PROVIDER_DISPLAY_NAMES[provider] || provider;
 
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] px-1.5 py-0.5 text-[12px] leading-[16px] font-mono font-medium text-[var(--text-muted)] whitespace-nowrap shrink-0">
+    <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[12px] leading-[16px] font-mono font-medium text-[var(--text-muted)] whitespace-nowrap shrink-0">
       <ProviderLogo provider={provider} customLogoUrl={customLogoUrl} size={13} />
       <span>{text}</span>
     </span>

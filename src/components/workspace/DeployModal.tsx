@@ -1,14 +1,11 @@
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
-  Cloud,
-  Container,
   Download,
   ExternalLink,
-  Globe,
   Loader2,
   Rocket,
-  Server,
   Trash2,
   X,
 } from 'lucide-react';
@@ -16,6 +13,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { COPY, formatDateTime } from '../../i18n';
 import { api } from '../../lib/api';
 import type { DeploymentRecord, DeploymentTarget, DeployTokenStatus, Locale } from '../../types';
+import { CarmenBrandMark } from '../AppHeader';
 import { ModalShell } from '../ConfirmDialog';
 
 interface DeployModalProps {
@@ -25,47 +23,93 @@ interface DeployModalProps {
   onClose: () => void;
 }
 
+function DeployBrandLogo({ target, className = 'w-5 h-5' }: { target: DeploymentTarget; className?: string }) {
+  switch (target) {
+    case 'vercel':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path d="M12 3.2 22 20.5H2L12 3.2Z" fill="#F4F5F8" />
+        </svg>
+      );
+    case 'netlify':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path
+            d="M12 2.4 21.6 12 12 21.6 2.4 12 12 2.4Z"
+            fill="none"
+            stroke="#00C7B7"
+            strokeWidth="2"
+          />
+          <path d="M8.5 12h7M12 8.5v7M9.6 9.6l4.8 4.8M14.4 9.6l-4.8 4.8" stroke="#00C7B7" strokeWidth="1.5" />
+        </svg>
+      );
+    case 'cloudflare-pages':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path
+            d="M17.7 16.9H6.8a3.8 3.8 0 0 1-.4-7.6 5.2 5.2 0 0 1 9.9-1.1 3.7 3.7 0 0 1 1.4 7.2v1.5Z"
+            fill="#F38020"
+          />
+          <path d="M18.2 12.1h2.4a1.9 1.9 0 0 1 .4 3.8h-3.2" fill="#FAAD3F" />
+        </svg>
+      );
+    case 'render':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path
+            d="M16.8 4a3.2 3.2 0 0 0-3.2 3.2v1.1a3.4 3.4 0 0 1-3.4 3.4H5.2V4H16.8ZM5.2 13.7h5.1a3.2 3.2 0 0 1 3.2 3.2V20H5.2v-6.3Z"
+            fill="#F4F5F8"
+          />
+        </svg>
+      );
+    case 'self-hosted':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="4" y="10.5" width="4" height="3.2" rx="0.5" fill="#2496ED" />
+          <rect x="8.8" y="10.5" width="4" height="3.2" rx="0.5" fill="#2496ED" />
+          <rect x="13.6" y="10.5" width="4" height="3.2" rx="0.5" fill="#2496ED" />
+          <rect x="8.8" y="6.6" width="4" height="3.2" rx="0.5" fill="#2496ED" />
+          <path d="M2.5 14.8h15.8c1.1 0 2-.7 2.5-1.7a3.2 3.2 0 0 0-2-1.1c.2 2-.6 6.8-7.4 6.8-6.4 0-8.9-2.2-8.9-4Z" fill="#2496ED" />
+        </svg>
+      );
+  }
+}
+
 const TARGET_OPTIONS: Array<{
   id: DeploymentTarget;
   label: string;
-  descId: string;
-  descEn: string;
-  icon: typeof Rocket;
+  subtitleId: string;
+  subtitleEn: string;
 }> = [
   {
     id: 'vercel',
     label: 'Vercel',
-    descId: 'Deploy langsung via Vercel Deployments API v13.',
-    descEn: 'Direct deploy via Vercel Deployments API v13.',
-    icon: Rocket,
+    subtitleId: 'Deployments API v13',
+    subtitleEn: 'Deployments API v13',
   },
   {
     id: 'netlify',
     label: 'Netlify',
-    descId: 'Unggah paket ZIP proyek langsung ke Netlify Site API.',
-    descEn: 'Upload clean project ZIP directly to Netlify Site API.',
-    icon: Globe,
+    subtitleId: 'Site ZIP API',
+    subtitleEn: 'Site ZIP API',
   },
   {
     id: 'cloudflare-pages',
     label: 'Cloudflare Pages',
-    descId: 'Upload langsung ke Cloudflare Pages Direct Upload v4.',
-    descEn: 'Direct upload via Cloudflare Pages API v4.',
-    icon: Cloud,
+    subtitleId: 'Direct Upload v4',
+    subtitleEn: 'Direct Upload v4',
   },
   {
     id: 'render',
     label: 'Render',
-    descId: 'Picu dan pantau deploy layanan Render melalui REST API v1.',
-    descEn: 'Trigger and monitor Render service deploys via REST API v1.',
-    icon: Server,
+    subtitleId: 'REST API v1',
+    subtitleEn: 'REST API v1',
   },
   {
     id: 'self-hosted',
     label: 'Self-Hosted',
-    descId: 'Hasilkan Dockerfile + docker-compose.yml dan unduh paket ZIP.',
-    descEn: 'Generate Dockerfile + docker-compose.yml and download clean ZIP.',
-    icon: Container,
+    subtitleId: 'Dockerfile + ZIP',
+    subtitleEn: 'Dockerfile + ZIP',
   },
 ];
 
@@ -220,14 +264,14 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
       onClose={onClose}
       busy={submitting}
       ariaLabelledBy={titleId}
-      maxWidthClass="max-w-[720px]"
-      className="max-h-[88vh] flex flex-col overflow-hidden"
+      maxWidthClass="max-w-[660px]"
+      className="max-h-[88vh] flex flex-col overflow-hidden !bg-[var(--surface)] !border-[var(--border)] !p-0"
     >
-      <div className="h-11 px-4 border-b border-[var(--border)] flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2">
-          <Rocket className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.6} />
-          <h2 id={titleId} className="text-[14px] font-semibold text-[var(--text)]">
-            {t.deployModalTitle}
+      <div className="h-12 px-5 border-b border-[var(--border)] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <CarmenBrandMark size="sm" />
+          <h2 id={titleId} className="text-[14px] font-semibold text-[var(--text)] truncate">
+            {isId ? `Deploy Proyek · ${projectName}` : `Deploy Project · ${projectName}`}
           </h2>
         </div>
         <button
@@ -235,61 +279,81 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
           onClick={onClose}
           disabled={submitting}
           aria-label={t.close}
-          className="h-7 w-7 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer disabled:opacity-50"
+          className="h-8 w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer disabled:opacity-50 shrink-0"
         >
           <X className="w-4 h-4" strokeWidth={1.6} />
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" role="radiogroup" aria-label={t.deployTargetAria}>
-          {TARGET_OPTIONS.map((opt) => {
-            const Icon = opt.icon;
-            const selected = target === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => {
-                  setTarget(opt.id);
-                  setErrorMsg(null);
-                }}
-                className={`p-2.5 rounded-[6px] border text-left transition-colors cursor-pointer ${
-                  selected
-                    ? 'border-[var(--accent)] bg-[var(--surface-2)] text-[var(--text)]'
-                    : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)]'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text)]">
-                  <Icon className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.6} />
-                  <span className="truncate">{opt.label}</span>
-                </div>
-                <p className="mt-1 text-[12px] leading-snug text-[var(--text-muted)]">
-                  {isId ? opt.descId : opt.descEn}
-                </p>
-              </button>
-            );
-          })}
-        </div>
+      <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <section className="space-y-2.5">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            {isId ? 'TARGET DEPLOYMENT' : 'DEPLOYMENT TARGET'}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label={t.deployTargetAria}>
+            {TARGET_OPTIONS.map((opt) => {
+              const selected = target === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => {
+                    setTarget(opt.id);
+                    setErrorMsg(null);
+                  }}
+                  className={`relative min-h-[58px] px-3 py-2.5 rounded-[8px] border text-left transition-colors cursor-pointer flex items-center gap-2.5 ${
+                    selected
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                      : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <span className="shrink-0 flex items-center justify-center w-6 h-6">
+                    <DeployBrandLogo target={opt.id} className="w-5 h-5" />
+                  </span>
+                  <span className="min-w-0 pr-4">
+                    <span className="block text-[12px] font-semibold text-[var(--text)] truncate">{opt.label}</span>
+                    <span className="block text-[11px] text-[var(--text-muted)] truncate">
+                      {isId ? opt.subtitleId : opt.subtitleEn}
+                    </span>
+                  </span>
+                  {selected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-2 right-2 w-4 h-4 rounded-full bg-[var(--accent)] text-white flex items-center justify-center"
+                    >
+                      <Check className="w-2.5 h-2.5" strokeWidth={2.8} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
-        <form onSubmit={(e) => void handleDeploy(e)} className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
+        <form onSubmit={(e) => void handleDeploy(e)} className="space-y-4">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            {isId
+              ? `KONFIGURASI ${selectedTargetLabel.toUpperCase()}`
+              : `${selectedTargetLabel.toUpperCase()} CONFIGURATION`}
+          </div>
+
+          <div className="space-y-3">
+            <label className="block space-y-1.5">
               <span className="text-[12px] font-medium text-[var(--text)]">{t.deployNameLabel}</span>
               <input
                 type="text"
                 value={deployName}
                 onChange={(e) => setDeployName(e.target.value)}
                 placeholder="my-carmen-app"
-                className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                className="w-full h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
               />
             </label>
 
             {target !== 'self-hosted' && (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label htmlFor="deploy-api-token" className="text-[12px] font-medium text-[var(--text)]">
                     {target === 'vercel'
                       ? 'Vercel API Token'
@@ -300,16 +364,22 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
                           : 'Cloudflare API Token'}
                   </label>
                   {activeSavedToken && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[var(--success-text)]">
-                      <span>{activeSavedToken.maskedToken}</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        title={activeSavedToken.maskedToken ?? undefined}
+                        className="px-2 py-0.5 rounded-[4px] border border-[var(--success)]/40 bg-[var(--success-soft)] text-[11px] font-medium text-[var(--success-text)]"
+                      >
+                        {isId ? 'Token Tersimpan' : 'Saved Token'}
+                      </span>
                       <button
                         type="button"
                         onClick={() => void handleDeleteSavedToken(activeSavedToken.target)}
                         title={isId ? 'Hapus token tersimpan' : 'Delete saved token'}
                         aria-label={isId ? 'Hapus token tersimpan' : 'Delete saved token'}
-                        className="text-[var(--text-muted)] hover:text-[var(--error-text)] cursor-pointer"
+                        className="min-h-[32px] px-2 rounded-[4px] border border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--text-muted)] hover:text-[var(--error-text)] hover:border-[var(--error)] inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" strokeWidth={1.6} />
+                        <span>{isId ? 'Hapus' : 'Delete'}</span>
                       </button>
                     </span>
                   )}
@@ -322,30 +392,17 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
                   placeholder={
                     activeSavedToken
                       ? isId
-                        ? 'Kosongkan untuk memakai token tersimpan'
-                        : 'Leave blank to use saved encrypted token'
+                        ? `Kosongkan untuk memakai token tersimpan (${activeSavedToken.maskedToken})`
+                        : `Leave blank to use saved token (${activeSavedToken.maskedToken})`
                       : t.deployTokenPlaceholder
                   }
-                  className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-mono text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  className="w-full h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] font-mono text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
                 />
-                <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] cursor-pointer pt-0.5">
-                  <input
-                    type="checkbox"
-                    checked={saveToken}
-                    onChange={(e) => setSaveToken(e.target.checked)}
-                    className="accent-[var(--accent)]"
-                  />
-                  <span>
-                    {isId ? 'Simpan token terenkripsi di vault server' : 'Save token encrypted in server vault'}
-                  </span>
-                </label>
               </div>
             )}
-          </div>
 
-          {target === 'vercel' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-              <label className="block space-y-1">
+            {target === 'vercel' && (
+              <label className="block space-y-1.5">
                 <span className="text-[12px] font-medium text-[var(--text)]">
                   Team ID <span className="text-[var(--text-muted)] font-normal">({t.deployOptional})</span>
                 </span>
@@ -354,79 +411,97 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
                   value={teamId}
                   onChange={(e) => setTeamId(e.target.value)}
                   placeholder="team_..."
-                  className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-mono text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  className="w-full h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] font-mono text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
                 />
               </label>
-              <label className="flex items-center gap-2 h-8 text-[12px] text-[var(--text)] cursor-pointer">
+            )}
+
+            {target === 'netlify' && (
+              <label className="block space-y-1.5">
+                <span className="text-[12px] font-medium text-[var(--text)]">Netlify Site ID</span>
                 <input
-                  type="checkbox"
-                  checked={production}
-                  onChange={(e) => setProduction(e.target.checked)}
-                  className="accent-[var(--accent)]"
+                  type="text"
+                  value={siteId}
+                  onChange={(e) => setSiteId(e.target.value)}
+                  placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                  className="w-full h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] font-mono text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
                 />
-                <span>{t.deployProductionTarget}</span>
               </label>
-            </div>
-          )}
+            )}
 
-          {target === 'netlify' && (
-            <label className="block space-y-1">
-              <span className="text-[12px] font-medium text-[var(--text)]">Netlify Site ID</span>
-              <input
-                type="text"
-                value={siteId}
-                onChange={(e) => setSiteId(e.target.value)}
-                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-                className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-mono text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              />
-            </label>
-          )}
+            {target === 'cloudflare-pages' && (
+              <label className="block space-y-1.5">
+                <span className="text-[12px] font-medium text-[var(--text)]">Cloudflare Account ID</span>
+                <input
+                  type="text"
+                  value={accountId}
+                  onChange={(e) => setAccountId(e.target.value)}
+                  placeholder="32-char Cloudflare Account ID"
+                  className="w-full h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] font-mono text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
+                />
+              </label>
+            )}
 
-          {target === 'cloudflare-pages' && (
-            <label className="block space-y-1">
-              <span className="text-[12px] font-medium text-[var(--text)]">Cloudflare Account ID</span>
-              <input
-                type="text"
-                value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
-                placeholder="32-char Cloudflare Account ID"
-                className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-mono text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              />
-            </label>
-          )}
-
-          {target === 'render' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-              <label className="block space-y-1">
+            {target === 'render' && (
+              <label className="block space-y-1.5">
                 <span className="text-[12px] font-medium text-[var(--text)]">Render Service ID</span>
                 <input
                   type="text"
                   value={serviceId}
                   onChange={(e) => setServiceId(e.target.value)}
                   placeholder="srv-xxxxxxxxxxxxxxxxxxxx"
-                  className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-mono text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  className="w-full h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] font-mono text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
                 />
               </label>
-              <label className="flex items-center gap-2 h-8 text-[12px] text-[var(--text)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={clearCache}
-                  onChange={(e) => setClearCache(e.target.checked)}
-                  className="accent-[var(--accent)]"
-                />
-                <span>{isId ? 'Bersihkan build cache Render' : 'Clear Render build cache'}</span>
-              </label>
-            </div>
-          )}
+            )}
 
-          {target === 'self-hosted' && (
-            <p className="text-[12px] text-[var(--text-muted)]">{t.deploySelfHostedDesc}</p>
-          )}
+            {target === 'self-hosted' && (
+              <p className="text-[12px] text-[var(--text-muted)] leading-relaxed">{t.deploySelfHostedDesc}</p>
+            )}
+
+            {target !== 'self-hosted' && (
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-0.5">
+                <label className="flex items-center gap-2 text-[12px] text-[var(--text)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={saveToken}
+                    onChange={(e) => setSaveToken(e.target.checked)}
+                    className="accent-[var(--accent)] w-3.5 h-3.5"
+                  />
+                  <span>{isId ? 'Simpan token terenkripsi' : 'Save token encrypted'}</span>
+                </label>
+
+                {target === 'vercel' && (
+                  <label className="flex items-center gap-2 text-[12px] text-[var(--text)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={production}
+                      onChange={(e) => setProduction(e.target.checked)}
+                      className="accent-[var(--accent)] w-3.5 h-3.5"
+                    />
+                    <span>{t.deployProductionTarget}</span>
+                  </label>
+                )}
+
+                {target === 'render' && (
+                  <label className="flex items-center gap-2 text-[12px] text-[var(--text)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={clearCache}
+                      onChange={(e) => setClearCache(e.target.checked)}
+                      className="accent-[var(--accent)] w-3.5 h-3.5"
+                    />
+                    <span>{isId ? 'Bersihkan build cache Render' : 'Clear Render build cache'}</span>
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
 
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-[6px] border border-[var(--error)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--error-text)] flex items-start gap-2"
+              className="rounded-[6px] border border-[var(--error)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--error-text)] flex items-start gap-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
               <span className="break-words">{errorMsg}</span>
@@ -438,7 +513,7 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
               type="button"
               disabled={downloadingZip}
               onClick={() => void handleDownloadZip()}
-              className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[12px] text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="min-h-[36px] px-3.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] hover:bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[12px] font-medium text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {downloadingZip ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />
@@ -451,7 +526,7 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
             <button
               type="submit"
               disabled={submitting}
-              className="h-8 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              className="min-h-[36px] px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
               {submitting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.8} />
@@ -470,9 +545,9 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
         </form>
 
         {latestDeployment && (
-          <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text)]">
+          <div className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--text)]">
                 {latestDeployment.status === 'failed' ? (
                   <AlertCircle className="w-4 h-4 text-[var(--error-text)]" strokeWidth={1.6} />
                 ) : latestDeployment.status === 'pending' ? (
@@ -497,7 +572,7 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
               )}
             </div>
 
-            <div className="max-h-36 overflow-y-auto rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2 font-mono text-[12px] space-y-1">
+            <div className="max-h-36 overflow-y-auto rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-2 font-mono text-[12px] space-y-1">
               {latestDeployment.logs.map((l, idx) => (
                 <div
                   key={`${l.timestamp}-${idx}`}
@@ -517,7 +592,7 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
             {selfHostedArtifacts && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                 {Object.entries(selfHostedArtifacts).map(([file, content]) => (
-                  <div key={file} className="rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-2">
+                  <div key={file} className="rounded-[6px] border border-[var(--border)] bg-[var(--surface)] p-2">
                     <div className="text-[12px] font-mono font-semibold text-[var(--text)] mb-1">{file}</div>
                     <pre className="text-[12px] font-mono text-[var(--text-muted)] whitespace-pre-wrap overflow-x-auto">
                       {content.trim()}
@@ -529,14 +604,16 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <div className="text-[12px] font-semibold text-[var(--text)]">{t.deployHistoryTitle}</div>
+        <section className="space-y-2 pt-1 border-t border-[var(--border)]">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            {isId ? 'RIWAYAT DEPLOYMENT' : 'DEPLOYMENT HISTORY'}
+          </div>
           {loadingHistory ? (
             <div className="text-[12px] text-[var(--text-muted)]">{t.deployLoadingHistory}</div>
           ) : historyError ? (
             <div
               role="alert"
-              className="rounded-[6px] border border-[var(--error)] bg-[var(--surface-2)] px-3 py-2 text-[12px] text-[var(--error-text)] flex items-start gap-2"
+              className="rounded-[6px] border border-[var(--error)] bg-[var(--bg)] px-3 py-2 text-[12px] text-[var(--error-text)] flex items-start gap-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
               <span className="break-words">{historyError}</span>
@@ -544,48 +621,50 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
           ) : history.length === 0 ? (
             <div className="text-[12px] text-[var(--text-muted)]">{t.deployNoHistory}</div>
           ) : (
-            <div className="divide-y divide-[var(--border)] rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)]">
-              {history.slice(0, 8).map((item) => (
-                <div key={item.id} className="px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-[var(--text)]">{item.target}</span>
-                      <span
-                        className={`font-mono text-[12px] ${
-                          item.status === 'failed'
-                            ? 'text-[var(--error-text)]'
-                            : item.status === 'ready'
-                              ? 'text-[var(--success-text)]'
-                              : 'text-[var(--warning-text)]'
-                        }`}
-                      >
-                        {item.status}
+            <div className="divide-y divide-[var(--border)] rounded-[8px] border border-[var(--border)] bg-[var(--bg)]">
+              {history.slice(0, 8).map((item) => {
+                const statusUpper = item.status.toUpperCase();
+                const statusClasses =
+                  item.status === 'failed'
+                    ? 'border-[var(--error)]/40 bg-[var(--error-soft)] text-[var(--error-text)]'
+                    : item.status === 'ready'
+                      ? 'border-[var(--success)]/40 bg-[var(--success-soft)] text-[var(--success-text)]'
+                      : 'border-[var(--warning)]/40 bg-[var(--warning-soft)] text-[var(--warning-text)]';
+                return (
+                  <div key={item.id} className="px-3 py-2.5 flex items-center justify-between gap-3 text-[12px]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="shrink-0 w-4 h-4 flex items-center justify-center">
+                        <DeployBrandLogo target={item.target} className="w-4 h-4" />
                       </span>
+                      <span className="font-medium text-[var(--text)] capitalize shrink-0">{item.target}</span>
+                      <span className={`px-1.5 py-0.5 rounded-[4px] border text-[10px] font-mono font-semibold shrink-0 ${statusClasses}`}>
+                        {statusUpper}
+                      </span>
+                      {item.deploymentUrl && /^https?:\/\//i.test(item.deploymentUrl.trim()) ? (
+                        <a
+                          href={item.deploymentUrl.trim()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-mono text-[var(--text-muted)] hover:text-[var(--accent-text)] truncate inline-flex items-center gap-1"
+                        >
+                          <span className="truncate">{item.deploymentUrl.replace(/^https?:\/\//i, '')}</span>
+                          <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={1.6} />
+                        </a>
+                      ) : (
+                        <span className="font-mono text-[var(--text-muted)] truncate">
+                          {item.externalId || item.projectName}
+                        </span>
+                      )}
                     </div>
-                    <div className="text-[12px] font-mono text-[var(--text-muted)] truncate">
-                      {formatDateTime(item.createdAt, locale)} · {item.projectName}
-                    </div>
-                  </div>
-                  {item.deploymentUrl && /^https?:\/\//i.test(item.deploymentUrl.trim()) ? (
-                    <a
-                      href={item.deploymentUrl.trim()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[12px] font-mono text-[var(--accent-text)] hover:underline shrink-0 inline-flex items-center gap-1"
-                    >
-                      <span>{t.open}</span>
-                      <ExternalLink className="w-3 h-3" strokeWidth={1.6} />
-                    </a>
-                  ) : (
-                    <span className="text-[12px] font-mono text-[var(--text-muted)] shrink-0">
-                      {item.externalId || item.id}
+                    <span className="text-[11px] font-mono text-[var(--text-muted)] shrink-0 hidden sm:inline">
+                      {formatDateTime(item.createdAt, locale)}
                     </span>
-                  )}
-                </div>
-              ))}
+                  </div>
+                );
+              })}
             </div>
           )}
-        </div>
+        </section>
       </div>
     </ModalShell>
   );

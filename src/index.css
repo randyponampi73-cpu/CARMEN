@@ -194,6 +194,36 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Pure-CSS lightweight canvas texture: micro-dot matrix, fading grid, and ambient maroon glow */
+.carmen-canvas-bg {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 68% 42% at 50% 0%, rgba(143, 29, 54, 0.12), transparent 72%),
+    radial-gradient(rgba(255, 255, 255, 0.036) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+
+.carmen-canvas-bg::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
+  background-size: 96px 96px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 68% at 50% 14%, #000 18%, transparent 78%);
+  mask-image: radial-gradient(ellipse 80% 68% at 50% 14%, #000 18%, transparent 78%);
+}
+
+.carmen-canvas-bg > * {
+  position: relative;
+  z-index: 1;
+}
+
 /* Bento dashboard layout — single column on mobile, asymmetric multi-span Bento on tablet & desktop */
 .carmen-bento-grid {
   display: grid;
@@ -315,4 +345,135 @@
     background-clip: border-box !important;
     color: var(--accent-text) !important;
   }
+}
+
+/* ============================================================================
+   Fase 2 Preview Device Frames — Pure CSS Outer Wrapper Around PreviewPane
+   (Keeps PreviewPane.tsx completely untouched as a security invariant)
+   ============================================================================ */
+.carmen-preview-host [data-preview-state] > div:last-child {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 64% 40% at 50% 0%, rgba(143, 29, 54, 0.14), transparent 72%),
+    radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 22px 22px;
+}
+
+/* Desktop (macOS) browser chrome frame */
+@media (min-width: 640px) {
+  .carmen-preview-host:has([data-preview-viewport="desktop"]) [data-preview-state] > div:last-child {
+    padding: 16px 20px;
+  }
+
+  .carmen-preview-host:has([data-preview-viewport="desktop"]) [data-preview-state] > div:last-child > div {
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    box-shadow: var(--shadow-float);
+  }
+
+  .carmen-preview-host:has([data-preview-viewport="desktop"]) [data-preview-state] > div:last-child > div::before {
+    content: '';
+    display: block;
+    height: 32px;
+    flex-shrink: 0;
+    background-color: #171A23;
+    border-bottom: 1px solid var(--border);
+    background-image:
+      radial-gradient(circle at 18px 16px, #FF5F56 5px, transparent 5.5px),
+      radial-gradient(circle at 36px 16px, #FFBD2E 5px, transparent 5.5px),
+      radial-gradient(circle at 54px 16px, #27C93F 5px, transparent 5.5px),
+      linear-gradient(#0A0B0F, #0A0B0F),
+      linear-gradient(#252A36, #252A36);
+    background-repeat: no-repeat;
+    background-size:
+      100% 100%,
+      100% 100%,
+      100% 100%,
+      min(280px, 46%) 18px,
+      calc(min(280px, 46%) + 2px) 20px;
+    background-position:
+      0 0,
+      0 0,
+      0 0,
+      center center,
+      center center;
+  }
+}
+
+/* Tablet (iPadOS) hardware bezel frame */
+.carmen-preview-host:has([data-preview-viewport="tablet"]) [data-preview-state] > div:last-child {
+  padding: 20px;
+  align-items: center;
+}
+
+.carmen-preview-host:has([data-preview-viewport="tablet"]) [data-preview-state] > div:last-child > div {
+  border: 10px solid #1A1E28;
+  outline: 1px solid var(--border-strong);
+  border-radius: 26px;
+  box-shadow: var(--shadow-float);
+}
+
+.carmen-preview-host:has([data-preview-viewport="tablet"]) [data-preview-state] > div:last-child > div::before {
+  content: '';
+  display: block;
+  height: 18px;
+  flex-shrink: 0;
+  background-color: #0F1219;
+  border-bottom: 1px solid #1F2430;
+  background-image: radial-gradient(circle at center, #2B3345 3px, transparent 3.5px);
+  background-repeat: no-repeat;
+}
+
+.carmen-preview-host:has([data-preview-viewport="tablet"]) [data-preview-state] > div:last-child > div::after {
+  content: '';
+  display: block;
+  height: 14px;
+  flex-shrink: 0;
+  background-color: #0F1219;
+  border-top: 1px solid #1F2430;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24));
+  background-repeat: no-repeat;
+  background-size: 96px 3px;
+  background-position: center center;
+}
+
+/* Mobile (iOS) hardware bezel frame with Dynamic Island */
+.carmen-preview-host:has([data-preview-viewport="mobile"]) [data-preview-state] > div:last-child {
+  padding: 20px;
+  align-items: center;
+}
+
+.carmen-preview-host:has([data-preview-viewport="mobile"]) [data-preview-state] > div:last-child > div {
+  border: 10px solid #1A1E28;
+  outline: 1px solid var(--border-strong);
+  border-radius: 40px;
+  box-shadow: var(--shadow-float);
+}
+
+.carmen-preview-host:has([data-preview-viewport="mobile"]) [data-preview-state] > div:last-child > div::before {
+  content: '';
+  display: block;
+  height: 26px;
+  flex-shrink: 0;
+  background-color: #0A0B0F;
+  background-image:
+    radial-gradient(circle at calc(50% + 24px) 13px, #1D273B 3px, transparent 3.5px),
+    linear-gradient(#161922, #161922);
+  background-repeat: no-repeat;
+  background-size: 100% 100%, 76px 16px;
+  background-position: 0 0, center 5px;
+  border-bottom: 1px solid #1A1E28;
+}
+
+.carmen-preview-host:has([data-preview-viewport="mobile"]) [data-preview-state] > div:last-child > div::after {
+  content: '';
+  display: block;
+  height: 18px;
+  flex-shrink: 0;
+  background-color: #0A0B0F;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.28));
+  background-repeat: no-repeat;
+  background-size: 108px 4px;
+  background-position: center center;
+  border-top: 1px solid #1A1E28;
 }

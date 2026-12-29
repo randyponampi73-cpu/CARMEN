@@ -1,16 +1,12 @@
 import {
-  ClipboardList,
-  KeyRound,
+  Loader2,
+  Pencil,
   RefreshCw,
-  Shield,
   Trash2,
-  UserCheck,
-  UserX,
-  Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../lib/api';
 import { formatDateTime } from '../i18n';
+import { api } from '../lib/api';
 import type {
   AdminAuditLogEntry,
   AdminPlatformKeyStatus,
@@ -21,7 +17,8 @@ import type {
   UserProfile,
 } from '../types';
 import { HostSandboxBanner } from './HostSandboxBanner';
-import { Alert, Badge, Button, Card } from './ui';
+import { ProviderLogo } from './ModelIdentityBadge';
+import { Alert } from './ui';
 
 interface AdminViewProps {
   user: UserProfile;
@@ -30,13 +27,22 @@ interface AdminViewProps {
 }
 
 const PROVIDER_LABELS: Record<BuiltInProviderId, string> = {
-  coarena: 'Coarena AI',
-  gemini: 'Google Gemini',
+  coarena: 'CoArena',
+  gemini: 'Gemini',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   openrouter: 'OpenRouter',
   groq: 'Groq',
 };
+
+const PROVIDER_ORDER: BuiltInProviderId[] = [
+  'anthropic',
+  'openai',
+  'openrouter',
+  'groq',
+  'gemini',
+  'coarena',
+];
 
 export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: AdminViewProps) {
   const isId = user.locale === 'id';
@@ -84,7 +90,13 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
       setAuditLogs(logsRes.logs);
     } catch (err) {
       if (!mountedRef.current || seq !== loadSeqRef.current) return;
-      setError(err instanceof Error ? err.message : isIdRef.current ? 'Gagal memuat data admin.' : 'Failed to load admin data.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isIdRef.current
+            ? 'Gagal memuat data admin.'
+            : 'Failed to load admin data.'
+      );
     } finally {
       if (mountedRef.current && seq === loadSeqRef.current) {
         setLoading(false);
@@ -222,330 +234,408 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
     }
   }
 
+  const orderedPlatformKeys = [...platformKeys].sort(
+    (a, b) => PROVIDER_ORDER.indexOf(a.provider) - PROVIDER_ORDER.indexOf(b.provider)
+  );
+
   return (
     <main className="flex-1 w-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-[1160px] px-4 sm:px-6 py-6 pb-20 sm:pb-10 space-y-6 carmen-fade-in">
-      <HostSandboxBanner freeSandbox={freeSandboxStatus} />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <Shield className="w-5 h-5 text-[var(--accent-text)]" strokeWidth={1.8} />
-            <h1 className="text-[20px] font-semibold tracking-tight text-[var(--text)]">
-              {isId ? 'Panel Administrator' : 'Administrator Console'}
+      <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-8 py-6 pb-24 sm:pb-10 space-y-5 carmen-fade-in">
+        <HostSandboxBanner freeSandbox={freeSandboxStatus} />
+
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text)]">
+              {isId ? 'Panel Admin' : 'Admin Console'}
             </h1>
+            <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
+              {isId
+                ? 'Kelola API key platform terenkripsi, akun pengguna, pendaftaran publik, dan log audit.'
+                : 'Manage encrypted platform API keys, user accounts, public registration, and audit logs.'}
+            </p>
           </div>
-          <p className="text-[13px] text-[var(--text-muted)] mt-1">
-            {isId
-              ? 'Kelola API key platform terenkripsi, akun pengguna, pendaftaran publik, dan log audit.'
-              : 'Manage encrypted platform API keys, user accounts, public registration, and audit logs.'}
-          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void loadAll()}
+            className="h-9 px-3.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.6} />
+            <span>{isId ? 'Muat Ulang' : 'Refresh'}</span>
+          </button>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => void loadAll()} disabled={loading}>
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>{isId ? 'Muat Ulang' : 'Refresh'}</span>
-        </Button>
-      </div>
 
-      {error && <Alert tone="error">{error}</Alert>}
-      {notice && <Alert tone="success">{notice}</Alert>}
+        {error && <Alert tone="error">{error}</Alert>}
+        {notice && <Alert tone="success">{notice}</Alert>}
 
-      {/* Registration Switch */}
-      <Card className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
+        {/* Section 1: Public Registration Toggle */}
+        <section className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-0.5">
             <h2 className="text-[14px] font-semibold text-[var(--text)]">
-              {isId ? 'Pendaftaran Akun Publik' : 'Public Account Registration'}
+              {isId ? 'Pendaftaran Publik' : 'Public Registration'}
             </h2>
-            <Badge tone={settings.publicRegistrationEnabled ? 'success' : 'warning'}>
-              {settings.publicRegistrationEnabled
-                ? isId ? 'Dibuka' : 'Open'
-                : isId ? 'Ditutup' : 'Closed'}
-            </Badge>
+            <p className="text-[12px] text-[var(--text-muted)]">
+              {isId
+                ? 'Mengizinkan pengguna baru mendaftar secara mandiri. Saat ditutup, pendaftaran publik ditolak (HTTP 403).'
+                : 'Allow new users to register directly. When closed, public sign-up returns HTTP 403.'}
+            </p>
           </div>
-          <p className="text-[12px] text-[var(--text-muted)] mt-1">
-            {isId
-              ? 'Saat ditutup, formulir pendaftaran publik menolak pembuatan akun baru dengan HTTP 403.'
-              : 'When closed, public sign-up rejects new registrations with HTTP 403.'}
-          </p>
-        </div>
-        <Button
-          variant={settings.publicRegistrationEnabled ? 'secondary' : 'primary'}
-          size="sm"
-          disabled={busyAction === 'toggle-reg'}
-          onClick={() => void handleToggleRegistration()}
-        >
-          {settings.publicRegistrationEnabled
-            ? isId ? 'Tutup Pendaftaran' : 'Close Registration'
-            : isId ? 'Buka Pendaftaran' : 'Open Registration'}
-        </Button>
-      </Card>
+          <div className="flex items-center gap-3 shrink-0">
+            <span
+              className={`text-[12.5px] font-medium ${
+                settings.publicRegistrationEnabled ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              {settings.publicRegistrationEnabled
+                ? isId
+                  ? 'Terbuka'
+                  : 'Open'
+                : isId
+                  ? 'Ditutup'
+                  : 'Closed'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.publicRegistrationEnabled}
+              aria-label={isId ? 'Ubah status pendaftaran publik' : 'Toggle public registration'}
+              disabled={busyAction === 'toggle-reg'}
+              onClick={() => void handleToggleRegistration()}
+              className="min-h-[32px] min-w-[44px] flex items-center justify-center cursor-pointer disabled:opacity-50"
+            >
+              {busyAction === 'toggle-reg' ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--text-muted)]" />
+              ) : (
+                <span
+                  className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors ${
+                    settings.publicRegistrationEnabled
+                      ? 'bg-[var(--accent)] border-[var(--accent)]'
+                      : 'bg-[var(--surface-2)] border-[var(--border-strong)]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform mt-[3px] ${
+                      settings.publicRegistrationEnabled ? 'translate-x-[22px]' : 'translate-x-[3px]'
+                    }`}
+                  />
+                </span>
+              )}
+            </button>
+          </div>
+        </section>
 
-      {/* Platform API Keys */}
-      <Card className="p-4 sm:p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-[var(--accent-text)]" />
-          <h2 className="text-[15px] font-semibold text-[var(--text)]">
-            {isId ? 'API Key Platform (Terenkripsi)' : 'Platform API Keys (Encrypted Vault)'}
-          </h2>
-        </div>
-        <p className="text-[12px] text-[var(--text-muted)]">
-          {isId
-            ? 'Urutan prioritas resolusi kunci: Kunci BYOK Pengguna > Kunci Platform di Database > Variabel .env.'
-            : 'Key resolution order: User BYOK Key > Platform Database Vault Key > Environment (.env) Key.'}
-        </p>
+        {/* Middle 2-Column Grid: Platform API Keys + User Accounts */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+          {/* Section 2: Encrypted Platform API Keys (6 providers) */}
+          <section className="xl:col-span-5 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+            <div>
+              <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
+                {isId ? 'API Key Platform Terenkripsi' : 'Encrypted Platform API Keys'}
+              </h2>
+              <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                {isId
+                  ? 'Prioritas resolusi: BYOK Pengguna > Database > .env.'
+                  : 'Resolution order: User BYOK > Database > .env.'}
+              </p>
+            </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {platformKeys.map((item) => {
-            const isEditing = editingProvider === item.provider;
-            return (
-              <div
-                key={item.provider}
-                className="rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-3.5 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[13px] font-semibold text-[var(--text)]">
-                      {PROVIDER_LABELS[item.provider]}
-                    </div>
-                    <div className="text-[11px] font-mono text-[var(--text-muted)]">
-                      {item.configured && item.keyLast4
-                        ? `••••${item.keyLast4}`
-                        : isId ? 'Belum dikonfigurasi' : 'Not configured'}
-                    </div>
-                  </div>
-                  <Badge tone={item.source === 'db' ? 'success' : item.source === 'env' ? 'info' : 'neutral'}>
-                    {item.source === 'db'
-                      ? 'Vault DB'
-                      : item.source === 'env'
-                        ? '.env'
-                        : isId ? 'Kosong' : 'Empty'}
-                  </Badge>
-                </div>
-
-                {isEditing ? (
-                  <div className="space-y-2">
-                    <input
-                      type="password"
-                      value={keyDraft}
-                      onChange={(e) => setKeyDraft(e.target.value)}
-                      placeholder={isId ? 'Masukkan API key baru...' : 'Enter new API key...'}
-                      aria-label={isId ? `API key platform ${PROVIDER_LABELS[item.provider]}` : `${PROVIDER_LABELS[item.provider]} platform API key`}
-                      autoComplete="off"
-                      className="w-full h-9 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] font-mono text-[var(--text)]"
-                    />
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        disabled={savingKey || keyDraft.trim().length < 4}
-                        onClick={() => void handleSavePlatformKey(item.provider)}
-                      >
-                        {isId ? 'Simpan' : 'Save'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setEditingProvider(null);
-                          setKeyDraft('');
-                        }}
-                      >
-                        {isId ? 'Batal' : 'Cancel'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        setEditingProvider(item.provider);
-                        setKeyDraft('');
-                      }}
-                    >
-                      {item.source === 'db'
-                        ? isId ? 'Ganti Kunci' : 'Rotate Key'
-                        : isId ? 'Atur Kunci DB' : 'Set DB Key'}
-                    </Button>
-                    {item.source === 'db' && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyAction === `del-key-${item.provider}`}
-                        onClick={() => void handleDeletePlatformKey(item.provider)}
-                      >
-                        <Trash2 className="w-3.5 h-3.5 text-[var(--error-text)]" />
-                        <span className="text-[var(--error-text)]">{isId ? 'Hapus' : 'Remove'}</span>
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </Card>
-
-      {/* Users Management */}
-      <Card className="p-4 sm:p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Users className="w-4 h-4 text-[var(--accent-text)]" />
-          <h2 className="text-[15px] font-semibold text-[var(--text)]">
-            {isId ? `Pengguna (${users.length})` : `Users (${users.length})`}
-          </h2>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-[12px] border-collapse">
-            <thead>
-              <tr className="border-b border-[var(--border)] text-[var(--text-muted)]">
-                <th className="py-2 pr-3 font-medium">{isId ? 'Pengguna' : 'User'}</th>
-                <th className="py-2 pr-3 font-medium">{isId ? 'Peran' : 'Role'}</th>
-                <th className="py-2 pr-3 font-medium">Status</th>
-                <th className="py-2 pr-3 font-medium">{isId ? 'Proyek' : 'Projects'}</th>
-                <th className="py-2 font-medium text-right">{isId ? 'Aksi' : 'Actions'}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border)]">
-              {users.map((u) => {
-                const isSelf = u.id === user.id;
-                const isResetting = resetUserId === u.id;
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {orderedPlatformKeys.map((item) => {
+                const isEditing = editingProvider === item.provider;
+                const sourceLabel =
+                  item.source === 'db'
+                    ? 'Database'
+                    : item.source === 'env'
+                      ? '.env'
+                      : isId
+                        ? 'Kosong'
+                        : 'Empty';
                 return (
-                  <tr key={u.id}>
-                    <td className="py-2.5 pr-3">
-                      <div className="font-medium text-[var(--text)]">{u.name}</div>
-                      <div className="font-mono text-[11px] text-[var(--text-muted)]">{u.email}</div>
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <Badge tone={u.role === 'admin' ? 'accent' : 'neutral'}>{u.role}</Badge>
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <Badge tone={u.isActive ? 'success' : 'error'}>
-                        {u.isActive ? (isId ? 'Aktif' : 'Active') : isId ? 'Nonaktif' : 'Disabled'}
-                      </Badge>
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono text-[var(--text-muted)]">{u.projectsCount}</td>
-                    <td className="py-2.5 text-right">
-                      {isResetting ? (
-                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                          <input
-                            type="password"
-                            value={resetPasswordDraft}
-                            onChange={(e) => setResetPasswordDraft(e.target.value)}
-                            placeholder={isId ? 'Sandi baru (min 8)' : 'New password (8+)'}
-                            aria-label={isId ? `Kata sandi baru untuk ${u.email}` : `New password for ${u.email}`}
-                            className="h-8 w-40 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)]"
-                          />
-                          <Button
-                            size="sm"
-                            disabled={busyAction === `reset-${u.id}`}
-                            onClick={() => void handleResetPassword(u.id)}
+                  <div
+                    key={item.provider}
+                    className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 space-y-2.5 flex flex-col justify-between"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <ProviderLogo provider={item.provider} size={16} />
+                          <span className="text-[13px] font-semibold text-[var(--text)] truncate">
+                            {PROVIDER_LABELS[item.provider]}
+                          </span>
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-[4px] border text-[10px] font-mono shrink-0 ${
+                            item.source === 'db'
+                              ? 'border-[var(--success)]/40 bg-[var(--success-soft)] text-[var(--success-text)]'
+                              : item.source === 'env'
+                                ? 'border-[var(--info)]/40 bg-[var(--info-soft)] text-[var(--info-text)]'
+                                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+                          }`}
+                        >
+                          {sourceLabel}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
+                        {item.configured && item.keyLast4
+                          ? `••••${item.keyLast4}`
+                          : isId
+                            ? 'Belum dikonfigurasi'
+                            : 'Not configured'}
+                      </div>
+                    </div>
+
+                    {isEditing ? (
+                      <div className="space-y-2">
+                        <input
+                          type="password"
+                          value={keyDraft}
+                          onChange={(e) => setKeyDraft(e.target.value)}
+                          placeholder={isId ? 'Masukkan API key...' : 'Enter API key...'}
+                          aria-label={
+                            isId
+                              ? `API key platform ${PROVIDER_LABELS[item.provider]}`
+                              : `${PROVIDER_LABELS[item.provider]} platform API key`
+                          }
+                          autoComplete="off"
+                          className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={savingKey || keyDraft.trim().length < 4}
+                            onClick={() => void handleSavePlatformKey(item.provider)}
+                            className="min-h-[32px] px-2.5 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
                           >
-                            {isId ? 'Simpan' : 'Apply'}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
+                            {isId ? 'Simpan' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
-                              setResetUserId(null);
-                              setResetPasswordDraft('');
+                              setEditingProvider(null);
+                              setKeyDraft('');
                             }}
+                            className="min-h-[32px] px-2.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
                           >
                             {isId ? 'Batal' : 'Cancel'}
-                          </Button>
+                          </button>
                         </div>
-                      ) : (
-                        <div className="inline-flex items-center gap-1.5">
-                          {!isSelf && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => {
-                                setResetUserId(u.id);
-                                setResetPasswordDraft('');
-                              }}
-                            >
-                              {isId ? 'Reset Sandi' : 'Reset Password'}
-                            </Button>
-                          )}
-                          {!isSelf && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={busyAction === `status-${u.id}`}
-                              onClick={() => void handleToggleUserStatus(u)}
-                            >
-                              {u.isActive ? (
-                                <>
-                                  <UserX className="w-3.5 h-3.5 text-[var(--error-text)]" />
-                                  <span className="text-[var(--error-text)]">
-                                    {isId ? 'Nonaktifkan' : 'Disable'}
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  <UserCheck className="w-3.5 h-3.5 text-[var(--success-text)]" />
-                                  <span className="text-[var(--success-text)]">
-                                    {isId ? 'Aktifkan' : 'Activate'}
-                                  </span>
-                                </>
-                              )}
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProvider(item.provider);
+                            setKeyDraft('');
+                          }}
+                          className="min-h-[32px] flex-1 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--text)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" strokeWidth={1.6} />
+                          <span>Edit</span>
+                        </button>
+                        {item.source === 'db' && (
+                          <button
+                            type="button"
+                            disabled={busyAction === `del-key-${item.provider}`}
+                            onClick={() => void handleDeletePlatformKey(item.provider)}
+                            className="min-h-[32px] px-2.5 rounded-[6px] border border-[var(--error)]/40 bg-[var(--surface)] hover:bg-[var(--error-soft)] text-[11.5px] font-medium text-[var(--error-text)] inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3 h-3" strokeWidth={1.6} />
+                            <span>{isId ? 'Hapus' : 'Remove'}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-      </Card>
+            </div>
+          </section>
 
-      {/* Audit Logs */}
-      <Card className="p-4 sm:p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <ClipboardList className="w-4 h-4 text-[var(--accent-text)]" />
-          <h2 className="text-[15px] font-semibold text-[var(--text)]">
-            {isId ? 'Log Audit Admin' : 'Admin Audit Log'}
-          </h2>
-        </div>
+          {/* Section 3: User Accounts (NO "+ Tambah Pengguna") */}
+          <section className="xl:col-span-7 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--border)]">
+              <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
+                {isId ? `Akun Pengguna (${users.length})` : `User Accounts (${users.length})`}
+              </h2>
+              <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                {isId ? 'Daftar pengguna terdaftar pada platform Carmen.' : 'Registered user accounts on this instance.'}
+              </p>
+            </div>
 
-        {auditLogs.length === 0 ? (
-          <p className="text-[12px] text-[var(--text-muted)]">
-            {isId ? 'Belum ada aktivitas administratif tercatat.' : 'No administrative actions recorded yet.'}
-          </p>
-        ) : (
-          <div className="overflow-x-auto max-h-80 overflow-y-auto">
-            <table className="w-full text-left text-[12px] border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--border)] text-[var(--text-muted)]">
-                  <th className="py-2 pr-3 font-medium">{isId ? 'Waktu' : 'Time'}</th>
-                  <th className="py-2 pr-3 font-medium">{isId ? 'Aktor' : 'Actor'}</th>
-                  <th className="py-2 pr-3 font-medium">{isId ? 'Aksi' : 'Action'}</th>
-                  <th className="py-2 font-medium">{isId ? 'Target / Detail' : 'Target / Details'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border)]">
-                {auditLogs.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className="py-2 pr-3 font-mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-                      {formatDateTime(entry.createdAt, user.locale)}
-                    </td>
-                    <td className="py-2 pr-3 font-mono text-[11px] text-[var(--text)]">{entry.actorEmail}</td>
-                    <td className="py-2 pr-3 font-mono text-[11px] text-[var(--accent-text)]">{entry.action}</td>
-                    <td className="py-2 font-mono text-[11px] text-[var(--text-muted)]">
-                      {entry.targetId ? `${entry.targetType}:${entry.targetId}` : entry.targetType}{' '}
-                      {Object.keys(entry.details).length > 0 ? JSON.stringify(entry.details) : ''}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-[12px] border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-[var(--text-muted)]">
+                    <th className="py-2.5 px-4 font-medium">{isId ? 'Nama' : 'Name'}</th>
+                    <th className="py-2.5 px-3 font-medium">Email</th>
+                    <th className="py-2.5 px-3 font-medium">{isId ? 'Peran' : 'Role'}</th>
+                    <th className="py-2.5 px-3 font-medium">Status</th>
+                    <th className="py-2.5 px-4 font-medium text-right">{isId ? 'Aksi' : 'Actions'}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {users.map((u) => {
+                    const isSelf = u.id === user.id;
+                    const isResetting = resetUserId === u.id;
+                    return (
+                      <tr key={u.id} className="hover:bg-[var(--surface-2)]/60">
+                        <td className="py-2.5 px-4 font-medium text-[var(--text)] whitespace-nowrap">{u.name}</td>
+                        <td className="py-2.5 px-3 font-mono text-[11.5px] text-[var(--text-muted)] whitespace-nowrap">
+                          {u.email}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-[5px] border text-[11px] font-medium capitalize ${
+                              u.role === 'admin'
+                                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {u.role}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 text-[11.5px] font-medium ${
+                              u.isActive ? 'text-[var(--success-text)]' : 'text-[var(--error-text)]'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${u.isActive ? 'bg-[var(--success)]' : 'bg-[var(--error)]'}`}
+                              aria-hidden="true"
+                            />
+                            <span>{u.isActive ? (isId ? 'Aktif' : 'Active') : isId ? 'Nonaktif' : 'Disabled'}</span>
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          {isResetting ? (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <input
+                                type="password"
+                                value={resetPasswordDraft}
+                                onChange={(e) => setResetPasswordDraft(e.target.value)}
+                                placeholder={isId ? 'Sandi baru (min 8)' : 'New password (8+)'}
+                                aria-label={isId ? `Kata sandi baru untuk ${u.email}` : `New password for ${u.email}`}
+                                className="h-8 w-36 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[12px] text-[var(--text)]"
+                              />
+                              <button
+                                type="button"
+                                disabled={busyAction === `reset-${u.id}`}
+                                onClick={() => void handleResetPassword(u.id)}
+                                className="min-h-[32px] px-2.5 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
+                              >
+                                {isId ? 'Simpan' : 'Apply'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetUserId(null);
+                                  setResetPasswordDraft('');
+                                }}
+                                className="min-h-[32px] px-2.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[11.5px] text-[var(--text-muted)] cursor-pointer"
+                              >
+                                {isId ? 'Batal' : 'Cancel'}
+                              </button>
+                            </div>
+                          ) : isSelf ? (
+                            <span className="text-[11px] text-[var(--text-muted)]">{isId ? 'Akun Anda' : 'You'}</span>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetUserId(u.id);
+                                  setResetPasswordDraft('');
+                                }}
+                                className="min-h-[32px] px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] hover:bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--text)] cursor-pointer"
+                              >
+                                {isId ? 'Reset Sandi' : 'Reset Password'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyAction === `status-${u.id}`}
+                                onClick={() => void handleToggleUserStatus(u)}
+                                className={`min-h-[32px] px-2.5 rounded-[6px] border bg-[var(--bg)] text-[11.5px] font-medium cursor-pointer disabled:opacity-50 ${
+                                  u.isActive
+                                    ? 'border-[var(--border-strong)] text-[var(--text-muted)] hover:border-[var(--error)] hover:text-[var(--error-text)]'
+                                    : 'border-[var(--success)]/40 text-[var(--success-text)] hover:bg-[var(--success-soft)]'
+                                }`}
+                              >
+                                {u.isActive
+                                  ? isId
+                                    ? 'Nonaktifkan'
+                                    : 'Disable'
+                                  : isId
+                                    ? 'Aktifkan'
+                                    : 'Activate'}
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        {/* Section 4: Audit Log */}
+        <section className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+          <div className="px-5 py-4 border-b border-[var(--border)]">
+            <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
+              {isId ? 'Log Audit' : 'Audit Log'}
+            </h2>
+            <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+              {isId
+                ? 'Aktivitas administratif terbaru pada platform Carmen.'
+                : 'Recent administrative actions recorded on this instance.'}
+            </p>
           </div>
-        )}
-      </Card>
+
+          {auditLogs.length === 0 ? (
+            <p className="px-5 py-6 text-[13px] text-[var(--text-muted)]">
+              {isId ? 'Belum ada aktivitas administratif tercatat.' : 'No administrative actions recorded yet.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto max-h-80 overflow-y-auto">
+              <table className="w-full text-left text-[12px] border-collapse">
+                <thead className="sticky top-0 bg-[var(--surface)] z-10">
+                  <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-[var(--text-muted)]">
+                    <th className="py-2.5 px-5 font-medium whitespace-nowrap">{isId ? 'Waktu' : 'Time'}</th>
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">{isId ? 'Aktor' : 'Actor'}</th>
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">{isId ? 'Aksi' : 'Action'}</th>
+                    <th className="py-2.5 px-5 font-medium">{isId ? 'Detail' : 'Details'}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {auditLogs.map((entry) => (
+                    <tr key={entry.id} className="hover:bg-[var(--surface-2)]/50">
+                      <td className="py-2.5 px-5 font-mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                        {formatDateTime(entry.createdAt, user.locale)}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[11.5px] text-[var(--text)] whitespace-nowrap">
+                        {entry.actorEmail}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded-[4px] border border-[var(--border)] bg-[var(--bg)] font-mono text-[10.5px] text-[var(--accent-text)]">
+                          {entry.action}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-5 font-mono text-[11px] text-[var(--text-muted)]">
+                        {entry.targetId ? `${entry.targetType}:${entry.targetId}` : entry.targetType}
+                        {Object.keys(entry.details).length > 0 ? ` ${JSON.stringify(entry.details)}` : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );

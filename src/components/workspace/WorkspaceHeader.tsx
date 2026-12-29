@@ -19,6 +19,7 @@ import {
 import type { MutableRefObject, RefObject } from 'react';
 import { COPY, formatDateTime } from '../../i18n';
 import type { Locale, ProjectVersion } from '../../types';
+import { CarmenBrandMark } from '../AppHeader';
 
 export type WorkspaceModalKind = 'none' | 'env' | 'rules' | 'deploy' | 'git' | 'workflow' | 'mcp';
 
@@ -89,28 +90,23 @@ export function WorkspaceHeader({
   const effectiveNetworkEnabled = !freeSandboxOfflineOnly && freeSandboxNetworkEnabled;
 
   return (
-    <header className="relative z-30 min-h-11 pt-safe px-2 sm:px-3 border-b border-[var(--border)] bg-[var(--surface-elevated)] flex items-center justify-between gap-1.5 sm:gap-3 shrink-0">
-      <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+    <header className="relative z-30 min-h-12 pt-safe px-2.5 sm:px-3.5 border-b border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
         <button
           type="button"
           onClick={onBackClick}
           aria-label={t.backToProjectsAria}
-          className="h-8 w-8 sm:h-8 sm:w-8 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
+          className="h-8 w-8 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" strokeWidth={1.6} />
         </button>
 
-        {!isMobile && (
-          <button
-            type="button"
-            onClick={onToggleChatPane}
-            title={t.toggleChatAria}
-            aria-label={t.toggleChatAria}
-            className="h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-hover)] flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <PanelLeft className="w-4 h-4" strokeWidth={1.6} />
-          </button>
-        )}
+        <span className="hidden sm:inline-flex items-center shrink-0" aria-hidden="true">
+          <CarmenBrandMark size="sm" />
+        </span>
+        <span className="hidden sm:inline text-[var(--text-muted)]/60 text-[13px] select-none" aria-hidden="true">
+          /
+        </span>
 
         {editingName ? (
           <form
@@ -135,7 +131,7 @@ export function WorkspaceHeader({
                 }
               }}
               aria-label={t.editProjectNameAria}
-              className="h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[13px] font-medium text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className="h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2 text-[13px] font-medium text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </form>
         ) : (
@@ -143,11 +139,35 @@ export function WorkspaceHeader({
             type="button"
             onClick={onStartRename}
             title={t.clickToRenameProject}
-            className="text-[13px] font-semibold text-[var(--text)] hover:underline truncate max-w-[84px] min-[360px]:max-w-[116px] min-[412px]:max-w-[148px] sm:max-w-[240px] cursor-pointer"
+            className="text-[13.5px] font-semibold text-[var(--text)] hover:text-[var(--accent-text)] truncate max-w-[92px] min-[360px]:max-w-[124px] min-[412px]:max-w-[152px] sm:max-w-[220px] cursor-pointer"
           >
             {projectName}
           </button>
         )}
+
+        {/* Runtime status pill */}
+        <div
+          className={`hidden md:inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-[11px] font-medium shrink-0 ${
+            effectiveStatus === 'running'
+              ? 'border-[var(--success)]/50 bg-[var(--success-soft)] text-[var(--success-text)]'
+              : effectiveStatus === 'error'
+                ? 'border-[var(--error)]/60 bg-[var(--error-soft)] text-[var(--error-text)]'
+                : effectiveStatus === 'installing'
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
+          }`}
+        >
+          {effectiveStatus === 'installing' ? (
+            <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.8} />
+          ) : effectiveStatus === 'error' ? (
+            <AlertCircle className="w-3 h-3" strokeWidth={1.8} />
+          ) : effectiveStatus === 'empty' ? (
+            <Circle className="w-2.5 h-2.5" strokeWidth={1.8} />
+          ) : (
+            <CheckCircle2 className="w-3 h-3" strokeWidth={1.8} />
+          )}
+          <span className="whitespace-nowrap">{runtimeLabel}</span>
+        </div>
 
         {/* Version History Dropdown (accessible on mobile + desktop) */}
         <div className="relative shrink-0" ref={versionsMenuRef}>
@@ -157,7 +177,7 @@ export function WorkspaceHeader({
             aria-expanded={versionsOpen}
             aria-haspopup="menu"
             aria-label={t.versionsButtonAria}
-            className="h-8 sm:h-8 px-1.5 sm:px-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            className="h-8 px-1.5 sm:px-2 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center gap-1 whitespace-nowrap cursor-pointer"
           >
             <History className="w-3.5 h-3.5" strokeWidth={1.55} />
             <span className="font-mono tabular-nums">v{versions.length}</span>
@@ -199,28 +219,12 @@ export function WorkspaceHeader({
           )}
         </div>
 
-        {/* Runtime status indicator */}
-        <div className="hidden md:flex items-center gap-1.5 text-[12px] pl-1 shrink-0">
-          {effectiveStatus === 'installing' ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-text)]" strokeWidth={1.6} />
-          ) : effectiveStatus === 'error' ? (
-            <AlertCircle className="w-3.5 h-3.5 text-[var(--error-text)]" strokeWidth={1.6} />
-          ) : effectiveStatus === 'empty' ? (
-            <Circle className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
-          ) : (
-            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--success-text)]" strokeWidth={1.6} />
-          )}
-          <span className={effectiveStatus === 'error' ? 'text-[var(--error-text)]' : 'text-[var(--text-muted)]'}>
-            {runtimeLabel}
-          </span>
-        </div>
-
         {freeSandboxActive && (
           <button
             type="button"
             onClick={() => onOpenModal('rules')}
             title={t.sandboxNetworkTitle}
-            className="flex items-center gap-1 h-8 px-2.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[11px] font-medium whitespace-nowrap cursor-pointer shrink-0"
+            className="hidden lg:flex items-center gap-1 h-8 px-2.5 rounded-full border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[11px] font-medium whitespace-nowrap cursor-pointer shrink-0"
           >
             <span className="text-[var(--accent-text)]">{t.sandboxFreeContainerBadge}</span>
             <span className="text-[var(--text-muted)]">·</span>
@@ -235,18 +239,47 @@ export function WorkspaceHeader({
         )}
       </div>
 
+      {/* Center Search / Command Palette Trigger */}
+      {onOpenCommandPalette && (
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          title={locale === 'id' ? 'Palet Perintah (Ctrl+K / ⌘K)' : 'Command Palette (Ctrl+K / ⌘K)'}
+          aria-label={locale === 'id' ? 'Buka palet perintah' : 'Open command palette'}
+          className="hidden md:flex flex-1 max-w-[300px] h-8 px-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] items-center justify-between gap-2 whitespace-nowrap cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-2 truncate">
+            <Search className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+            <span className="truncate">{locale === 'id' ? 'Cari file atau perintah...' : 'Search files or commands...'}</span>
+          </span>
+          <kbd className="font-mono text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] shrink-0">
+            ⌘K
+          </kbd>
+        </button>
+      )}
+
       {/* Right Actions */}
-      <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        {!isMobile && (
+          <button
+            type="button"
+            onClick={onToggleChatPane}
+            title={t.toggleChatAria}
+            aria-label={t.toggleChatAria}
+            className="h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[var(--border-strong)] flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <PanelLeft className="w-4 h-4" strokeWidth={1.6} />
+          </button>
+        )}
         {onOpenCommandPalette && (
           <button
             type="button"
             onClick={onOpenCommandPalette}
             title={locale === 'id' ? 'Palet Perintah (Ctrl+K / ⌘K)' : 'Command Palette (Ctrl+K / ⌘K)'}
             aria-label={locale === 'id' ? 'Buka palet perintah' : 'Open command palette'}
-            className="h-8 sm:h-8 px-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            className="md:hidden h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
           >
             <Search className="w-3.5 h-3.5" strokeWidth={1.6} />
-            <span className="hidden md:inline font-mono text-[11px]">⌘K</span>
           </button>
         )}
         <div className="relative" ref={projectMenuRef}>
@@ -255,7 +288,7 @@ export function WorkspaceHeader({
             onClick={onToggleProjectMenu}
             aria-expanded={projectMenuOpen}
             aria-haspopup="menu"
-            className="h-8 sm:h-8 px-2 sm:px-2.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text)] flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            className="h-8 px-2 sm:px-2.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[12px] font-medium text-[var(--text)] flex items-center gap-1 whitespace-nowrap cursor-pointer"
           >
             <span>{t.projectMenu}</span>
             <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.55} />

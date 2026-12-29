@@ -90,7 +90,7 @@ async function registerAndSkipOnboarding(page: Page, baseUrl: string, email: str
   await page.fill('#auth-email', email);
   await page.fill('#auth-password', 'SecretPass123!');
   await page.click('button[type="submit"]');
-  await page.getByRole('button', { name: /Lewati dulu|Skip for now/i }).click();
+  await page.getByRole('button', { name: /Lewati (?:dulu|untuk nanti)|Skip for now/i }).click();
   await page.locator('h1').waitFor({ state: 'visible', timeout: 8000 });
 }
 
@@ -210,7 +210,7 @@ describe('Playwright + Chromium Real Browser E2E Verification', () => {
       await page.fill('#auth-email', 'e2e-auth@example.com');
       await page.fill('#auth-password', 'SecretPass123!');
       await page.click('button[type="submit"]');
-      await page.getByRole('button', { name: /Lewati dulu|Skip for now/i }).click();
+      await page.getByRole('button', { name: /Lewati (?:dulu|untuk nanti)|Skip for now/i }).click();
       await page.locator('h1').waitFor({ state: 'visible', timeout: 8000 });
 
       // Reload & verify session persists across browser reload
@@ -994,7 +994,7 @@ describe('Playwright + Chromium Real Browser E2E Verification', () => {
 
       await page.reload({ waitUntil: 'networkidle' });
       await page.locator('header nav').getByRole('button', { name: /Proyek|Projects/i }).click();
-      await page.locator('table').getByRole('button', { name: 'Fase 5 Stream Lab' }).first().click();
+      await page.locator('main').getByRole('button', { name: 'Fase 5 Stream Lab' }).first().click();
       await page.locator('[role="log"]').waitFor({ state: 'visible', timeout: 10_000 });
       await auditCurrentView('Workspace', { width: 1366, height: 768 });
 

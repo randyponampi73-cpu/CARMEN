@@ -12,11 +12,11 @@ import {
   KeyRound,
   Maximize2,
   PanelLeft,
+  Plug,
   Rocket,
   Search,
   Settings,
   Terminal as TerminalIcon,
-  X,
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Locale, ProjectFile } from '../../types';
@@ -35,6 +35,7 @@ export type CommandPaletteActionId =
   | 'modal:env'
   | 'modal:rules'
   | 'modal:git'
+  | 'modal:mcp'
   | 'modal:workflow'
   | 'modal:deploy'
   | 'action:export-zip'
@@ -49,9 +50,12 @@ interface CommandPaletteProps {
   onSelectAction: (action: CommandPaletteActionId) => void;
 }
 
+type PaletteSection = 'view' | 'tools' | 'file';
+
 interface PaletteItem {
   id: string;
   group: 'action' | 'file';
+  section: PaletteSection;
   label: string;
   subtitle?: string;
   shortcut?: string;
@@ -90,54 +94,10 @@ function CommandPaletteDialog({
 
     const actions: PaletteItem[] = [
       {
-        id: 'act-preview',
-        group: 'action',
-        label: isId ? 'Buka Tab Pratinjau' : 'Switch to Preview Tab',
-        subtitle: isId ? 'Tampilan live aplikasi' : 'Live application preview',
-        keywords: 'preview pratinjau live tab',
-        icon: Eye,
-        onRun: () => runAction('tab:preview'),
-      },
-      {
-        id: 'act-code',
-        group: 'action',
-        label: isId ? 'Buka Tab Kode (Editor)' : 'Switch to Code Editor',
-        subtitle: isId ? 'Editor Monaco & Explorer file' : 'Monaco editor & file explorer',
-        keywords: 'code kode editor monaco files',
-        icon: Code2,
-        onRun: () => runAction('tab:code'),
-      },
-      {
-        id: 'act-terminal',
-        group: 'action',
-        label: isId ? 'Buka Tab Terminal' : 'Switch to Terminal',
-        subtitle: isId ? 'Jalankan perintah & kelola backend' : 'Run commands & manage backend',
-        keywords: 'terminal shell console command npm',
-        icon: TerminalIcon,
-        onRun: () => runAction('tab:terminal'),
-      },
-      {
-        id: 'act-database',
-        group: 'action',
-        label: isId ? 'Buka Inspektor Database' : 'Switch to Database Inspector',
-        subtitle: isId ? 'Lihat tabel & status isolasi DB' : 'Inspect tables & DB isolation status',
-        keywords: 'database sql postgres sqlite tables',
-        icon: Database,
-        onRun: () => runAction('tab:database'),
-      },
-      {
-        id: 'act-activity',
-        group: 'action',
-        label: isId ? 'Buka Tab Aktivitas' : 'Switch to Activity Log',
-        subtitle: isId ? 'Riwayat versi & deployment' : 'Version & deployment history',
-        keywords: 'activity log history versions',
-        icon: Activity,
-        onRun: () => runAction('tab:activity'),
-      },
-      {
         id: 'act-layout-split',
         group: 'action',
-        label: isId ? 'Layout: Split Seimbang (30 / 70)' : 'Layout: Balanced Split (30 / 70)',
+        section: 'view',
+        label: isId ? 'Mode Split Seimbang (30 / 70)' : 'Balanced Split Layout (30 / 70)',
         subtitle: isId ? 'Chat AI 30% & Workspace 70%' : 'AI Chat 30% & Workspace 70%',
         keywords: 'layout split balanced default reset',
         icon: Columns2,
@@ -146,7 +106,8 @@ function CommandPaletteDialog({
       {
         id: 'act-layout-wide',
         group: 'action',
-        label: isId ? 'Layout: Chat Lebar (42 / 58)' : 'Layout: Wide AI Chat (42 / 58)',
+        section: 'view',
+        label: isId ? 'Mode Chat Lebar (42 / 58)' : 'Wide AI Chat Layout (42 / 58)',
         subtitle: isId ? 'Perlebar panel chat AI' : 'Expand AI chat workspace',
         keywords: 'layout wide chat ai split',
         icon: PanelLeft,
@@ -155,7 +116,8 @@ function CommandPaletteDialog({
       {
         id: 'act-layout-focus',
         group: 'action',
-        label: isId ? 'Layout: Fokus Penuh Workspace' : 'Layout: Focus Full Workspace',
+        section: 'view',
+        label: isId ? 'Mode Fokus Penuh Workspace' : 'Focus Full Workspace Mode',
         subtitle: isId ? 'Sembunyikan panel chat AI' : 'Hide AI chat sidebar for full width',
         keywords: 'layout focus full zen maximize hide chat',
         icon: Maximize2,
@@ -164,38 +126,103 @@ function CommandPaletteDialog({
       {
         id: 'act-toggle-chat',
         group: 'action',
+        section: 'view',
         label: isId ? 'Tampilkan / Sembunyikan Panel Chat AI' : 'Toggle AI Chat Panel',
+        shortcut: '⌘B',
         keywords: 'toggle chat sidebar panel ai',
         icon: PanelLeft,
         onRun: () => runAction('toggle:chat'),
       },
       {
+        id: 'act-preview',
+        group: 'action',
+        section: 'view',
+        label: isId ? 'Buka Tab Pratinjau' : 'Open Preview Tab',
+        shortcut: '⌘1',
+        keywords: 'preview pratinjau live tab',
+        icon: Eye,
+        onRun: () => runAction('tab:preview'),
+      },
+      {
+        id: 'act-code',
+        group: 'action',
+        section: 'view',
+        label: isId ? 'Buka Tab Code' : 'Open Code Tab',
+        shortcut: '⌘2',
+        keywords: 'code kode editor monaco files',
+        icon: Code2,
+        onRun: () => runAction('tab:code'),
+      },
+      {
+        id: 'act-terminal',
+        group: 'action',
+        section: 'view',
+        label: isId ? 'Buka Tab Terminal' : 'Open Terminal Tab',
+        shortcut: '⌘3',
+        keywords: 'terminal shell console command npm',
+        icon: TerminalIcon,
+        onRun: () => runAction('tab:terminal'),
+      },
+      {
+        id: 'act-database',
+        group: 'action',
+        section: 'view',
+        label: isId ? 'Buka Tab Database' : 'Open Database Tab',
+        shortcut: '⌘4',
+        keywords: 'database sql postgres tables inspector',
+        icon: Database,
+        onRun: () => runAction('tab:database'),
+      },
+      {
+        id: 'act-activity',
+        group: 'action',
+        section: 'view',
+        label: isId ? 'Buka Tab Aktivitas' : 'Open Activity Tab',
+        shortcut: '⌘5',
+        keywords: 'activity aktivitas log history versions',
+        icon: Activity,
+        onRun: () => runAction('tab:activity'),
+      },
+      {
         id: 'act-git',
         group: 'action',
-        label: isId ? 'Buka Git & Version Control' : 'Open Git & Version Control',
+        section: 'tools',
+        label: isId ? 'Git & Riwayat Commit' : 'Git & Commit History',
         keywords: 'git commit branch diff github push',
         icon: GitBranch,
         onRun: () => runAction('modal:git'),
       },
       {
+        id: 'act-deploy',
+        group: 'action',
+        section: 'tools',
+        label: isId ? 'Deploy Proyek' : 'Deploy Project',
+        keywords: 'deploy publish vercel netlify cloudflare render',
+        icon: Rocket,
+        onRun: () => runAction('modal:deploy'),
+      },
+      {
+        id: 'act-mcp',
+        group: 'action',
+        section: 'tools',
+        label: isId ? 'Konfigurasi MCP Server' : 'Configure MCP Servers',
+        keywords: 'mcp model context protocol server tools',
+        icon: Plug,
+        onRun: () => runAction('modal:mcp'),
+      },
+      {
         id: 'act-workflow',
         group: 'action',
-        label: isId ? 'Buka Engineering Workflow' : 'Open Engineering Workflows',
+        section: 'tools',
+        label: isId ? 'Engineering Workflow' : 'Engineering Workflows',
         keywords: 'workflow pipeline tasks plan autonomous',
         icon: Cpu,
         onRun: () => runAction('modal:workflow'),
       },
       {
-        id: 'act-deploy',
-        group: 'action',
-        label: isId ? 'Deploy Proyek' : 'Deploy Project',
-        keywords: 'deploy publish vercel netlify cloudflare',
-        icon: Rocket,
-        onRun: () => runAction('modal:deploy'),
-      },
-      {
         id: 'act-env',
         group: 'action',
+        section: 'tools',
         label: isId ? 'Kelola Environment Variables' : 'Manage Environment Variables',
         keywords: 'env environment secrets variables keys',
         icon: KeyRound,
@@ -204,6 +231,7 @@ function CommandPaletteDialog({
       {
         id: 'act-rules',
         group: 'action',
+        section: 'tools',
         label: isId ? 'Aturan Proyek (Project Rules)' : 'Edit Project Rules',
         keywords: 'rules prompt instructions guidelines',
         icon: FileText,
@@ -212,6 +240,7 @@ function CommandPaletteDialog({
       {
         id: 'act-export',
         group: 'action',
+        section: 'tools',
         label: isId ? 'Ekspor Proyek ke ZIP' : 'Export Project as ZIP',
         keywords: 'export download zip archive',
         icon: Download,
@@ -220,6 +249,7 @@ function CommandPaletteDialog({
       {
         id: 'act-settings',
         group: 'action',
+        section: 'tools',
         label: isId ? 'Pengaturan Provider & Model AI' : 'AI Provider & Model Settings',
         keywords: 'settings provider api key ollama model',
         icon: Settings,
@@ -230,6 +260,7 @@ function CommandPaletteDialog({
     const fileItems: PaletteItem[] = files.map((file) => ({
       id: `file:${file.path}`,
       group: 'file',
+      section: 'file',
       label: file.path,
       subtitle: isId ? 'Buka di Editor Kode' : 'Open in Code Editor',
       keywords: `file ${file.path.toLowerCase()}`,
@@ -246,7 +277,6 @@ function CommandPaletteDialog({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
-      // Show top actions + first 12 files by default
       const actions = allItems.filter((item) => item.group === 'action');
       const topFiles = allItems.filter((item) => item.group === 'file').slice(0, 12);
       return [...actions, ...topFiles];
@@ -260,6 +290,12 @@ function CommandPaletteDialog({
       .slice(0, 40);
   }, [allItems, query]);
 
+  const sectionHeaders: Record<PaletteSection, string> = {
+    view: isId ? 'TAMPILAN' : 'VIEW',
+    tools: isId ? 'ALAT PROYEK' : 'PROJECT TOOLS',
+    file: isId ? 'FILE' : 'FILES',
+  };
+
   const boundedIndex = filtered.length === 0 ? 0 : Math.min(selectedIndex, filtered.length - 1);
   const listboxId = useId();
   const activeOptionId = filtered[boundedIndex] ? `${listboxId}-opt-${filtered[boundedIndex].id}` : undefined;
@@ -270,9 +306,9 @@ function CommandPaletteDialog({
       onClose={onClose}
       ariaLabel={isId ? 'Palet Perintah Workspace' : 'Workspace Command Palette'}
       maxWidthClass="max-w-[560px]"
-      className="!p-0 !overflow-hidden flex flex-col max-h-[70vh]"
+      className="!p-0 !overflow-hidden !bg-[var(--surface)] !border-[var(--border)] flex flex-col max-h-[72vh]"
     >
-      <div className="px-3 h-11 border-b border-[var(--border)] flex items-center gap-2.5 shrink-0">
+      <div className="px-4 h-12 border-b border-[var(--border)] flex items-center gap-2.5 shrink-0">
         <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} />
         <input
           ref={inputRef}
@@ -303,11 +339,7 @@ function CommandPaletteDialog({
               if (target) target.onRun();
             }
           }}
-          placeholder={
-            isId
-              ? 'Cari file atau jalankan perintah (ketik nama file, layout, git, deploy...)'
-              : 'Jump to file or run a command (type filename, layout, git, deploy...)'
-          }
+          placeholder={isId ? 'Ketik perintah atau cari file...' : 'Type a command or search files...'}
           aria-label={isId ? 'Cari perintah atau file' : 'Search commands or files'}
           className="flex-1 bg-transparent text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
@@ -315,9 +347,9 @@ function CommandPaletteDialog({
           type="button"
           onClick={onClose}
           aria-label={isId ? 'Tutup palet perintah' : 'Close command palette'}
-          className="h-7 w-7 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
+          className="h-8 px-2.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] text-[11px] font-mono text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[var(--border-strong)] flex items-center justify-center cursor-pointer"
         >
-          <X className="w-3.5 h-3.5" strokeWidth={1.6} />
+          ESC
         </button>
       </div>
 
@@ -325,7 +357,7 @@ function CommandPaletteDialog({
         id={listboxId}
         role="listbox"
         aria-label={isId ? 'Hasil palet perintah' : 'Command palette results'}
-        className="flex-1 overflow-y-auto p-1.5 space-y-0.5"
+        className="flex-1 overflow-y-auto p-2 space-y-0.5"
       >
         {filtered.length === 0 ? (
           <div className="px-3 py-8 text-center text-[13px] text-[var(--text-muted)]">
@@ -335,43 +367,71 @@ function CommandPaletteDialog({
           filtered.map((item, idx) => {
             const Icon = item.icon;
             const isSelected = idx === boundedIndex;
+            const prevSection = idx > 0 ? filtered[idx - 1].section : null;
+            const showHeader = item.section !== prevSection;
             return (
-              <button
-                key={item.id}
-                id={`${listboxId}-opt-${item.id}`}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                onMouseEnter={() => setSelectedIndex(idx)}
-                onClick={item.onRun}
-                className={`w-full px-2.5 py-2 rounded-[var(--radius-sm)] flex items-center justify-between gap-2 text-left cursor-pointer ${
-                  isSelected
-                    ? 'bg-[var(--surface-2)] text-[var(--text)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />
-                  <span className="min-w-0">
-                    <span className={`block text-[13px] truncate ${item.group === 'file' ? 'font-mono' : 'font-medium'} text-[var(--text)]`}>
-                      {item.label}
+              <div key={item.id}>
+                {showHeader && (
+                  <div
+                    role="presentation"
+                    className={`px-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)] ${
+                      idx === 0 ? 'pt-1 pb-1.5' : 'pt-3 pb-1.5'
+                    }`}
+                  >
+                    {sectionHeaders[item.section]}
+                  </div>
+                )}
+                <button
+                  id={`${listboxId}-opt-${item.id}`}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onClick={item.onRun}
+                  className={`w-full min-h-[36px] px-2.5 py-2 rounded-[6px] border flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                    isSelected
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text)]'
+                      : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${isSelected ? 'text-[var(--accent-text)]' : 'text-[var(--text-muted)]'}`}
+                      strokeWidth={1.6}
+                    />
+                    <span className="min-w-0">
+                      <span
+                        className={`block text-[13px] truncate ${
+                          item.group === 'file' ? 'font-mono' : 'font-medium'
+                        } text-[var(--text)]`}
+                      >
+                        {item.label}
+                      </span>
+                      {item.subtitle && (
+                        <span className="block text-[11px] text-[var(--text-muted)] truncate">{item.subtitle}</span>
+                      )}
                     </span>
-                    {item.subtitle && (
-                      <span className="block text-[11px] text-[var(--text-muted)] truncate">{item.subtitle}</span>
-                    )}
                   </span>
-                </span>
-                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded border border-[var(--border)] text-[var(--text-muted)] shrink-0">
-                  {item.group === 'file' ? 'File' : isId ? 'Aksi' : 'Action'}
-                </span>
-              </button>
+                  {item.shortcut ? (
+                    <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text-muted)] shrink-0">
+                      {item.shortcut}
+                    </kbd>
+                  ) : item.group === 'file' ? (
+                    <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded-[4px] border border-[var(--border)] text-[var(--text-muted)] shrink-0">
+                      File
+                    </span>
+                  ) : null}
+                </button>
+              </div>
             );
           })
         )}
       </div>
 
-      <div className="px-3 py-1.5 border-t border-[var(--border)] bg-[var(--surface-2)] flex items-center justify-between text-[11px] text-[var(--text-muted)] shrink-0">
-        <span>↑↓ {isId ? 'Navigasi' : 'Navigate'} · ↵ {isId ? 'Pilih' : 'Select'} · Esc {isId ? 'Tutup' : 'Close'}</span>
+      <div className="px-4 py-2 border-t border-[var(--border)] bg-[var(--bg)] flex items-center justify-between text-[11px] text-[var(--text-muted)] shrink-0">
+        <span>
+          ↑↓ {isId ? 'Navigasi' : 'Navigate'} · ↵ {isId ? 'Pilih' : 'Select'} · ESC {isId ? 'Tutup' : 'Close'}
+        </span>
         <span className="font-mono">⌘K / Ctrl+K</span>
       </div>
     </ModalShell>

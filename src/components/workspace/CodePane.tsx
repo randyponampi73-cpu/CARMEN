@@ -155,22 +155,37 @@ function buildFileTree(files: ProjectFile[], extraFolders: string[]): TreeNode[]
 }
 
 function FileIcon({ fileName }: { fileName: string }) {
-  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  const lower = fileName.toLowerCase();
+  if (lower === '.env' || lower.startsWith('.env.')) {
+    return <FileText className="w-4 h-4 shrink-0 text-[#34D399]" strokeWidth={1.7} />;
+  }
+  if (lower === 'dockerfile' || lower.startsWith('docker-compose')) {
+    return <FileCode className="w-4 h-4 shrink-0 text-[#38BDF8]" strokeWidth={1.7} />;
+  }
+  const ext = lower.split('.').pop() ?? '';
   switch (ext) {
-    case 'html':
-    case 'htm':
+    case 'ts':
+      return <FileCode className="w-4 h-4 shrink-0 text-[#3B82F6]" strokeWidth={1.7} />;
+    case 'tsx':
+    case 'jsx':
+      return <FileCode className="w-4 h-4 shrink-0 text-[#38BDF8]" strokeWidth={1.7} />;
     case 'js':
     case 'mjs':
-    case 'jsx':
-    case 'ts':
-    case 'tsx':
-      return <FileCode className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />;
+    case 'cjs':
+      return <FileCode className="w-4 h-4 shrink-0 text-[#FACC15]" strokeWidth={1.7} />;
+    case 'html':
+    case 'htm':
+      return <FileCode className="w-4 h-4 shrink-0 text-[#F97316]" strokeWidth={1.7} />;
     case 'css':
-      return <FileType className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />;
+    case 'scss':
+      return <FileType className="w-4 h-4 shrink-0 text-[#60A5FA]" strokeWidth={1.7} />;
     case 'json':
-      return <FileJson className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />;
+      return <FileJson className="w-4 h-4 shrink-0 text-[#EAB308]" strokeWidth={1.7} />;
     case 'sql':
-      return <Database className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />;
+      return <Database className="w-4 h-4 shrink-0 text-[#F59E0B]" strokeWidth={1.7} />;
+    case 'md':
+    case 'markdown':
+      return <FileText className="w-4 h-4 shrink-0 text-[#93C5FD]" strokeWidth={1.7} />;
     default:
       return <FileText className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />;
   }
@@ -773,9 +788,9 @@ export function CodePane({
                 <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.75} />
               )}
               {isCollapsed ? (
-                <Folder className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />
+                <Folder className="w-4 h-4 shrink-0 text-[#A38A62]" strokeWidth={1.6} />
               ) : (
-                <FolderOpen className="w-4 h-4 shrink-0 text-[var(--text-muted)]" strokeWidth={1.6} />
+                <FolderOpen className="w-4 h-4 shrink-0 text-[#D4A359]" strokeWidth={1.6} />
               )}
               <span className="truncate">{node.name}</span>
             </button>
@@ -841,10 +856,10 @@ export function CodePane({
             });
           }}
           style={{ paddingLeft: `${paddingLeft + 16}px` }}
-          className={`group w-full min-h-[36px] sm:min-h-0 sm:h-7 pr-1.5 flex items-center justify-between gap-1 text-[13px] select-none ${
+          className={`group w-full min-h-[36px] sm:min-h-0 sm:h-7 pr-1.5 border-l-2 flex items-center justify-between gap-1 text-[13px] select-none ${
             active
-              ? 'bg-[var(--surface-2)] text-[var(--text)] font-medium'
-              : 'text-[var(--text)] hover:bg-[var(--surface-2)]'
+              ? 'border-l-[var(--accent)] bg-[var(--surface-2)] text-[var(--text)] font-medium'
+              : 'border-l-transparent text-[var(--text)] hover:bg-[var(--surface-2)]'
           }`}
         >
           <button

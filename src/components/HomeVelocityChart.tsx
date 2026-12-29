@@ -55,9 +55,10 @@ export function HomeVelocityChart({ data, projectsCreatedLabel }: HomeVelocityCh
         <Area
           type="monotone"
           dataKey="count"
-          stroke="var(--accent)"
+          stroke="var(--accent-text)"
           strokeWidth={2}
           fill="url(#carmenVelocityFill)"
+          activeDot={{ r: 4, fill: 'var(--accent-text)', stroke: 'var(--surface)', strokeWidth: 2 }}
           isAnimationActive={false}
         />
       </AreaChart>

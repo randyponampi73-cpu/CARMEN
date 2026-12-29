@@ -1,5 +1,25 @@
-import { AlertCircle, CheckCircle2, ExternalLink, Globe, KeyRound, Loader2, LogOut } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Database,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Layers,
+  Loader2,
+  LogOut,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
 import { useId, useState } from 'react';
+import {
+  getCustomProviderPreset,
+  type CustomProviderPresetId,
+} from '../../shared/customProviderPresets';
 import { COPY, getVisibleProviderCatalogMeta, PROVIDER_KEY_PLACEHOLDERS } from '../i18n';
 import { ApiError, api } from '../lib/api';
 import { isLoginChallengePayload, solveLoginChallenge } from '../lib/loginChallenge';
@@ -81,6 +101,7 @@ export function AuthView({
   const [resetNewPassword, setResetNewPassword] = useState('');
   const [resetStep, setResetStep] = useState<'request' | 'confirm'>(initialToken ? 'confirm' : 'request');
   const [registeredEmailConflict, setRegisteredEmailConflict] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialNotice || null);
   const tabBaseId = useId();
@@ -243,345 +264,559 @@ export function AuthView({
   }
 
   return (
-    <div className="min-h-dvh bg-transparent text-[var(--text)] flex flex-col items-center justify-center px-3 sm:px-4 py-6 sm:py-8 pt-safe pb-safe">
-      <div className="w-full max-w-[408px] rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-5 sm:p-6">
-        <div className="flex items-center justify-between gap-2 mb-6">
-          <div className="flex items-center gap-2">
-            <CarmenBrandMark size="md" />
-            <span className="text-[15px] font-bold tracking-[0.01em]">Carmen</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleLocale}
-              aria-label={t.switchLangLabel}
-              className="h-9 sm:h-8 px-2.5 sm:px-2 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[12px] font-medium text-[var(--text)] flex items-center gap-1 cursor-pointer"
-            >
-              <Globe className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
-              <span>{locale.toUpperCase()}</span>
-            </button>
-          </div>
+    <div className="min-h-dvh w-full carmen-canvas-bg text-[var(--text)] flex flex-col pt-safe pb-safe">
+      {/* Top header with brand mark & language switch */}
+      <header className="w-full max-w-[1080px] mx-auto px-4 sm:px-6 pt-5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <CarmenBrandMark size="md" />
+          <span className="text-[16px] font-semibold tracking-[0.01em] text-[var(--text)]">Carmen</span>
         </div>
-
-        <h1 className="text-[20px] font-semibold tracking-tight leading-tight mb-1">
-          {effectiveMode === 'login'
-            ? t.authLoginTitle
-            : effectiveMode === 'register'
-              ? t.authRegisterTitle
-              : effectiveMode === 'forgot'
-                ? locale === 'id'
-                  ? 'Atur Ulang Kata Sandi'
-                  : 'Reset Password'
-                : t.authMagicTitle}
-        </h1>
-        <p className="text-[13px] text-[var(--text-muted)] mb-5">
-          {effectiveMode === 'forgot'
-            ? locale === 'id'
-              ? 'Masukkan email akun Anda untuk menerima token reset sekali pakai.'
-              : 'Enter your account email to receive a one-time password reset token.'
-            : t.authSubtitle}
-        </p>
-
-        {effectiveMode !== 'forgot' && (
-          <div
-            role="tablist"
-            aria-label={t.authModeTabsAria}
-            className={`grid ${emailEnabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 p-1 rounded-[8px] bg-[var(--surface-2)] border border-[var(--border)] mb-5`}
-          >
-            {availableTabs.map((item, idx) => (
-              <button
-                key={item.id}
-                id={`${tabBaseId}-tab-${item.id}`}
-                role="tab"
-                type="button"
-                aria-selected={effectiveMode === item.id}
-                aria-controls={`${tabBaseId}-panel`}
-                tabIndex={effectiveMode === item.id ? 0 : -1}
-                onClick={() => switchAuthMode(item.id)}
-                onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={`h-9 sm:h-8 rounded-[6px] text-[12px] font-medium cursor-pointer ${
-                  effectiveMode === item.id
-                    ? 'bg-[var(--surface)] text-[var(--text)] border border-[var(--border)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div
-          id={`${tabBaseId}-panel`}
-          role={effectiveMode === 'forgot' ? undefined : 'tabpanel'}
-          aria-labelledby={effectiveMode === 'forgot' ? undefined : `${tabBaseId}-tab-${effectiveMode}`}
+        <button
+          type="button"
+          onClick={onToggleLocale}
+          aria-label={t.switchLangLabel}
+          className="h-9 sm:h-8 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] text-[12px] font-mono font-medium text-[var(--text)] flex items-center gap-1.5 cursor-pointer"
         >
-          {error && (
-            <div
-              role="alert"
-              className="mb-4 flex items-start gap-2 rounded-[6px] border border-[var(--error)] bg-[var(--surface-2)] px-3 py-2 text-[13px] text-[var(--error-text)]"
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div>{error}</div>
-                {registeredEmailConflict && (
+          <Globe className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+          <span>{locale.toUpperCase()}</span>
+        </button>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-8">
+        <div className="w-full max-w-[1040px] grid grid-cols-1 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)] gap-8 lg:gap-12 items-center">
+          {/* Left column: Solid Obsidian Auth Card */}
+          <div className="w-full max-w-[430px] mx-auto lg:mx-0 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-6 sm:p-7 shadow-[var(--shadow-md)]">
+            {effectiveMode !== 'forgot' && (
+              <div
+                role="tablist"
+                aria-label={t.authModeTabsAria}
+                className={`grid ${emailEnabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--bg)] border border-[var(--border)] mb-6`}
+              >
+                {availableTabs.map((item, idx) => (
                   <button
+                    key={item.id}
+                    id={`${tabBaseId}-tab-${item.id}`}
+                    role="tab"
                     type="button"
-                    onClick={() => {
-                      switchAuthMode('login', t.authRegisteredLoginHint);
-                      requestAnimationFrame(() => {
-                        document.getElementById('auth-password')?.focus();
-                      });
-                    }}
-                    className="inline-flex items-center text-[12px] font-semibold underline text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
+                    aria-selected={effectiveMode === item.id}
+                    aria-controls={`${tabBaseId}-panel`}
+                    tabIndex={effectiveMode === item.id ? 0 : -1}
+                    onClick={() => switchAuthMode(item.id)}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                    className={`h-9 sm:h-8 rounded-[var(--radius-sm)] text-[12.5px] font-medium cursor-pointer border ${
+                      effectiveMode === item.id
+                        ? 'bg-[var(--surface-2)] text-[var(--text)] border-[var(--border-strong)]'
+                        : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
+                    }`}
                   >
-                    {t.authSwitchToLoginWithEmail}
+                    {item.label}
                   </button>
-                )}
+                ))}
               </div>
-            </div>
-          )}
+            )}
 
-          {magicNotice && (
+            <h1 className="text-[22px] font-semibold tracking-tight leading-tight text-[var(--text)] mb-1.5">
+              {effectiveMode === 'login'
+                ? t.authLoginTitle
+                : effectiveMode === 'register'
+                  ? t.authRegisterTitle
+                  : effectiveMode === 'forgot'
+                    ? locale === 'id'
+                      ? 'Atur Ulang Kata Sandi'
+                      : 'Reset Password'
+                    : t.authMagicTitle}
+            </h1>
+            <p className="text-[13px] text-[var(--text-muted)] mb-5">
+              {effectiveMode === 'forgot'
+                ? locale === 'id'
+                  ? 'Masukkan email akun Anda untuk menerima token reset sekali pakai.'
+                  : 'Enter your account email to receive a one-time password reset token.'
+                : t.authSubtitle}
+            </p>
+
             <div
-              role="status"
-              className="mb-4 flex items-start gap-2 rounded-[6px] border border-[var(--success)] bg-[var(--surface-2)] px-3 py-2 text-[13px] text-[var(--success-text)]"
+              id={`${tabBaseId}-panel`}
+              role={effectiveMode === 'forgot' ? undefined : 'tabpanel'}
+              aria-labelledby={effectiveMode === 'forgot' ? undefined : `${tabBaseId}-tab-${effectiveMode}`}
             >
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
-              <span>{magicNotice}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-3">
-            {effectiveMode === 'register' && (
-              <div>
-                <label htmlFor="auth-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                  {t.authNameLabel}
-                </label>
-                <input
-                  id="auth-name"
-                  type="text"
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={t.authNamePlaceholder}
-                  className="w-full h-11 sm:h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-                />
-              </div>
-            )}
-
-            {(effectiveMode !== 'forgot' || resetStep === 'request') && (
-              <div>
-                <label htmlFor="auth-email" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                  {t.authEmailLabel}
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (registeredEmailConflict) setRegisteredEmailConflict(false);
-                  }}
-                  placeholder={t.authEmailPlaceholder}
-                  className="w-full h-11 sm:h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-                />
-              </div>
-            )}
-
-            {effectiveMode === 'forgot' && resetStep === 'confirm' && (
-              <>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="auth-reset-token" className="block text-[12px] font-medium text-[var(--text-muted)]">
-                      {locale === 'id' ? 'Token Reset Kata Sandi' : 'Password Reset Token'}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setResetStep('request');
-                        setResetToken('');
-                        setMagicNotice(null);
-                        setError(null);
-                      }}
-                      className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
-                    >
-                      {locale === 'id' ? 'Kirim ulang token' : 'Request new token'}
-                    </button>
+              {error && (
+                <div
+                  role="alert"
+                  className="mb-4 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--error)] bg-[var(--error-soft)] px-3 py-2.5 text-[13px] text-[var(--error-text)]"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div>{error}</div>
+                    {registeredEmailConflict && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          switchAuthMode('login', t.authRegisteredLoginHint);
+                          requestAnimationFrame(() => {
+                            document.getElementById('auth-password')?.focus();
+                          });
+                        }}
+                        className="inline-flex items-center text-[12px] font-semibold underline text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
+                      >
+                        {t.authSwitchToLoginWithEmail}
+                      </button>
+                    )}
                   </div>
-                  <input
-                    id="auth-reset-token"
-                    type="text"
-                    required
-                    autoComplete="one-time-code"
-                    value={resetToken}
-                    onChange={(e) => setResetToken(e.target.value)}
-                    placeholder={locale === 'id' ? 'Tempel token dari email' : 'Paste token from email'}
-                    className="w-full h-11 sm:h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[16px] sm:text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-                  />
                 </div>
-                <div>
-                  <label htmlFor="auth-reset-password" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                    {locale === 'id' ? 'Kata Sandi Baru (min. 8 karakter)' : 'New Password (min. 8 characters)'}
-                  </label>
-                  <input
-                    id="auth-reset-password"
-                    type="password"
-                    required
-                    minLength={8}
-                    maxLength={256}
-                    autoComplete="new-password"
-                    value={resetNewPassword}
-                    onChange={(e) => setResetNewPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full h-11 sm:h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-              </>
-            )}
+              )}
 
-            {effectiveMode === 'magic' && magicAwaitingCode && (
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="auth-magic-token" className="block text-[12px] font-medium text-[var(--text-muted)]">
-                    {t.authMagicTokenLabel}
-                  </label>
+              {magicNotice && (
+                <div
+                  role="status"
+                  className="mb-4 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--success)] bg-[var(--success-soft)] px-3 py-2.5 text-[13px] text-[var(--success-text)]"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
+                  <span>{magicNotice}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-3.5">
+                {effectiveMode === 'register' && (
+                  <div>
+                    <label htmlFor="auth-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
+                      {t.authNameLabel}
+                    </label>
+                    <input
+                      id="auth-name"
+                      name="name"
+                      type="text"
+                      autoComplete="name"
+                      enterKeyHint="next"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder={t.authNamePlaceholder}
+                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {(effectiveMode !== 'forgot' || resetStep === 'request') && (
+                  <div>
+                    <label htmlFor="auth-email" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
+                      {t.authEmailLabel}
+                    </label>
+                    <input
+                      id="auth-email"
+                      name="email"
+                      type="email"
+                      required
+                      autoComplete="username"
+                      spellCheck={false}
+                      enterKeyHint={effectiveMode === 'magic' || effectiveMode === 'forgot' ? 'done' : 'next'}
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (registeredEmailConflict) setRegisteredEmailConflict(false);
+                      }}
+                      placeholder={t.authEmailPlaceholder}
+                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {effectiveMode === 'forgot' && resetStep === 'confirm' && (
+                  <>
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label htmlFor="auth-reset-token" className="block text-[12px] font-medium text-[var(--text-muted)]">
+                          {locale === 'id' ? 'Token Reset Kata Sandi' : 'Password Reset Token'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetStep('request');
+                            setResetToken('');
+                            setMagicNotice(null);
+                            setError(null);
+                          }}
+                          className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
+                        >
+                          {locale === 'id' ? 'Kirim ulang token' : 'Request new token'}
+                        </button>
+                      </div>
+                      <input
+                        id="auth-reset-token"
+                        type="text"
+                        required
+                        autoComplete="one-time-code"
+                        enterKeyHint="next"
+                        value={resetToken}
+                        onChange={(e) => setResetToken(e.target.value)}
+                        placeholder={locale === 'id' ? 'Tempel token dari email' : 'Paste token from email'}
+                        className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="auth-reset-password" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
+                        {locale === 'id' ? 'Kata Sandi Baru (min. 8 karakter)' : 'New Password (min. 8 characters)'}
+                      </label>
+                      <input
+                        id="auth-reset-password"
+                        type="password"
+                        required
+                        minLength={8}
+                        maxLength={256}
+                        autoComplete="new-password"
+                        enterKeyHint="done"
+                        value={resetNewPassword}
+                        onChange={(e) => setResetNewPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {effectiveMode === 'magic' && magicAwaitingCode && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="auth-magic-token" className="block text-[12px] font-medium text-[var(--text-muted)]">
+                        {t.authMagicTokenLabel}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMagicAwaitingCode(false);
+                          setMagicToken('');
+                          setMagicNotice(null);
+                          setError(null);
+                        }}
+                        className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
+                      >
+                        {locale === 'id' ? 'Ganti email / kirim ulang' : 'Change email / resend'}
+                      </button>
+                    </div>
+                    <input
+                      id="auth-magic-token"
+                      type="text"
+                      required
+                      autoComplete="one-time-code"
+                      enterKeyHint="done"
+                      value={magicToken}
+                      onChange={(e) => setMagicToken(e.target.value)}
+                      placeholder={t.authMagicTokenPlaceholder}
+                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {effectiveMode !== 'magic' && effectiveMode !== 'forgot' && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="auth-password" className="block text-[12px] font-medium text-[var(--text-muted)]">
+                        {t.authPasswordLabel}
+                      </label>
+                      {effectiveMode === 'login' && passwordResetEmailEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => switchAuthMode('forgot')}
+                          className="text-[11.5px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                        >
+                          {locale === 'id' ? 'Lupa kata sandi?' : 'Forgot password?'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="auth-password"
+                        name="password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={effectiveMode === 'register' ? 8 : 1}
+                        maxLength={256}
+                        autoComplete={effectiveMode === 'register' ? 'new-password' : 'current-password'}
+                        enterKeyHint="done"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] pl-3 pr-10 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? t.authHidePassword : t.authShowPassword}
+                        aria-pressed={showPassword}
+                        className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" strokeWidth={1.6} />
+                        ) : (
+                          <Eye className="w-4 h-4" strokeWidth={1.6} />
+                        )}
+                      </button>
+                    </div>
+                    {effectiveMode === 'login' && !passwordResetEmailEnabled && (
+                      <p className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">
+                        {locale === 'id'
+                          ? 'Lupa kata sandi? Hubungi administrator untuk mengatur ulang kata sandi akun Anda.'
+                          : 'Forgot your password? Contact your administrator to reset your account password.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full h-11 sm:h-10 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer mt-1"
+                >
+                  {loading && <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.8} />}
+                  <span>
+                    {effectiveMode === 'login'
+                      ? t.authSubmitLogin
+                      : effectiveMode === 'register'
+                        ? t.authSubmitRegister
+                        : effectiveMode === 'forgot'
+                          ? resetStep === 'request'
+                            ? locale === 'id'
+                              ? 'Kirim Token Reset'
+                              : 'Send Reset Token'
+                            : locale === 'id'
+                              ? 'Simpan Kata Sandi Baru'
+                              : 'Save New Password'
+                          : magicAwaitingCode
+                            ? t.authVerifyToken
+                            : t.authSendMagicLink}
+                  </span>
+                </button>
+              </form>
+
+              {effectiveMode === 'forgot' ? (
+                <div className="mt-4 text-center text-[12.5px] text-[var(--text-muted)]">
                   <button
                     type="button"
-                    onClick={() => {
-                      setMagicAwaitingCode(false);
-                      setMagicToken('');
-                      setMagicNotice(null);
-                      setError(null);
-                    }}
-                    className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
+                    onClick={() => switchAuthMode('login')}
+                    className="font-semibold text-[var(--text)] hover:text-[var(--accent-text)] underline cursor-pointer"
                   >
-                    {locale === 'id' ? 'Ganti email / kirim ulang' : 'Change email / resend'}
+                    {locale === 'id' ? 'Kembali ke halaman Masuk' : 'Back to Sign In'}
                   </button>
                 </div>
-                <input
-                  id="auth-magic-token"
-                  type="text"
-                  required
-                  autoComplete="one-time-code"
-                  value={magicToken}
-                  onChange={(e) => setMagicToken(e.target.value)}
-                  placeholder={t.authMagicTokenPlaceholder}
-                  className="w-full h-11 sm:h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[16px] sm:text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-                />
-              </div>
-            )}
-
-            {effectiveMode !== 'magic' && effectiveMode !== 'forgot' && (
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="auth-password" className="block text-[12px] font-medium text-[var(--text-muted)]">
-                    {t.authPasswordLabel}
-                  </label>
-                  {effectiveMode === 'login' && passwordResetEmailEnabled && (
-                    <button
-                      type="button"
-                      onClick={() => switchAuthMode('forgot')}
-                      className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
-                    >
-                      {locale === 'id' ? 'Lupa kata sandi?' : 'Forgot password?'}
-                    </button>
-                  )}
+              ) : effectiveMode !== 'magic' ? (
+                <div className="mt-4 text-center text-[12.5px] text-[var(--text-muted)]">
+                  <span>{effectiveMode === 'register' ? t.authPromptHaveAccount : t.authPromptNeedAccount} </span>
+                  <button
+                    type="button"
+                    onClick={() => switchAuthMode(effectiveMode === 'register' ? 'login' : 'register')}
+                    className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                  >
+                    {effectiveMode === 'register' ? t.authTabLogin : t.authTabRegister}
+                  </button>
                 </div>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  minLength={effectiveMode === 'register' ? 8 : 1}
-                  maxLength={256}
-                  autoComplete={effectiveMode === 'register' ? 'new-password' : 'current-password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full h-11 sm:h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-                />
-                {effectiveMode === 'login' && !passwordResetEmailEnabled && (
-                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                    {locale === 'id'
-                      ? 'Lupa kata sandi? Hubungi administrator untuk mengatur ulang kata sandi akun Anda.'
-                      : 'Forgot your password? Contact your administrator to reset your account password.'}
-                  </p>
-                )}
-              </div>
-            )}
+              ) : null}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full h-11 sm:h-9 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
-            >
-              {loading && <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />}
-              <span>
-                {effectiveMode === 'login'
-                  ? t.authSubmitLogin
-                  : effectiveMode === 'register'
-                    ? t.authSubmitRegister
-                    : effectiveMode === 'forgot'
-                      ? resetStep === 'request'
-                        ? locale === 'id'
-                          ? 'Kirim Token Reset'
-                          : 'Send Reset Token'
-                        : locale === 'id'
-                          ? 'Simpan Kata Sandi Baru'
-                          : 'Save New Password'
-                      : magicAwaitingCode
-                        ? t.authVerifyToken
-                        : t.authSendMagicLink}
+              {demoEnabled && (
+                <div className="mt-5 pt-4 border-t border-[var(--border)]">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleDemoLogin()}
+                    className="w-full h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 cursor-pointer"
+                  >
+                    {t.authDemoButton}
+                  </button>
+                  <p className="mt-2 text-[12px] text-[var(--text-muted)]">{t.authDemoDesc}</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right column: Solid Obsidian Carmen Platform Overview Card */}
+          <aside className="hidden lg:block rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-7 space-y-6">
+            <div className="space-y-3">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1 text-[11px] font-mono font-semibold tracking-wider text-[var(--accent-text)]">
+                <Layers className="w-3 h-3" strokeWidth={1.8} />
+                <span>{t.authShowcaseBadge}</span>
               </span>
-            </button>
-          </form>
+              <h2 className="text-[24px] font-semibold tracking-tight leading-snug text-[var(--text)]">
+                {t.authShowcaseTitle}
+              </h2>
+              <p className="text-[13.5px] leading-relaxed text-[var(--text-muted)]">
+                {t.authShowcaseSubtitle}
+              </p>
+            </div>
 
-          {effectiveMode === 'forgot' ? (
-            <div className="mt-3.5 text-center text-[12px] text-[var(--text-muted)]">
-              <button
-                type="button"
-                onClick={() => switchAuthMode('login')}
-                className="font-semibold text-[var(--text)] hover:text-[var(--accent-text)] underline cursor-pointer"
-              >
-                {locale === 'id' ? 'Kembali ke halaman Masuk' : 'Back to Sign In'}
-              </button>
-            </div>
-          ) : effectiveMode !== 'magic' ? (
-            <div className="mt-3.5 text-center text-[12px] text-[var(--text-muted)]">
-              <span>{effectiveMode === 'register' ? t.authPromptHaveAccount : t.authPromptNeedAccount} </span>
-              <button
-                type="button"
-                onClick={() => switchAuthMode(effectiveMode === 'register' ? 'login' : 'register')}
-                className="font-semibold text-[var(--text)] hover:text-[var(--accent-text)] underline cursor-pointer"
-              >
-                {effectiveMode === 'register' ? t.authTabLogin : t.authTabRegister}
-              </button>
-            </div>
-          ) : null}
+            <div className="grid gap-3">
+              <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3.5 flex items-start gap-3">
+                <div className="h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
+                  <Database className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.7} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--text)]">{t.authFeatureDbTitle}</div>
+                  <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">{t.authFeatureDbDesc}</p>
+                </div>
+              </div>
 
-          {demoEnabled && (
-            <div className="mt-4 pt-4 border-t border-[var(--border)]">
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => void handleDemoLogin()}
-                className="w-full h-11 sm:h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 cursor-pointer"
-              >
-                {t.authDemoButton}
-              </button>
-              <p className="mt-2 text-[12px] text-[var(--text-muted)]">{t.authDemoDesc}</p>
+              <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3.5 flex items-start gap-3">
+                <div className="h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.7} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--text)]">{t.authFeatureSandboxTitle}</div>
+                  <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">{t.authFeatureSandboxDesc}</p>
+                </div>
+              </div>
+
+              <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3.5 flex items-start gap-3">
+                <div className="h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
+                  <KeyRound className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.7} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--text)]">{t.authFeatureByokTitle}</div>
+                  <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">{t.authFeatureByokDesc}</p>
+                </div>
+              </div>
             </div>
-          )}
+
+            {/* Clean static architectural diagram */}
+            <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] p-4">
+              <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 text-center">
+                <div className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-2.5">
+                  <div className="text-[11.5px] font-semibold text-[var(--text)]">React + Node</div>
+                  <div className="text-[10.5px] font-mono text-[var(--text-muted)] mt-0.5">Full-stack App</div>
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.8} />
+                <div className="rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-2.5">
+                  <div className="text-[11.5px] font-semibold text-[var(--text)]">PostgreSQL 16</div>
+                  <div className="text-[10.5px] font-mono text-[var(--accent-text)] mt-0.5">Tenant Schema</div>
+                </div>
+                <ArrowRight className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.8} />
+                <div className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-2.5">
+                  <div className="text-[11.5px] font-semibold text-[var(--text)] flex items-center justify-center gap-1">
+                    <Terminal className="w-3 h-3 text-[var(--text-muted)]" strokeWidth={1.6} />
+                    <span>Sandbox</span>
+                  </div>
+                  <div className="text-[10.5px] font-mono text-[var(--text-muted)] mt-0.5">Live Preview</div>
+                </div>
+              </div>
+            </div>
+          </aside>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
 
+interface OnboardingProviderTile {
+  optionId: string;
+  provider: ProviderType;
+  presetId?: CustomProviderPresetId;
+  name: string;
+  category: 'cloud' | 'aggregator' | 'local' | 'custom';
+  logo: string;
+  monochrome: boolean;
+}
+
+const ONBOARDING_PROVIDERS: readonly OnboardingProviderTile[] = [
+  {
+    optionId: 'gemini',
+    provider: 'gemini',
+    name: 'Google Gemini',
+    category: 'cloud',
+    logo: '/logos/gemini-color.svg',
+    monochrome: false,
+  },
+  {
+    optionId: 'anthropic',
+    provider: 'anthropic',
+    name: 'Anthropic',
+    category: 'cloud',
+    logo: '/logos/anthropic.svg',
+    monochrome: true,
+  },
+  {
+    optionId: 'openai',
+    provider: 'openai',
+    name: 'OpenAI',
+    category: 'cloud',
+    logo: '/logos/openai.svg',
+    monochrome: true,
+  },
+  {
+    optionId: 'openrouter',
+    provider: 'openrouter',
+    name: 'OpenRouter',
+    category: 'aggregator',
+    logo: '/logos/openrouter.svg',
+    monochrome: true,
+  },
+  {
+    optionId: 'groq',
+    provider: 'groq',
+    name: 'Groq',
+    category: 'cloud',
+    logo: '/logos/groq.svg',
+    monochrome: true,
+  },
+  {
+    optionId: 'preset:huggingface',
+    provider: 'custom',
+    presetId: 'huggingface',
+    name: 'Hugging Face',
+    category: 'cloud',
+    logo: '/logos/huggingface-color.svg',
+    monochrome: false,
+  },
+  {
+    optionId: 'preset:deepseek',
+    provider: 'custom',
+    presetId: 'deepseek',
+    name: 'DeepSeek',
+    category: 'cloud',
+    logo: '/logos/deepseek-color.svg',
+    monochrome: false,
+  },
+  {
+    optionId: 'preset:mistral',
+    provider: 'custom',
+    presetId: 'mistral',
+    name: 'Mistral AI',
+    category: 'cloud',
+    logo: '/logos/mistral-color.svg',
+    monochrome: false,
+  },
+  {
+    optionId: 'preset:xai',
+    provider: 'custom',
+    presetId: 'xai',
+    name: 'xAI (Grok)',
+    category: 'cloud',
+    logo: '/logos/xai.svg',
+    monochrome: true,
+  },
+  {
+    optionId: 'ollama',
+    provider: 'ollama',
+    name: 'Ollama (Lokal)',
+    category: 'local',
+    logo: '/logos/ollama.svg',
+    monochrome: true,
+  },
+  {
+    optionId: 'lmstudio',
+    provider: 'lmstudio',
+    name: 'LM Studio (Lokal)',
+    category: 'local',
+    logo: '/logos/lmstudio.svg',
+    monochrome: true,
+  },
+  {
+    optionId: 'custom',
+    provider: 'custom',
+    name: 'Custom API',
+    category: 'custom',
+    logo: '/logos/custom.svg',
+    monochrome: true,
+  },
+] as const;
+
 interface OnboardingConnectProps {
   locale: Locale;
+  isAdmin?: boolean;
   onComplete: () => Promise<void> | void;
   onSkip: () => void;
   onLogout: () => Promise<void> | void;
@@ -589,16 +824,16 @@ interface OnboardingConnectProps {
 
 export function OnboardingConnectView({
   locale,
-  isAdmin = false,
   onComplete,
   onSkip,
   onLogout,
-}: OnboardingConnectProps & { isAdmin?: boolean }) {
+}: OnboardingConnectProps) {
   const t = COPY[locale];
-  const visibleCatalog = getVisibleProviderCatalogMeta(isAdmin);
-  const [provider, setProvider] = useState<ProviderType>('gemini');
+  const visibleCatalog = getVisibleProviderCatalogMeta(false);
+  const [selectedOptionId, setSelectedOptionId] = useState<string>('gemini');
   const [customLabel, setCustomLabel] = useState('Custom Provider');
   const [apiKey, setApiKey] = useState('');
+  const [showKey, setShowKey] = useState(false);
   const [baseUrl, setBaseUrl] = useState('');
   const [customModels, setCustomModels] = useState('');
   const [tierDeclared, setTierDeclared] = useState<ModelTier>('unknown');
@@ -606,27 +841,108 @@ export function OnboardingConnectView({
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
-  const isLocal = provider === 'ollama' || provider === 'lmstudio';
-  const effectiveApiKey = isLocal && !apiKey.trim() ? `${provider}-local` : apiKey;
+  const activeTile =
+    ONBOARDING_PROVIDERS.find((item) => item.optionId === selectedOptionId) ?? ONBOARDING_PROVIDERS[0]!;
+  const activePreset = activeTile.presetId ? getCustomProviderPreset(activeTile.presetId) : null;
+  const nativeMeta = visibleCatalog.find((p) => p.id === activeTile.provider) ?? null;
 
-  const selectedMeta = visibleCatalog.find((p) => p.id === provider) ?? visibleCatalog[0]!;
+  const isLocal = activeTile.provider === 'ollama' || activeTile.provider === 'lmstudio';
+  const isCustomRaw = activeTile.optionId === 'custom';
+  const effectiveApiKey = isLocal && !apiKey.trim() ? `${activeTile.provider}-local` : apiKey;
+  const keyUrl = activePreset?.keyUrl ?? (isCustomRaw ? '' : nativeMeta?.keyUrl ?? '');
+  const keyPlaceholder = activePreset?.keyPlaceholder ?? PROVIDER_KEY_PLACEHOLDERS[activeTile.provider];
+  const configNote = activePreset
+    ? locale === 'id'
+      ? activePreset.noteId
+      : activePreset.noteEn
+    : nativeMeta
+      ? locale === 'id'
+        ? nativeMeta.noteId
+        : nativeMeta.noteEn
+      : '';
+  const showsTierSelect = activePreset ? true : Boolean(nativeMeta?.supportsAccountTier);
+
+  function categoryLabel(cat: OnboardingProviderTile['category']): string {
+    if (cat === 'aggregator') return t.onboardingCategoryAggregator;
+    if (cat === 'local') return t.onboardingCategoryLocal;
+    if (cat === 'custom') return t.onboardingCategoryCustom;
+    return t.onboardingCategoryCloud;
+  }
+
+  function handleSelectTile(tile: OnboardingProviderTile) {
+    setSelectedOptionId(tile.optionId);
+    setTestResult(null);
+    if (tile.presetId) {
+      const preset = getCustomProviderPreset(tile.presetId);
+      setCustomLabel(preset.name);
+      setBaseUrl(preset.baseUrl);
+      setCustomModels(preset.models.join(', '));
+      setTierDeclared(preset.tier);
+    } else if (tile.optionId === 'custom') {
+      setCustomLabel('Custom Provider');
+      setBaseUrl('');
+      setCustomModels('');
+      setTierDeclared('unknown');
+    } else if (tile.provider === 'ollama') {
+      setBaseUrl('http://localhost:11434');
+      setCustomModels('');
+      setTierDeclared('free');
+    } else if (tile.provider === 'lmstudio') {
+      setBaseUrl('http://localhost:1234');
+      setCustomModels('');
+      setTierDeclared('free');
+    } else {
+      setBaseUrl('');
+      setCustomModels('');
+      setTierDeclared('unknown');
+    }
+  }
+
+  function buildPayload() {
+    if (activePreset) {
+      return {
+        provider: 'custom' as const,
+        label: activePreset.name,
+        apiKey: effectiveApiKey,
+        tierDeclared,
+        baseUrl: activePreset.baseUrl,
+        authHeader: activePreset.authHeader,
+        chatPath: activePreset.chatPath,
+        customModels: [...activePreset.models],
+        supportsTools: activePreset.supportsTools,
+        supportsVision: activePreset.supportsVision,
+      };
+    }
+    return {
+      provider: activeTile.provider,
+      label: isCustomRaw ? customLabel.trim() || 'Custom Provider' : activeTile.name,
+      apiKey: effectiveApiKey,
+      tierDeclared,
+      baseUrl: isCustomRaw || isLocal ? baseUrl.trim() || undefined : undefined,
+      customModels: isCustomRaw
+        ? customModels
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined,
+    };
+  }
 
   async function handleTest() {
     if (testing || saving) return;
     setTesting(true);
     setTestResult(null);
     try {
+      const payload = buildPayload();
       const res = await api.testEphemeralKey({
-        provider: selectedMeta.id,
-        label: selectedMeta.id === 'custom' ? customLabel.trim() || 'Custom Provider' : selectedMeta.name,
-        apiKey: effectiveApiKey,
-        tierDeclared,
-        baseUrl:
-          selectedMeta.id === 'custom' || (isAdmin && selectedMeta.id === 'coarena') || isLocal
-            ? baseUrl.trim() || undefined
-            : undefined,
-        customModels:
-          selectedMeta.id === 'custom' ? customModels.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+        provider: payload.provider,
+        label: payload.label,
+        apiKey: payload.apiKey,
+        tierDeclared: payload.tierDeclared,
+        baseUrl: payload.baseUrl,
+        authHeader: payload.authHeader,
+        chatPath: payload.chatPath,
+        customModels: payload.customModels,
       });
       setTestResult({ ok: res.ok, message: res.message });
     } catch (err) {
@@ -642,18 +958,7 @@ export function OnboardingConnectView({
     setSaving(true);
     setTestResult(null);
     try {
-      await api.addKey({
-        provider: selectedMeta.id,
-        label: selectedMeta.id === 'custom' ? customLabel.trim() || 'Custom Provider' : selectedMeta.name,
-        apiKey: effectiveApiKey,
-        tierDeclared,
-        baseUrl:
-          selectedMeta.id === 'custom' || (isAdmin && selectedMeta.id === 'coarena') || isLocal
-            ? baseUrl.trim() || undefined
-            : undefined,
-        customModels:
-          selectedMeta.id === 'custom' ? customModels.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
-      });
+      await api.addKey(buildPayload());
       await onComplete();
     } catch (err) {
       setTestResult({ ok: false, message: err instanceof Error ? err.message : t.onboardingSaveFail });
@@ -663,101 +968,136 @@ export function OnboardingConnectView({
   }
 
   return (
-    <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)] flex items-center justify-center px-4 py-8">
-      <div className="w-full max-w-[540px] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+    <div className="min-h-dvh w-full carmen-canvas-bg text-[var(--text)] flex flex-col pt-safe pb-safe">
+      {/* Uniform onboarding top bar */}
+      <header className="h-14 border-b border-[var(--border)] bg-[var(--surface)] shrink-0">
+        <div className="h-full max-w-[1040px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.5} />
-            <h1 className="text-[20px] font-semibold">{t.onboardingTitle}</h1>
+            <CarmenBrandMark size="sm" />
+            <span className="text-[15px] font-semibold text-[var(--text)]">Carmen</span>
           </div>
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onSkip}
-              className="text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              className="h-9 sm:h-8 px-2.5 rounded-[var(--radius-sm)] text-[13px] font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
             >
-              {t.onboardingSkip}
+              <span>{t.onboardingSkip}</span>
+              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.7} />
             </button>
             <button
               type="button"
               onClick={() => void onLogout()}
               aria-label={t.logout}
-              className="inline-flex items-center gap-1 text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              className="h-9 sm:h-8 px-2 rounded-[var(--radius-sm)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>{t.logout}</span>
+              <LogOut className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <span className="hidden sm:inline">{t.logout}</span>
             </button>
           </div>
         </div>
+      </header>
 
-        <p className="text-[13px] text-[var(--text-muted)] mb-5">{t.onboardingSubtitle}</p>
+      <main className="flex-1 w-full max-w-[920px] mx-auto px-4 sm:px-6 py-8 sm:py-10">
+        <div className="text-center mb-7 space-y-2.5">
+          <span className="inline-flex items-center rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1 text-[11px] font-mono font-semibold tracking-wider text-[var(--accent-text)]">
+            {t.onboardingStepBadge}
+          </span>
+          <h1 className="text-[24px] sm:text-[28px] font-semibold tracking-tight text-[var(--text)]">
+            {t.onboardingTitle}
+          </h1>
+          <p className="text-[13.5px] text-[var(--text-muted)] max-w-[60ch] mx-auto">{t.onboardingSubtitle}</p>
+        </div>
 
-        <form onSubmit={handleSave} className="space-y-4">
-          <div>
-            <label htmlFor="onb-provider" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-              {t.onboardingProviderLabel}
-            </label>
-            <CustomSelect
-              id="onb-provider"
-              locale={locale}
-              ariaLabel={t.onboardingProviderLabel}
-              value={selectedMeta.id}
-              onChange={(val) => {
-                const nextProv = val as ProviderType;
-                setProvider(nextProv);
-                setBaseUrl(
-                  isAdmin && nextProv === 'coarena'
-                    ? 'https://coarena.ai/api/v1'
-                    : nextProv === 'ollama'
-                      ? 'http://localhost:11434'
-                      : nextProv === 'lmstudio'
-                        ? 'http://localhost:1234'
-                        : ''
-                );
-                setTierDeclared(nextProv === 'ollama' || nextProv === 'lmstudio' ? 'free' : 'unknown');
-                setTestResult(null);
-              }}
-              triggerClassName="h-9"
-              options={visibleCatalog.map((p) => ({
-                value: p.id,
-                label: p.name,
-              }))}
-            />
-            <div className="mt-1.5 flex items-center justify-between text-[12px] text-[var(--text-muted)]">
-              <span>{locale === 'id' ? selectedMeta.noteId : selectedMeta.noteEn}</span>
-              {selectedMeta.id !== 'custom' && (
-                <a
-                  href={selectedMeta.keyUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[var(--text)] hover:underline whitespace-nowrap ml-2"
-                >
-                  <span>{t.onboardingGetKey}</span>
-                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
-                </a>
-              )}
+        {/* 4x3 Grid of 12 real AI providers (zero CoArena) */}
+        <div
+          role="radiogroup"
+          aria-label={t.onboardingProviderLabel}
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 mb-6"
+        >
+          {ONBOARDING_PROVIDERS.map((tile) => {
+            const active = tile.optionId === activeTile.optionId;
+            return (
+              <button
+                key={tile.optionId}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => handleSelectTile(tile)}
+                className={`relative min-h-[86px] p-3.5 rounded-[var(--radius-md)] border text-left transition-colors flex flex-col justify-between gap-2 cursor-pointer ${
+                  active
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                    : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <img
+                    src={tile.logo}
+                    alt=""
+                    aria-hidden="true"
+                    className={`w-5 h-5 object-contain shrink-0 ${tile.monochrome ? 'dark:invert' : ''}`}
+                  />
+                  {active && (
+                    <span className="h-5 w-5 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
+                      <Check className="w-3 h-3" strokeWidth={2.4} />
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13px] font-semibold text-[var(--text)] truncate">{tile.name}</div>
+                  <div className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5">
+                    {categoryLabel(tile.category)}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Solid #13151C Configuration Panel */}
+        <form
+          onSubmit={handleSave}
+          className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-5 sm:p-6 space-y-4 shadow-[var(--shadow-sm)]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src={activeTile.logo}
+                alt=""
+                aria-hidden="true"
+                className={`w-5 h-5 object-contain shrink-0 ${activeTile.monochrome ? 'dark:invert' : ''}`}
+              />
+              <h2 className="text-[16px] font-semibold text-[var(--text)] truncate">
+                {t.onboardingConfigTitle.replace('{provider}', activeTile.name)}
+              </h2>
             </div>
+            {keyUrl && (
+              <a
+                href={keyUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--accent-text)] hover:underline whitespace-nowrap"
+              >
+                <span>{t.onboardingGetKey}</span>
+                <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
+              </a>
+            )}
           </div>
 
-          {isAdmin && selectedMeta.id === 'coarena' && (
-            <div>
-              <label htmlFor="onb-coarena-baseurl" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                {t.coarenaBaseUrlLabel}
-              </label>
-              <input
-                id="onb-coarena-baseurl"
-                type="url"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://coarena.ai/api/v1"
-                className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-              />
+          {configNote && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-[var(--text-muted)]">
+              <span>{configNote}</span>
+              {activePreset && (
+                <span className="font-mono text-[11px] rounded-[var(--radius-xs)] border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[var(--text-muted)]">
+                  {activePreset.baseUrl}
+                </span>
+              )}
             </div>
           )}
 
           {isLocal && (
             <div>
-              <label htmlFor="onb-local-baseurl" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+              <label htmlFor="onb-local-baseurl" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
                 {t.localBaseUrlLabel}
               </label>
               <input
@@ -766,17 +1106,17 @@ export function OnboardingConnectView({
                 required
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder={provider === 'ollama' ? 'http://localhost:11434' : 'http://localhost:1234'}
-                className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                placeholder={activeTile.provider === 'ollama' ? 'http://localhost:11434' : 'http://localhost:1234'}
+                className="w-full h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
               />
-              <p className="mt-1 text-[11px] text-[var(--text-muted)]">{t.localCorsHint}</p>
+              <p className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">{t.localCorsHint}</p>
             </div>
           )}
 
-          {provider === 'custom' && (
+          {isCustomRaw && (
             <>
               <div>
-                <label htmlFor="onb-custom-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                <label htmlFor="onb-custom-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
                   {t.onboardingCustomNameLabel}
                 </label>
                 <input
@@ -786,11 +1126,11 @@ export function OnboardingConnectView({
                   value={customLabel}
                   onChange={(e) => setCustomLabel(e.target.value)}
                   placeholder={t.onboardingCustomNamePlaceholder}
-                  className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                  className="w-full h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
                 />
               </div>
               <div>
-                <label htmlFor="onb-baseurl" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                <label htmlFor="onb-baseurl" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
                   {t.onboardingBaseUrlLabel}
                 </label>
                 <input
@@ -800,11 +1140,11 @@ export function OnboardingConnectView({
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                   placeholder={t.onboardingBaseUrlPlaceholder}
-                  className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                  className="w-full h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
                 />
               </div>
               <div>
-                <label htmlFor="onb-models" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                <label htmlFor="onb-models" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
                   {t.onboardingManualModelsLabel}
                 </label>
                 <input
@@ -813,89 +1153,110 @@ export function OnboardingConnectView({
                   value={customModels}
                   onChange={(e) => setCustomModels(e.target.value)}
                   placeholder={t.onboardingManualModelsPlaceholder}
-                  className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                  className="w-full h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
                 />
               </div>
             </>
           )}
 
-          <div>
-            <label htmlFor="onb-key" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-              {isLocal ? t.localApiKeyOptionalLabel : 'API Key'}
-            </label>
-            <input
-              id="onb-key"
-              type="password"
-              required={!isLocal}
-              autoComplete="off"
-              spellCheck={false}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={PROVIDER_KEY_PLACEHOLDERS[provider]}
-              className="w-full h-9 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
-            />
-          </div>
-
-          {selectedMeta.supportsAccountTier && (
+          <div className={showsTierSelect ? 'grid grid-cols-1 sm:grid-cols-[1fr_200px] gap-4' : ''}>
             <div>
-              <label htmlFor="onb-tier" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
-                {t.onboardingTierLabel}
+              <label htmlFor="onboarding-api-key" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
+                {isLocal ? t.localApiKeyOptionalLabel : t.onboardingApiKeyLabel}
               </label>
-              <CustomSelect
-                id="onb-tier"
-                locale={locale}
-                ariaLabel={t.onboardingTierLabel}
-                value={tierDeclared}
-                onChange={(val) => setTierDeclared(val as ModelTier)}
-                triggerClassName="h-9"
-                options={[
-                  { value: 'free', label: t.filterFree },
-                  { value: 'paid', label: t.filterPaid },
-                  { value: 'unknown', label: t.unknown },
-                ]}
-              />
+              <div className="relative">
+                <input
+                  id="onboarding-api-key"
+                  type={showKey ? 'text' : 'password'}
+                  required={!isLocal}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={keyPlaceholder}
+                  className="w-full h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] pl-3 pr-10 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((prev) => !prev)}
+                  aria-label={showKey ? t.onboardingHideKey : t.onboardingShowKey}
+                  aria-pressed={showKey}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+                >
+                  {showKey ? (
+                    <EyeOff className="w-4 h-4" strokeWidth={1.6} />
+                  ) : (
+                    <Eye className="w-4 h-4" strokeWidth={1.6} />
+                  )}
+                </button>
+              </div>
             </div>
-          )}
+
+            {showsTierSelect && (
+              <div>
+                <label htmlFor="onb-tier" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
+                  {t.onboardingTierLabel}
+                </label>
+                <CustomSelect
+                  id="onb-tier"
+                  locale={locale}
+                  ariaLabel={t.onboardingTierLabel}
+                  value={tierDeclared}
+                  onChange={(val) => setTierDeclared(val as ModelTier)}
+                  triggerClassName="h-10 bg-[var(--bg)]"
+                  options={[
+                    { value: 'free', label: t.filterFree },
+                    { value: 'paid', label: t.filterPaid },
+                    { value: 'unknown', label: t.unknown },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
 
           {testResult && (
             <div
               role="status"
-              className={`flex items-start gap-2 rounded-[6px] border px-3 py-2 text-[13px] bg-[var(--surface-2)] ${
+              className={`flex items-start gap-2 rounded-[var(--radius-sm)] border px-3 py-2.5 text-[13px] ${
                 testResult.ok
-                  ? 'border-[var(--success)] text-[var(--success-text)]'
-                  : 'border-[var(--error)] text-[var(--error-text)]'
+                  ? 'border-[var(--success)] bg-[var(--success-soft)] text-[var(--success-text)]'
+                  : 'border-[var(--error)] bg-[var(--error-soft)] text-[var(--error-text)]'
               }`}
             >
               {testResult.ok ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
               ) : (
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
               )}
               <span>{testResult.message}</span>
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <button
               type="button"
               disabled={(!apiKey.trim() && !isLocal) || testing || saving}
               onClick={() => void handleTest()}
-              className="h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+              className="h-10 px-4 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
             >
-              {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />}
+              {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.7} />}
               <span>{t.testConnection}</span>
             </button>
             <button
               type="submit"
               disabled={(!apiKey.trim() && !isLocal) || saving}
-              className="h-9 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+              className="h-10 px-5 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13.5px] font-semibold disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
             >
-              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />}
+              {saving ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.8} />
+              ) : (
+                <ArrowRight className="w-4 h-4" strokeWidth={1.8} />
+              )}
               <span>{t.onboardingSaveContinue}</span>
             </button>
           </div>
         </form>
-      </div>
+      </main>
     </div>
   );
 }

@@ -48,22 +48,28 @@ export function AppHeader({
   const { isMobile } = useViewportBreakpoints();
   const initials = getInitials(user.name, user.email);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const navItems: MainRoute[] =
     user.role === 'admin'
       ? ['home', 'projects', 'skills', 'settings', 'admin']
       : ['home', 'projects', 'skills', 'settings'];
 
   useEffect(() => {
-    if (!mobileMenuOpen) return;
+    if (!mobileMenuOpen && !accountMenuOpen) return;
     function onDocMouseDown(e: MouseEvent) {
-      if (mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
+      if (mobileMenuOpen && mobileMenuRef.current && !mobileMenuRef.current.contains(e.target as Node)) {
         setMobileMenuOpen(false);
+      }
+      if (accountMenuOpen && accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
       }
     }
     function onDocKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         setMobileMenuOpen(false);
+        setAccountMenuOpen(false);
       }
     }
     document.addEventListener('mousedown', onDocMouseDown);
@@ -72,24 +78,27 @@ export function AppHeader({
       document.removeEventListener('mousedown', onDocMouseDown);
       document.removeEventListener('keydown', onDocKeyDown);
     };
-  }, [mobileMenuOpen]);
+  }, [mobileMenuOpen, accountMenuOpen]);
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--surface-elevated)] pt-safe shrink-0">
-      <div className="h-12 max-w-[1440px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--surface)] pt-safe shrink-0">
+      <div className="h-14 max-w-[1280px] mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
         {/* Zone 1: Brand wordmark + Carmen logo */}
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex items-center gap-2 text-[14px] sm:text-[15px] font-bold tracking-[0.01em] text-[var(--text)] whitespace-nowrap shrink-0 hover:opacity-85 cursor-pointer min-h-[40px] sm:min-h-[32px]"
+          className="flex items-center gap-2 text-[15px] font-semibold tracking-[0.01em] text-[var(--text)] whitespace-nowrap shrink-0 hover:opacity-85 cursor-pointer min-h-[34px]"
         >
-          <CarmenBrandMark />
+          <CarmenBrandMark size="sm" />
           <span>Carmen</span>
         </button>
 
-        {/* Zone 2: Desktop & Tablet clean horizontal nav (mobile uses thumb-zone bottom bar for zero overflow at 320px) */}
+        {/* Zone 2: Desktop & Tablet centered pill nav bar */}
         {!isMobile && (
-          <nav aria-label={t.navMainAria} className="flex items-center gap-1 md:gap-1.5 text-[13px] font-medium">
+          <nav
+            aria-label={t.navMainAria}
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] p-1 text-[13px] font-medium"
+          >
             {navItems.map((item) => {
               const label =
                 item === 'home'
@@ -108,47 +117,43 @@ export function AppHeader({
                   type="button"
                   onClick={() => onNavigate(item)}
                   aria-current={active ? 'page' : undefined}
-                  className={`relative h-8 px-3 rounded-[var(--radius-sm)] transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
+                  className={`h-8 px-3.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 border ${
                     active
-                      ? 'bg-[var(--accent-soft)] text-[var(--text)] font-semibold'
-                      : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)]'
+                      ? 'bg-[var(--surface-2)] text-[var(--text)] border-[var(--border-strong)] font-semibold'
+                      : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   {item === 'admin' && <Shield className="w-3.5 h-3.5 text-[var(--accent-text)]" strokeWidth={1.8} />}
                   <span>{label}</span>
-                  {active && (
-                    <span
-                      className="absolute -bottom-[8px] inset-x-2.5 h-[2px] bg-[var(--accent)] rounded-t-full"
-                      aria-hidden="true"
-                    />
-                  )}
                 </button>
               );
             })}
           </nav>
         )}
 
-        {/* Zone 3: Compact account & preference controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Zone 3: Language toggle & circular initials avatar */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onToggleLocale}
             aria-label={t.switchLangLabel}
             title={t.switchLangLabel}
-            className="h-9 sm:h-8 px-2.5 sm:px-2 rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] text-[12px] font-medium text-[var(--text)] hover:border-[var(--border-strong)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-9 sm:h-8 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] text-[12px] font-mono font-medium text-[var(--text)] hover:border-[var(--border-strong)] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Globe className="w-3.5 h-3.5 text-[var(--text-muted)] hidden sm:block" strokeWidth={1.6} />
             <span>{user.locale.toUpperCase()}</span>
           </button>
 
-          {/* Desktop & Tablet account controls */}
-          <div className="hidden sm:flex items-center gap-1.5 pl-1 border-l border-[var(--border)] ml-0.5">
+          {/* Desktop & Tablet avatar menu + sign-out */}
+          <div ref={accountMenuRef} className="relative hidden sm:flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onNavigate('settings')}
-              aria-label={`${user.name || user.email}`}
+              onClick={() => setAccountMenuOpen((o) => !o)}
+              aria-label={t.openAccountMenu}
               title={user.name || user.email}
-              className="h-8 w-8 rounded-full bg-[var(--surface-2)] border border-[var(--border-strong)] text-[12px] font-semibold text-[var(--text)] flex items-center justify-center shrink-0 cursor-pointer hover:border-[var(--accent)]"
+              aria-haspopup="menu"
+              aria-expanded={accountMenuOpen}
+              className="h-8 w-8 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[12px] font-semibold text-[var(--accent-text)] flex items-center justify-center shrink-0 cursor-pointer hover:border-[var(--accent)]"
             >
               {initials}
             </button>
@@ -157,10 +162,46 @@ export function AppHeader({
               onClick={onLogout}
               aria-label={t.logout}
               title={t.logout}
-              className="h-8 w-8 rounded-[6px] border border-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
+              className="h-8 w-8 rounded-[var(--radius-sm)] border border-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
             >
               <LogOut className="w-4 h-4" strokeWidth={1.6} />
             </button>
+            {accountMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-10 z-50 w-56 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-1.5 space-y-1 text-[13px]"
+                style={{ boxShadow: 'var(--shadow-float)' }}
+              >
+                <div className="px-2.5 py-2 border-b border-[var(--border)]">
+                  <div className="font-semibold text-[var(--text)] truncate">{user.name}</div>
+                  <div className="text-[12px] font-mono text-[var(--text-muted)] truncate">{user.email}</div>
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onNavigate('settings');
+                  }}
+                  className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--text)] flex items-center gap-2 text-left cursor-pointer"
+                >
+                  <Settings className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.6} />
+                  <span>{t.navSettings}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--error-text)] flex items-center gap-2 text-left cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" strokeWidth={1.6} />
+                  <span>{t.logout}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Mobile account menu (keeps Sign Out & account info accessible on <640px) */}
@@ -171,14 +212,14 @@ export function AppHeader({
               aria-label={t.openAccountMenu}
               aria-haspopup="menu"
               aria-expanded={mobileMenuOpen}
-              className="h-9 w-9 rounded-full bg-[var(--surface-2)] border border-[var(--border-strong)] text-[12px] font-semibold text-[var(--text)] flex items-center justify-center shrink-0 cursor-pointer"
+              className="h-9 w-9 rounded-full bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[12px] font-semibold text-[var(--accent-text)] flex items-center justify-center shrink-0 cursor-pointer"
             >
               {initials}
             </button>
             {mobileMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-11 z-50 w-56 max-w-[calc(100vw-24px)] rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-1.5 space-y-1 text-[13px]"
+                className="absolute right-0 top-11 z-50 w-56 max-w-[calc(100vw-24px)] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-1.5 space-y-1 text-[13px]"
                 style={{ boxShadow: 'var(--shadow-float)' }}
               >
                 <div className="px-2.5 py-2 border-b border-[var(--border)]">
@@ -192,7 +233,7 @@ export function AppHeader({
                     setMobileMenuOpen(false);
                     onNavigate('settings');
                   }}
-                  className="w-full h-10 px-2.5 rounded-[6px] hover:bg-[var(--surface-2)] text-[var(--text)] flex items-center gap-2 text-left cursor-pointer"
+                  className="w-full h-10 px-2.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--text)] flex items-center gap-2 text-left cursor-pointer"
                 >
                   <Settings className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.6} />
                   <span>{t.navSettings}</span>
@@ -204,7 +245,7 @@ export function AppHeader({
                     setMobileMenuOpen(false);
                     onLogout();
                   }}
-                  className="w-full h-10 px-2.5 rounded-[6px] hover:bg-[var(--surface-2)] text-[var(--error-text)] flex items-center gap-2 text-left cursor-pointer"
+                  className="w-full h-10 px-2.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--error-text)] flex items-center gap-2 text-left cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" strokeWidth={1.6} />
                   <span>{t.logout}</span>

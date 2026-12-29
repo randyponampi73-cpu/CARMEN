@@ -649,7 +649,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-dvh flex flex-col bg-transparent text-[var(--text)] pb-[62px] sm:pb-0">
+    <div className="min-h-dvh flex flex-col carmen-canvas-bg text-[var(--text)] pb-[62px] sm:pb-0">
       <AppHeader
         user={user}
         route={route}
@@ -681,6 +681,7 @@ export default function App() {
           activityLoading={activityLoading}
           templates={templates}
           selectedModelKey={selectedModelKey}
+          freeSandboxStatus={freeSandboxStatus}
           onSelectModelKey={setSelectedModelKey}
           onStartFromPrompt={async ({ prompt, type, imageBase64, imageMimeType }) => {
             const created = await api.createProject({ type, initialPrompt: prompt });

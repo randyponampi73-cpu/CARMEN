@@ -127,7 +127,7 @@ export function ModalShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70] flex items-center justify-center p-3 sm:p-4 pb-safe overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-4 pb-safe overflow-y-auto"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) {
           onClose();

@@ -1,6 +1,6 @@
 import type { ModelTier, TriState } from '../src/types';
 
-export type CustomProviderPresetId = 'deepseek' | 'mistral' | 'xai';
+export type CustomProviderPresetId = 'huggingface' | 'deepseek' | 'mistral' | 'xai';
 
 export interface CustomProviderPreset {
   id: CustomProviderPresetId;
@@ -22,11 +22,32 @@ export interface CustomProviderPreset {
 /**
  * Verified OpenAI-compatible presets layered on top of CARMEN's `custom` provider adapter.
  * Base URLs and model IDs verified against official vendor documentation (Dec 2026):
+ * - Hugging Face: https://huggingface.co/docs/inference-providers/index
  * - DeepSeek: https://api-docs.deepseek.com/ & https://api-docs.deepseek.com/quick_start/pricing/
  * - Mistral AI: https://docs.mistral.ai/models & https://docs.mistral.ai/inference/conversations/function-calling
  * - xAI: https://docs.x.ai/developers/models & https://docs.x.ai/developers/pricing
  */
 export const CUSTOM_PROVIDER_PRESETS: readonly CustomProviderPreset[] = [
+  {
+    id: 'huggingface',
+    name: 'Hugging Face',
+    baseUrl: 'https://router.huggingface.co/v1',
+    chatPath: '/chat/completions',
+    authHeader: 'Authorization',
+    models: [
+      'Qwen/Qwen2.5-Coder-32B-Instruct',
+      'deepseek-ai/DeepSeek-R1',
+      'meta-llama/Llama-3.3-70B-Instruct',
+    ],
+    tier: 'free',
+    supportsTools: 'yes',
+    supportsVision: 'yes',
+    keyUrl: 'https://huggingface.co/settings/tokens',
+    docsUrl: 'https://huggingface.co/docs/inference-providers/index',
+    keyPlaceholder: 'hf_...',
+    noteId: 'Preset OpenAI-compatible untuk Hugging Face Inference Providers (router.huggingface.co/v1).',
+    noteEn: 'OpenAI-compatible preset for Hugging Face Inference Providers (router.huggingface.co/v1).',
+  },
   {
     id: 'deepseek',
     name: 'DeepSeek',

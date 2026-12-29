@@ -1899,6 +1899,7 @@ test('OpenAI-compatible presets (DeepSeek, Mistral AI, xAI) run on custom adapte
   assert.ok(PROVIDER_CATALOG_META.some((p) => p.id === 'ollama'));
 
   const expectedPresets = [
+    { id: 'huggingface' as const, baseUrl: 'https://router.huggingface.co/v1', model: 'Qwen/Qwen2.5-Coder-32B-Instruct' },
     { id: 'deepseek' as const, baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash' },
     { id: 'mistral' as const, baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-large-4-0' },
     { id: 'xai' as const, baseUrl: 'https://api.x.ai/v1', model: 'grok-4.7' },

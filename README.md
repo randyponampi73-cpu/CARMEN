@@ -15,12 +15,13 @@ Self-hosted AI web app builder berbasis PostgreSQL 16+ dengan isolasi sandbox ti
 
 <br />
 
-<img src="docs/assets/dashboard-home.png" alt="Tampilan beranda Carmen bertema gelap dengan logo baru, prompt composer, daftar proyek terakhir, grafik aktivitas, dan template starter" width="100%" />
+<img src="docs/assets/dashboard-home.png" alt="Tampilan beranda Carmen (Obsidian & Crimson Studio) dengan latar mikro-dot, prompt composer, Proyek Terakhir, dan Status Studio & Aktivitas" width="100%" />
 
 <p>
   <a href="#memulai-cepat">Memulai Cepat</a> ·
   <a href="#akun-admin-dan-operasional">Admin &amp; Operasional</a> ·
   <a href="#gambaran-fitur">Fitur</a> ·
+  <a href="#galeri-antarmuka">Galeri</a> ·
   <a href="#arsitektur-dan-keamanan">Keamanan</a> ·
   <a href="#benchmark-fase-8-model-asli">Benchmark</a> ·
   <a href="#dokumentasi">Dokumentasi</a>
@@ -32,7 +33,7 @@ Self-hosted AI web app builder berbasis PostgreSQL 16+ dengan isolasi sandbox ti
 
 ## Ringkasan
 
-CARMEN menjalankan alur kerja pengembangan aplikasi full-stack dari prompt, editor kode, database tenant, hingga preview terisolasi. Ada tiga cara menjalankannya sesuai kebutuhan host Anda:
+CARMEN menjalankan alur kerja pengembangan aplikasi full-stack dari prompt, editor kode, database tenant, hingga preview terisolasi. Tersedia tiga mode eksekusi sesuai lingkungan host:
 
 - **Docker Compose standar (`docker-compose.yml`)** untuk server self-hosted atau pengembangan lokal dengan isolasi sandbox ketat.
 - **Public Free Mode (`docker-compose.free.yml`)** untuk server multi-pengguna yang membutuhkan perintah shell bebas di dalam kontainer terpisah (`docker-rootless` + `remote-runner`) tanpa mengekspos Docker socket ke aplikasi utama.
@@ -106,17 +107,53 @@ Permintaan ringan dieksekusi langsung tanpa tahap perencanaan panjang. Tugas yan
 
 ### Provider LLM dan runtime proyek
 
-CARMEN mendukung BYOK untuk Gemini, Anthropic, OpenAI, OpenRouter, Groq, Coarena AI *(khusus admin)*, Ollama, LM Studio, dan endpoint OpenAI-compatible kustom, lengkap dengan failover otomatis dan fallback bagi model tanpa tool calling.
+Onboarding pengguna umum menyediakan 12 opsi provider dalam grid 4×3: Google Gemini, Anthropic, OpenAI, OpenRouter, Groq, Hugging Face, DeepSeek, Mistral AI, xAI (Grok), Ollama (Lokal), LM Studio (Lokal), dan Custom API (OpenAI-compatible). Preset `Hugging Face`, `DeepSeek`, `Mistral AI`, dan `xAI (Grok)` didefinisikan di [`shared/customProviderPresets.ts`](shared/customProviderPresets.ts). Platform mendukung BYOK dengan failover otomatis dan fallback bagi model tanpa tool calling.
 
 Di sisi proyek hasil generate, tersedia 11 adapter runtime (Node/React/API/Worker/Cron/WebSocket/Queue, Python FastAPI/Django, Go, PHP Laravel, Java, Rust, .NET, CLI/library, serta Expo web preview), 10 template yang bisa berjalan offline, dan ekspor paket mandiri ZIP/Git berisi lockfile, `.env.example`, migrasi, seed, `docker-compose.yml`, `setup.sh`, `setup.ps1`, dan README.
 
 ### Editor, database, plugin, dan antarmuka
 
-Workspace mencakup editor Monaco multi-tab dengan diff dan file lock, live preview terisolasi berbasis origin buram dengan verifikasi Headless Chromium, penampil skema PostgreSQL tenant, terminal multi-sesi, dan Git/GitHub terisolasi.
+Antarmuka memakai tema gelap solid **Obsidian & Crimson Studio** (`#0A0B0F`, `#13151C`, aksen `#8F1D36`) tanpa glassmorphism/blur, di atas latar tekstur CSS murni `.carmen-canvas-bg` (micro-dot, grid tipis, dan pendaran ambient). Navigasi atas diseragamkan (`Beranda`, `Proyek`, `Skill`, `Pengaturan`, serta `Admin` khusus admin). Rincian token dan aturan komponen tersedia di [docs/CARMEN_DESIGN_SYSTEM.md](docs/CARMEN_DESIGN_SYSTEM.md).
 
-Antarmuka memakai tema gelap solid tanpa glassmorphism/blur, virtualisasi daftar, throttle streaming, lazy-load Monaco, dan pemisahan antara kartu aktivitas agen terlipat dengan jawaban akhir. Lokalisasi tersedia ketat dalam bahasa Indonesia (`id`) dan Inggris (`en`), termasuk setelah failover model.
+- **Workspace:** Panel chat terpisah dari kartu aktivitas agen (tanpa header `AI CHAT` berlebih, dengan indikator 5 busur `.carmen-c-loader` dan logo provider transparan), tab **Kode** dengan ikon file berwarna gaya VS Code dan Monaco Editor lazy-load (terminal terpisah di tab **Terminal**), tab **Terminal** multi-sesi (hingga 4 sesi + kontrol backend), dan tab **Database** untuk penjelajahan skema serta snapshot kueri PostgreSQL tenant.
+- **Preview & Deploy:** Tab **Preview** membungkus `PreviewPane.tsx` dengan bingkai perangkat CSS murni (Desktop macOS, Tablet iPadOS, Mobile iOS). **Modal Deploy** mendukung 5 target (`Vercel`, `Netlify`, `Cloudflare Pages`, `Render`, dan `Self-Hosted` dengan `Dockerfile` + ZIP bersih). Tersedia pula **Command Palette** (`Ctrl+K` / `Cmd+K`).
+- **Manajemen Proyek, Skill, Pengaturan, dan Admin:** Halaman **Proyek** memakai grid 4 kolom dengan menu aksi `⋯` (`Ubah Nama`, `Duplikat`, `Hapus`). Halaman **Skill** memiliki 5 tab (`Terpasang`, `Buat Skill`, `Marketplace`, `Plugin`, `Analitik`). Halaman **Pengaturan** memakai sub-menu kiri 4 tab (`Provider`, `Model`, `Tampilan`, `Akun`). Halaman **Admin** merangkum 4 seksi (`Pendaftaran Publik`, `API Key Platform Terenkripsi`, `Akun Pengguna`, `Log Audit`).
+- **Lokalisasi & Streaming:** Dukungan bahasa Indonesia (`id`) dan Inggris (`en`) yang ditegakkan sejak token pertama (termasuk pasca-failover), deduplikasi delta streaming chat, virtualisasi daftar, dan throttle render.
+- **Plugin & MCP:** Satu format terpadu (skill, subagent, command, hooks, MCP) dengan kompatibilitas manifest Claude Code/Codex, pemasangan dari Git/ZIP/folder dengan persetujuan izin eksplisit, impor `.mcp.json`, dan OAuth 2.0 PKCE (`S256`).
 
-Plugin memakai satu format terpadu (skill, subagent, command, hooks, MCP) dengan kompatibilitas manifest Claude Code/Codex, pemasangan dari Git/ZIP/folder dengan persetujuan izin eksplisit, impor `.mcp.json`, dan OAuth 2.0 PKCE (`S256`).
+---
+
+## Galeri Antarmuka
+
+Seluruh tangkapan layar diambil langsung melalui Playwright + Chromium (`1440×900`, `deviceScaleFactor: 2`) dari build aktual Carmen dengan PostgreSQL 16 dan data contoh bersih tanpa API key nyata.
+
+### Workspace & Preview Terisolasi
+
+<img src="docs/assets/hero-workspace.png" alt="Workspace Carmen menampilkan panel chat kiri tanpa header AI CHAT dan preview aplikasi Dompetku dalam bingkai desktop macOS" width="100%" />
+
+### Editor Kode & Explorer
+
+<img src="docs/assets/code-editor.png" alt="Tab Kode Carmen dengan File Explorer berikon warna dan editor Monaco menampilkan server/index.ts" width="100%" />
+
+### Live Preview (Frame Desktop macOS)
+
+<img src="docs/assets/live-preview.png" alt="Tab Preview Carmen dalam mode layar penuh dengan bingkai desktop macOS di atas latar mikro-dot" width="100%" />
+
+### Langkah Agen & Snapshot Database PostgreSQL 16
+
+<img src="docs/assets/agent-workflow.png" alt="Kartu langkah agen terbuka bersama tab Database menampilkan tabel dan data aktual PostgreSQL 16" width="100%" />
+
+### Modal Deploy (5 Target)
+
+<img src="docs/assets/deployment-modal.png" alt="Modal Deploy Carmen menampilkan 5 target: Vercel, Netlify, Cloudflare Pages, Render, dan Self-Hosted" width="100%" />
+
+### Halaman Proyek (Grid 4 Kolom)
+
+<img src="docs/assets/projects-grid.png" alt="Halaman Proyek Carmen dalam tata letak grid 4 kolom dengan menu aksi titik tiga" width="100%" />
+
+### Onboarding 12 Provider
+
+<img src="docs/assets/onboarding-providers.png" alt="Halaman onboarding Carmen menampilkan 12 pilihan provider LLM dalam grid 4x3" width="100%" />
 
 ---
 
@@ -126,15 +163,15 @@ Plugin memakai satu format terpadu (skill, subagent, command, hooks, MCP) dengan
 
 Build, pengujian, dan backend proyek berjalan di sandbox OS (Docker, Podman, atau Linux namespace) dengan kuota CPU, RAM, PID, dan `/tmp` tmpfs terpisah. Nilai `NODE_OPTIONS` `--max-old-space-size` dihitung dinamis dari `SANDBOX_MAX_MEMORY_MB`. Pada mode ketat, pola perintah aman tertentu (`2>/dev/null`, `2>&1`, rantai `;`/`||` maksimal 5 segmen tervalidasi, dan `| head/tail -n`) dinormalisasi otomatis tanpa shell (`[AUTO-FALLBACK]`), sedangkan perintah berisiko tetap ditolak (`exitCode: 126`) bersama arahan `[ALTERNATIF WAJIB]` dan penghenti loop.
 
-Setiap aplikasi yang dibangun memperoleh skema PostgreSQL 16+ tersendiri (`tenant_<projectId>`) dengan `REVOKE ALL ... FROM PUBLIC`, `SET LOCAL search_path`, jembatan socket per proyek untuk `DATABASE_URL` tenant terisolasi (termasuk opsi `-c role=<CARMEN_PG_TENANT_ROLE>` bila diatur), serta penyensoran kredensial di output dan log (`[REDACTED_KEY]`). Kebijakan blokir file `.env` (`server/security/paths.ts`), `redirect: 'manual'` pada Preview Bridge (`PreviewPane.tsx`), urutan redaksi terpanjang (`server/security/redaction.ts`), dan konfigurasi `docker-compose.yml` standar tetap utuh.
+Setiap aplikasi yang dibangun memperoleh skema PostgreSQL 16+ tersendiri (`tenant_<projectId>`) dengan `REVOKE ALL ... FROM PUBLIC`, `SET LOCAL search_path`, serialisasi sinkronisasi skema konkuren, jembatan socket per proyek untuk `DATABASE_URL` tenant terisolasi (termasuk opsi `-c role=<CARMEN_PG_TENANT_ROLE>` bila diatur), serta penyensoran kredensial di output dan log (`[REDACTED_KEY]`). Kebijakan blokir file `.env` (`server/security/paths.ts`), `redirect: 'manual'` pada Preview Bridge (`PreviewPane.tsx`), urutan redaksi terpanjang (`server/security/redaction.ts`), dan konfigurasi `docker-compose.yml` standar tetap utuh.
 
 ### Repo skill bawaan publik (`CARMEN-skills`)
 
-Isi skill bawaan (78 skill) dipisahkan dari repo utama ke [`CARMEN-skills`](https://github.com/randyponampi73-cpu/CARMEN-skills) agar ukuran repositori tetap ringan. Repositori tersebut bersifat **publik** (branch `main`) dan tidak memerlukan `CARMEN_BUILTIN_SKILLS_GIT_TOKEN`.
+Isi skill bawaan dipisahkan dari repo utama ke [`CARMEN-skills`](https://github.com/randyponampi73-cpu/CARMEN-skills) agar ukuran repositori tetap ringan. Repositori tersebut bersifat **publik** (branch `main`), menjadi default pada `.env.example`, `carmen.sh`, `docker-compose.free.yml`, dan Carmen Desktop, serta tidak memerlukan `CARMEN_BUILTIN_SKILLS_GIT_TOKEN`.
 
-- Pada **Carmen Desktop**, workflow rilis melakukan *shallow clone* `CARMEN-skills` ke dalam installer (`resources/builtin-skills`) sehingga langsung siap dipakai secara offline tanpa Git di komputer pengguna.
-- Pada **Free Mode** (`docker-compose.free.yml`), `CARMEN_BUILTIN_SKILLS_REPO_URL` dan `CARMEN_BUILTIN_SKILLS_REPO_BRANCH` otomatis mengarah ke repo publik tersebut tanpa token.
-- Token `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` hanya opsional jika admin mengarahkan sumber skill ke repo privat sendiri. Mount direktori lokal tetap bisa diatur lewat `CARMEN_BUILTIN_SKILLS_DIR`.
+- Pada **Carmen Desktop**, workflow rilis melakukan *shallow clone* `CARMEN-skills` ke dalam installer (`resources/builtin-skills`) sehingga siap dipakai secara offline tanpa Git di komputer pengguna.
+- Pada **Web & Free Mode** (`.env.example`, `carmen.sh`, `docker-compose.free.yml`), `CARMEN_BUILTIN_SKILLS_REPO_URL` dan `CARMEN_BUILTIN_SKILLS_REPO_BRANCH` otomatis mengarah ke repo publik tersebut tanpa token.
+- Token `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` hanya opsional jika admin mengarahkan sumber skill ke fork atau repo privat sendiri. Mount direktori lokal tetap bisa diatur lewat `CARMEN_BUILTIN_SKILLS_DIR`.
 - Di server multi-pengguna, akses manajemen dan isi mentah `SKILL.md` tetap dibatasi untuk admin dan tidak diekspos lewat API, SSE, log, maupun ekspor proyek.
 
 ### Host publik mode bebas (`docker-compose.free.yml`)
@@ -143,20 +180,20 @@ Stack terpisah ini memisahkan web app dari Docker daemon dengan `remote-runner` 
 
 ### CI dan status verifikasi terakhir
 
-Pipeline GitHub Actions menjalankan `typecheck`, `lint`, `build`, tes keamanan/RBAC, skills, runtime, concurrency, integration, PostgreSQL 16, Playwright E2E, smoke test Docker, dan matriks installer (`ubuntu-24.04`, `macos-15`, `macos-15-intel`, `windows-latest`). Clone publik tanpa koneksi ke `CARMEN-skills` tetap bisa menguji seluruh logika skill memakai fixture sintetis non-rahasia ([`server/testing/builtinSkillsFixture.ts`](server/testing/builtinSkillsFixture.ts)). Pemindaian CodeQL dan Trivy ikut berjalan pada alur keamanan repositori (0 kerentanan pada audit v0.2.0).
+Pipeline GitHub Actions menjalankan `typecheck`, `lint`, `build`, tes keamanan/RBAC, skills, runtime, concurrency, integration, PostgreSQL 16, Playwright E2E, smoke test Docker, dan matriks installer (`ubuntu-24.04`, `macos-15`, `macos-15-intel`, `windows-latest`). Clone publik tanpa koneksi ke `CARMEN-skills` tetap bisa menguji seluruh logika skill memakai fixture sintetis non-rahasia ([`server/testing/builtinSkillsFixture.ts`](server/testing/builtinSkillsFixture.ts)). Pemindaian CodeQL dan Trivy ikut berjalan pada alur keamanan repositori.
 
-Hasil verifikasi penuh sebelumnya pada devbox Linux (`2` putaran berturut-turut tanpa perubahan kode di antaranya), diperbarui dengan hasil terbaru suite `desktop/` (**10/10**):
+Hasil verifikasi penuh terbaru pasca-redesign Obsidian & Crimson Studio (Fase 1–3) pada devbox Linux (`2` putaran berturut-turut tanpa perubahan kode di antaranya):
 
 | Pemeriksaan | Run 1 | Run 2 | Gagal / Dilewati / Batal |
 | --- | :---: | :---: | :---: |
 | `npm run typecheck` | Lulus | Lulus | 0 |
 | `npm run lint` | Lulus | Lulus | 0 |
-| `npm run build` | Lulus (`7.74s`) | Lulus (`7.73s`) | 0 |
-| `npm run test:all` (incl. `test:unit` 365, `test:runtime` 34, live PG16 26, Playwright 8) | 587/587 | 587/587 | 0 / 0 / 0 |
-| `desktop/` (`tsc --noEmit && tsc && tsx --test`) | 10/10 | 10/10 | 0 / 0 / 0 |
-| **Total** | **597/597** | **597/597** | **0 / 0 / 0** |
+| `npm run build` | Lulus | Lulus | 0 |
+| `npm run build:desktop-server` | Lulus | Lulus | 0 |
+| `npm run test:all` (incl. `test:unit` 370, `test:skills` 25, `test:runtime` 34, `test:security` 34, `test:integration` 48, PG16 26, Playwright E2E 8) | 593/593 | 593/593 | 0 / 0 / 0 |
+| `desktop/` (`tsc --noEmit && tsc && tsx --test`, dijalankan pada rangkaian desktop sebelumnya) | 10/10 | 10/10 | 0 / 0 / 0 |
 
-Pembaruan lanjutan untuk **Carmen Desktop** mencakup bundle backend mandiri `desktop/bundled-server/server.cjs` (`npm run build:desktop-server`, dijalankan dengan `ELECTRON_RUN_AS_NODE=1`), penyertaan `playwright-core` dan `esbuild`, deteksi otomatis browser OS ke `CHROMIUM_PATH`, perbaikan startup `pg_ctl` Windows, autentikasi loopback-only `--auth=trust` + auto-heal `pg_hba.conf`, cleanup otomatis `pgManager.stop()` saat gagal start, metadata `.deb` Linux, blokir `/private/etc` macOS, serta logo transparan `1024×1024` dan nama aplikasi `Carmen` di Desktop maupun Web. Smoke test terisolasi `server.cjs` (`16.3mb`) mengembalikan HTTP `200` pada `/api/health` dan `/`. Verifikasi terbaru (`tsc -p desktop/tsconfig.json --noEmit`, `tsc -p desktop/tsconfig.json`, `desktop/tests/desktop.test.ts` **10/10**, `server/runtime/hostSandbox.test.ts`, `npm run typecheck`, `npm run lint`, dan `npm run build`) dijalankan dua putaran berturut-turut tanpa perubahan kode di antaranya. Packaging installer native (`.exe`, `.dmg`, `.AppImage`, `.deb`) dijalankan terpisah melalui runner OS native di `.github/workflows/desktop-release.yml`.
+Catatan teknis: packaging installer native Carmen Desktop (`.exe`, `.dmg`, `.AppImage`, `.deb`) dijalankan terpisah melalui runner OS native di `.github/workflows/desktop-release.yml`. Suite backend `server.cjs` mandiri (`ELECTRON_RUN_AS_NODE=1`) sudah diverifikasi lulus smoke test lokal (`GET /api/health` dan `GET /` HTTP `200`).
 
 ---
 
@@ -170,7 +207,7 @@ Pengujian 15 tugas (`4 small`, `4 medium`, `4 heavy`, `3 very_large` >300 file) 
 | Medium (`M1–M4`) | 2/4 | 5/8 | `M3`, `M4` lulus; `M1` stall upstream, `M2` kena batas 240s |
 | Heavy (`H1–H4`) | 0/4 | 0/4 | `H1`/`H4` timeout awal upstream; `H2` beda kontrak return; `H3` `nextRunAt` vs synthetic clock |
 | Very Large (`XL1–XL3`, >300 file) | 3/3 | 10/10 | `XL1` lulus dengan pause/restart/resume checkpoint PG (`chk_73dbb5ed-a5d`); `XL2` migrasi 24 modul; `XL3` patch 6 cacat keamanan |
-| **Total** | **8/15 (53,3%)** | **23/33** | 1 intervensi (simulasi restart `XL1`), 3.393,3s, 3.456.517/182.822 token, est. $2,0025 |
+| **Total** | **8/15 (53,3%)** | **23/33** | 1 intervensi (simulasi restart `XL1`), 3.393,3s, 3.456.517/182.822 token, est. \$2,0025 |
 
 Perbandingan terhadap Antigravity, Claude Code, Codex, dan OpenCode berstatus `BELUM_DIJALANKAN_MANUAL` karena CLI alat tersebut tidak terpasang di VM pengujian. Tidak ada klaim setara atau melampaui sebelum uji manual dijalankan memakai bundle prompt identik.
 

@@ -476,7 +476,7 @@ function ProviderKeyModalContent({
       busy={busyAction !== null}
       ariaLabelledBy={providerModalTitleId}
       maxWidthClass="max-w-[540px]"
-      className="p-5"
+      className="p-5 !bg-[var(--surface)] !border-[var(--border)]"
     >
       <div className="flex items-center justify-between gap-2 mb-4">
         <h2 id={providerModalTitleId} className="text-[16px] font-semibold text-[var(--text)]">
@@ -546,7 +546,7 @@ function ProviderKeyModalContent({
                   key={preset.id}
                   type="button"
                   onClick={() => applyCustomPreset(preset.id)}
-                  className={`h-7 px-2.5 rounded-[var(--radius-sm)] border text-[12px] font-medium cursor-pointer ${
+                  className={`min-h-[32px] px-3 rounded-[var(--radius-sm)] border text-[12px] font-medium cursor-pointer ${
                     selected
                       ? 'border-[var(--accent)] bg-[var(--surface)] text-[var(--text)]'
                       : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -559,7 +559,7 @@ function ProviderKeyModalContent({
             <button
               type="button"
               onClick={() => applyCustomPreset(null)}
-              className={`h-7 px-2.5 rounded-[var(--radius-sm)] border text-[12px] font-medium cursor-pointer ${
+              className={`min-h-[32px] px-3 rounded-[var(--radius-sm)] border text-[12px] font-medium cursor-pointer ${
                 activePresetId === null
                   ? 'border-[var(--accent)] bg-[var(--surface)] text-[var(--text)]'
                   : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -588,7 +588,7 @@ function ProviderKeyModalContent({
               value={formLabel}
               onChange={(e) => setFormLabel(e.target.value)}
               placeholder={isAdmin && formProvider === 'coarena' ? 'Coarena AI' : 'Custom Provider'}
-              className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+              className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
             />
           </div>
           <div>
@@ -621,7 +621,7 @@ function ProviderKeyModalContent({
               value={formBaseUrl}
               onChange={(e) => setFormBaseUrl(e.target.value)}
               placeholder="https://coarena.ai/api/v1"
-              className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+              className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
             />
           </div>
         )}
@@ -667,7 +667,7 @@ function ProviderKeyModalContent({
               value={formBaseUrl}
               onChange={(e) => setFormBaseUrl(e.target.value)}
               placeholder={LOCAL_DEFAULT_URL[formProvider as 'ollama' | 'lmstudio']}
-              className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+              className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
             />
             <p className="mt-1 text-[11px] text-[var(--text-muted)]">{t.localCorsHint}</p>
             {formProvider === 'ollama' && (
@@ -694,7 +694,7 @@ function ProviderKeyModalContent({
                       value={formOllamaNumCtx}
                       onChange={(e) => setFormOllamaNumCtx(e.target.value)}
                       placeholder="e.g. 32768"
-                      className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-mono text-[var(--text)]"
+                      className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)]"
                     />
                   </div>
                   <div>
@@ -708,7 +708,7 @@ function ProviderKeyModalContent({
                       value={formOllamaNumPredict}
                       onChange={(e) => setFormOllamaNumPredict(e.target.value)}
                       placeholder="-1"
-                      className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-mono text-[var(--text)]"
+                      className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)]"
                     />
                   </div>
                   <div>
@@ -724,7 +724,7 @@ function ProviderKeyModalContent({
                       value={formOllamaTemperature}
                       onChange={(e) => setFormOllamaTemperature(e.target.value)}
                       placeholder="0.7"
-                      className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-mono text-[var(--text)]"
+                      className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)]"
                     />
                   </div>
                   <div>
@@ -740,7 +740,7 @@ function ProviderKeyModalContent({
                       value={formOllamaTopP}
                       onChange={(e) => setFormOllamaTopP(e.target.value)}
                       placeholder="0.9"
-                      className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-mono text-[var(--text)]"
+                      className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)]"
                     />
                   </div>
                   <div>
@@ -754,7 +754,7 @@ function ProviderKeyModalContent({
                       value={formOllamaTopK}
                       onChange={(e) => setFormOllamaTopK(e.target.value)}
                       placeholder="40"
-                      className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-mono text-[var(--text)]"
+                      className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)]"
                     />
                   </div>
                   <div>
@@ -770,7 +770,7 @@ function ProviderKeyModalContent({
                       value={formOllamaRepeatPenalty}
                       onChange={(e) => setFormOllamaRepeatPenalty(e.target.value)}
                       placeholder="1.1"
-                      className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-mono text-[var(--text)]"
+                      className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)]"
                     />
                   </div>
                   <div>
@@ -783,7 +783,7 @@ function ProviderKeyModalContent({
                       value={formOllamaSeed}
                       onChange={(e) => setFormOllamaSeed(e.target.value)}
                       placeholder="auto"
-                      className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-mono text-[var(--text)]"
+                      className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)]"
                     />
                   </div>
                   <div>
@@ -794,7 +794,7 @@ function ProviderKeyModalContent({
                       id="ollama-think"
                       value={formOllamaThink}
                       onChange={(e) => setFormOllamaThink(e.target.value as 'default' | 'on' | 'off')}
-                      className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] text-[var(--text)]"
+                      className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] text-[var(--text)]"
                     >
                       <option value="default">{locale === 'id' ? 'Default model' : 'Model default'}</option>
                       <option value="on">{locale === 'id' ? 'Aktif (true)' : 'Enabled (true)'}</option>
@@ -812,7 +812,7 @@ function ProviderKeyModalContent({
                     value={formOllamaStop}
                     onChange={(e) => setFormOllamaStop(e.target.value)}
                     placeholder="</end>, ###"
-                    className="w-full h-7 rounded-[5px] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2 text-[12px] font-mono text-[var(--text)]"
+                    className="w-full h-8 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)]"
                   />
                 </div>
                 <label className="mt-2 flex items-center gap-2 text-[11px] text-[var(--text-muted)] cursor-pointer">
@@ -845,7 +845,7 @@ function ProviderKeyModalContent({
                 value={formBaseUrl}
                 onChange={(e) => setFormBaseUrl(e.target.value)}
                 placeholder={t.onboardingBaseUrlPlaceholder}
-                className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -858,7 +858,7 @@ function ProviderKeyModalContent({
                   value={formAuthHeader}
                   onChange={(e) => setFormAuthHeader(e.target.value)}
                   placeholder="Authorization"
-                  className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                  className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
                 />
               </div>
               <div>
@@ -870,7 +870,7 @@ function ProviderKeyModalContent({
                   value={formChatPath}
                   onChange={(e) => setFormChatPath(e.target.value)}
                   placeholder="/chat/completions"
-                  className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                  className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
                 />
               </div>
             </div>
@@ -883,7 +883,7 @@ function ProviderKeyModalContent({
                 value={formCustomModels}
                 onChange={(e) => setFormCustomModels(e.target.value)}
                 placeholder={t.onboardingManualModelsPlaceholder}
-                className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
               />
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -892,7 +892,7 @@ function ProviderKeyModalContent({
                 onChange={(e) => setFormExtraHeaderKey(e.target.value)}
                 placeholder={t.extraHeaderNamePlaceholder}
                 aria-label={t.extraHeaderNamePlaceholder}
-                className="h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[12px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                className="h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
               />
               <input
                 type="password"
@@ -901,7 +901,7 @@ function ProviderKeyModalContent({
                 onChange={(e) => setFormExtraHeaderVal(e.target.value)}
                 placeholder={t.extraHeaderValPlaceholder}
                 aria-label={t.extraHeaderValPlaceholder}
-                className="h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[12px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+                className="h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[12px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
               />
             </div>
           </>
@@ -959,7 +959,7 @@ function ProviderKeyModalContent({
             value={formApiKey}
             onChange={(e) => setFormApiKey(e.target.value)}
             placeholder={modalMode === 'rotate' ? t.rotationPlaceholder : PROVIDER_KEY_PLACEHOLDERS[formProvider]}
-            className="w-full h-9 sm:h-8 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+            className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
           />
         </div>
 
@@ -1018,7 +1018,7 @@ function ProviderKeyModalContent({
             type="button"
             disabled={busyAction !== null}
             onClick={onClose}
-            className="h-9 sm:h-8 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50 cursor-pointer"
+            className="h-9 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-50 cursor-pointer"
           >
             {t.cancel}
           </button>
@@ -1026,7 +1026,7 @@ function ProviderKeyModalContent({
             type="button"
             disabled={(!formApiKey.trim() && !isLocalProvider) || busyAction !== null}
             onClick={() => void handleTestFormKey()}
-            className="h-9 sm:h-8 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
+            className="h-9 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
           >
             {busyAction === 'form-test' && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />}
             <span>{t.testConnection}</span>
@@ -1034,7 +1034,7 @@ function ProviderKeyModalContent({
           <button
             type="submit"
             disabled={(!formApiKey.trim() && !isLocalProvider) || busyAction !== null}
-            className="h-9 sm:h-8 px-4 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            className="h-9 px-4 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
           >
             {busyAction === 'form-save' && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />}
             <span>{t.save}</span>

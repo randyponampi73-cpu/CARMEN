@@ -63,7 +63,7 @@ export function BrandLogo({
       decoding="sync"
       onError={() => setFailedSrc(src)}
       style={{ width: size, height: size }}
-      className={`inline-block shrink-0 object-contain select-none ${
+      className={`inline-block shrink-0 object-contain select-none bg-transparent ${
         monochrome ? 'dark:invert opacity-90' : ''
       } ${className}`}
     />

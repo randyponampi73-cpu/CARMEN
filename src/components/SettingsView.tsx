@@ -1,4 +1,4 @@
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Cpu, KeyRound, Monitor, User } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
 import { resolveModelIdentity } from '../../shared/modelIdentity';
 import { COPY } from '../i18n';
@@ -54,6 +54,7 @@ export function SettingsView({
   onLoggedOutAll,
 }: SettingsViewProps) {
   const t = COPY[user.locale];
+  const isId = user.locale === 'id';
   const tabBaseId = useId();
 
   const [tab, setTab] = useState<SettingsTab>('providers');
@@ -70,7 +71,7 @@ export function SettingsView({
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
 
-  // Model catalog filter (KEY-5)
+  // Model catalog filter
   const [modelFilter, setModelFilter] = useState<'all' | 'free' | 'paid' | 'tools'>('all');
   const [modelSearch, setModelSearch] = useState('');
   const [showAllCatalogModels, setShowAllCatalogModels] = useState(false);
@@ -97,7 +98,8 @@ export function SettingsView({
             modelId: m.id,
             modelName: m.name,
           });
-        const haystack = `${m.name} ${m.id} ${m.providerLabel} ${m.provider} ${identity.modelCreatorName} ${identity.modelFamily}`.toLowerCase();
+        const haystack =
+          `${m.name} ${m.id} ${m.providerLabel} ${m.provider} ${identity.modelCreatorName} ${identity.modelFamily}`.toLowerCase();
         if (!haystack.includes(q)) continue;
       }
       out.push(m);
@@ -139,142 +141,157 @@ export function SettingsView({
     }
   }
 
-  const tabs: Array<[SettingsTab, string]> = [
-    ['providers', t.tabProviders],
-    ['models', t.tabModels],
-    ['appearance', t.tabAppearance],
-    ['account', t.tabAccount],
+  const tabs: Array<{ id: SettingsTab; label: string; icon: typeof KeyRound }> = [
+    { id: 'providers', label: t.tabProviders, icon: KeyRound },
+    { id: 'models', label: t.tabModels, icon: Cpu },
+    { id: 'appearance', label: t.tabAppearance, icon: Monitor },
+    { id: 'account', label: t.tabAccount, icon: User },
   ];
 
   function handleTabKeyDown(e: React.KeyboardEvent, idx: number) {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const delta = e.key === 'ArrowRight' ? 1 : -1;
+      const delta = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
       const next = tabs[(idx + delta + tabs.length) % tabs.length];
-      setTab(next[0]);
+      setTab(next.id);
       setSettingsError(null);
-      document.getElementById(`${tabBaseId}-tab-${next[0]}`)?.focus();
+      document.getElementById(`${tabBaseId}-tab-${next.id}`)?.focus();
     }
   }
 
   return (
-    <main className="flex-1 overflow-y-auto px-4 sm:px-8 pt-6 pb-24 sm:py-8">
-      <div className="mx-auto max-w-[1080px] space-y-6 carmen-fade-in">
-        <HostSandboxBanner freeSandbox={freeSandboxStatus} />
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-[20px] font-semibold tracking-tight text-[var(--text)]">{t.settingsTitle}</h1>
-          <div
-            role="tablist"
-            aria-label={t.settingsTabsAria}
-            className="flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--surface-2)] p-1 shadow-[var(--shadow-xs)] overflow-x-auto max-w-full"
-          >
-            {tabs.map(([id, label], idx) => (
+    <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+      {/* Settings left sub-menu on desktop, horizontal tab strip on mobile */}
+      <aside className="w-full md:w-[224px] shrink-0 border-b md:border-b-0 md:border-r border-[var(--border)] bg-[var(--bg)]/95 px-3 py-2 md:px-3.5 md:py-6 flex flex-col gap-1">
+        <div className="hidden md:block px-3 pb-2.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[var(--text-muted)]">
+          {isId ? 'PENGATURAN' : 'SETTINGS'}
+        </div>
+        <div
+          role="tablist"
+          aria-label={t.settingsTabsAria}
+          className="flex flex-row md:flex-col items-center md:items-stretch gap-1 overflow-x-auto no-scrollbar"
+        >
+          {tabs.map((item, idx) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
               <button
-                key={id}
-                id={`${tabBaseId}-tab-${id}`}
+                key={item.id}
+                id={`${tabBaseId}-tab-${item.id}`}
                 role="tab"
                 type="button"
-                aria-selected={tab === id}
+                aria-selected={active}
                 aria-controls={`${tabBaseId}-panel`}
-                tabIndex={tab === id ? 0 : -1}
+                tabIndex={active ? 0 : -1}
                 onClick={() => {
-                  setTab(id);
+                  setTab(item.id);
                   setSettingsError(null);
                 }}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={`h-7 px-3 rounded-[var(--radius-sm)] text-[12px] font-medium whitespace-nowrap cursor-pointer ${
-                  tab === id
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
+                className={`min-h-[36px] px-3 rounded-[7px] border-l-2 text-[13px] font-medium flex items-center gap-2.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? 'border-l-[var(--accent)] bg-[var(--surface)] text-[var(--text)]'
+                    : 'border-l-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]/60'
                 }`}
               >
-                {label}
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${active ? 'text-[var(--accent-text)]' : 'text-[var(--text-muted)]'}`}
+                  strokeWidth={1.6}
+                />
+                <span>{item.label}</span>
               </button>
-            ))}
+            );
+          })}
+        </div>
+      </aside>
+
+      {/* Right content area */}
+      <main className="flex-1 overflow-y-auto px-4 sm:px-8 pt-6 pb-24 sm:py-8">
+        <div className="mx-auto max-w-[960px] space-y-5 carmen-fade-in">
+          <HostSandboxBanner freeSandbox={freeSandboxStatus} />
+
+          {settingsError && <Alert tone="error">{settingsError}</Alert>}
+
+          {settingsNotice && (
+            <div
+              role="status"
+              data-testid="settings-vault-notice"
+              className="flex items-start gap-2 rounded-[8px] border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-3.5 py-2.5 text-[13px] text-[var(--warning-text)]"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
+              <span>{settingsNotice}</span>
+            </div>
+          )}
+
+          <div id={`${tabBaseId}-panel`} role="tabpanel" aria-labelledby={`${tabBaseId}-tab-${tab}`}>
+            {tab === 'providers' && (
+              <ProvidersTab
+                user={user}
+                keys={keys}
+                masterKeyConfigured={masterKeyConfigured}
+                decryptionWarning={decryptionWarning}
+                busyKeyId={busyKeyId}
+                onBusyKeyIdChange={setBusyKeyId}
+                onError={setSettingsError}
+                onRefreshKeysAndModels={onRefreshKeysAndModels}
+                onOpenBuiltInModal={(provider) => setModalSpec({ mode: 'builtin', provider })}
+                onOpenCustomModal={(presetId) => setModalSpec({ mode: 'custom', presetId })}
+                onOpenRotateModal={(keyRecord) => setModalSpec({ mode: 'rotate', editingKey: keyRecord })}
+                onRequestDeleteKey={(keyRecord) => {
+                  setDeleteKeyError(null);
+                  setDeleteKeyTarget(keyRecord);
+                }}
+              />
+            )}
+
+            {tab === 'models' && (
+              <ModelsTab
+                user={user}
+                models={models}
+                filteredModels={filteredModels}
+                hiddenNonChatCount={hiddenNonChatCount}
+                modelWarnings={modelWarnings}
+                modelSearch={modelSearch}
+                onModelSearchChange={setModelSearch}
+                modelFilter={modelFilter}
+                onModelFilterChange={setModelFilter}
+                showAllCatalogModels={showAllCatalogModels}
+                onShowAllCatalogModelsChange={setShowAllCatalogModels}
+                onRefreshKeysAndModels={onRefreshKeysAndModels}
+                onUpdateProfile={onUpdateProfile}
+                onError={setSettingsError}
+              />
+            )}
+
+            {tab === 'appearance' && (
+              <AppearanceTab
+                user={user}
+                accentColor={accentColor}
+                onSelectAccentColor={onSelectAccentColor}
+                onUpdateProfile={onUpdateProfile}
+                onError={setSettingsError}
+              />
+            )}
+
+            {tab === 'account' && (
+              <AccountTab
+                user={user}
+                deleteConfirm={deleteConfirm}
+                onDeleteConfirmChange={setDeleteConfirm}
+                deletePassword={deletePassword}
+                onDeletePasswordChange={setDeletePassword}
+                deletingAccount={deletingAccount}
+                onRequestDeleteAccount={() => {
+                  setDeleteAccountError(null);
+                  setConfirmDeleteAccountOpen(true);
+                }}
+                onUpdateProfile={onUpdateProfile}
+                onLoggedOutAll={onLoggedOutAll}
+              />
+            )}
           </div>
         </div>
-
-        {settingsError && <Alert tone="error">{settingsError}</Alert>}
-
-        {settingsNotice && (
-          <div
-            role="status"
-            data-testid="settings-vault-notice"
-            className="flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-3.5 py-2.5 text-[13px] text-[var(--warning-text)]"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
-            <span>{settingsNotice}</span>
-          </div>
-        )}
-
-        <div id={`${tabBaseId}-panel`} role="tabpanel" aria-labelledby={`${tabBaseId}-tab-${tab}`}>
-          {tab === 'providers' && (
-            <ProvidersTab
-              user={user}
-              keys={keys}
-              masterKeyConfigured={masterKeyConfigured}
-              decryptionWarning={decryptionWarning}
-              busyKeyId={busyKeyId}
-              onBusyKeyIdChange={setBusyKeyId}
-              onError={setSettingsError}
-              onRefreshKeysAndModels={onRefreshKeysAndModels}
-              onOpenBuiltInModal={(provider) => setModalSpec({ mode: 'builtin', provider })}
-              onOpenCustomModal={(presetId) => setModalSpec({ mode: 'custom', presetId })}
-              onOpenRotateModal={(keyRecord) => setModalSpec({ mode: 'rotate', editingKey: keyRecord })}
-              onRequestDeleteKey={(keyRecord) => {
-                setDeleteKeyError(null);
-                setDeleteKeyTarget(keyRecord);
-              }}
-            />
-          )}
-
-          {tab === 'models' && (
-            <ModelsTab
-              user={user}
-              models={models}
-              filteredModels={filteredModels}
-              hiddenNonChatCount={hiddenNonChatCount}
-              modelWarnings={modelWarnings}
-              modelSearch={modelSearch}
-              onModelSearchChange={setModelSearch}
-              modelFilter={modelFilter}
-              onModelFilterChange={setModelFilter}
-              showAllCatalogModels={showAllCatalogModels}
-              onShowAllCatalogModelsChange={setShowAllCatalogModels}
-              onRefreshKeysAndModels={onRefreshKeysAndModels}
-              onUpdateProfile={onUpdateProfile}
-              onError={setSettingsError}
-            />
-          )}
-
-          {tab === 'appearance' && (
-            <AppearanceTab
-              user={user}
-              accentColor={accentColor}
-              onSelectAccentColor={onSelectAccentColor}
-              onUpdateProfile={onUpdateProfile}
-              onError={setSettingsError}
-            />
-          )}
-
-          {tab === 'account' && (
-            <AccountTab
-              user={user}
-              deleteConfirm={deleteConfirm}
-              onDeleteConfirmChange={setDeleteConfirm}
-              deletePassword={deletePassword}
-              onDeletePasswordChange={setDeletePassword}
-              deletingAccount={deletingAccount}
-              onRequestDeleteAccount={() => {
-                setDeleteAccountError(null);
-                setConfirmDeleteAccountOpen(true);
-              }}
-              onUpdateProfile={onUpdateProfile}
-              onLoggedOutAll={onLoggedOutAll}
-            />
-          )}
-        </div>
-      </div>
+      </main>
 
       <ProviderKeyModal
         spec={modalSpec}
@@ -321,6 +338,6 @@ export function SettingsView({
           setConfirmDeleteAccountOpen(false);
         }}
       />
-    </main>
+    </div>
   );
 }
