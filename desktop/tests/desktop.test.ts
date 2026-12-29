@@ -15,7 +15,7 @@ import {
   resolveDesktopBuiltinSkillsEnv,
   resolveDesktopChromiumPath,
 } from '../src/config';
-import { EmbeddedPostgresManager } from '../src/embeddedPostgres';
+import { EmbeddedPostgresManager, buildEmbeddedPostgresOptions } from '../src/embeddedPostgres';
 import {
   DESKTOP_IPC_CHANNELS,
   buildSecureBrowserWindowOptions,
@@ -157,7 +157,17 @@ describe('CARMEN Desktop module', () => {
     });
     await assert.rejects(() => missingPg.start(), /tidak ditemukan|DATABASE_URL/i);
 
-    // Mocked binaries verify initdb + pg_ctl start + stop lifecycle
+    // Verify Windows vs POSIX pg_ctl -o options
+    assert.equal(
+      buildEmbeddedPostgresOptions(55434, 'C:\\Users\\Demo\\AppData\\Roaming\\CARMEN Desktop\\postgres-data', 'win32'),
+      '-h 127.0.0.1 -p 55434'
+    );
+    assert.equal(
+      buildEmbeddedPostgresOptions(55434, '/Users/demo/Library/Application Support/CARMEN Desktop/postgres-data', 'darwin'),
+      '-h 127.0.0.1 -p 55434 -k "/Users/demo/Library/Application Support/CARMEN Desktop"'
+    );
+
+    // Mocked binaries verify initdb + pg_ctl -w start (stdio: 'ignore') + default dbName + stop lifecycle
     const mockBinDir = path.join(tmpRoot, 'mock-pg-bin');
     fs.mkdirSync(mockBinDir, { recursive: true });
     for (const bin of ['initdb', 'pg_ctl', 'postgres']) {
@@ -166,6 +176,7 @@ describe('CARMEN Desktop module', () => {
       });
     }
     const calls: string[] = [];
+    const callOptions: Array<{ stdio?: string }> = [];
     const mockPgData = path.join(tmpRoot, 'pg-mock-data');
     const mockPg = new EmbeddedPostgresManager({
       pgDataDir: mockPgData,
@@ -173,8 +184,9 @@ describe('CARMEN Desktop module', () => {
       password: 'mock-desktop-pg-pass',
       binarySearchDirs: [mockBinDir],
       readinessProbeFn: async () => true,
-      spawnSyncFn: (cmd, args) => {
+      spawnSyncFn: (cmd, args, opts) => {
         calls.push(`${path.basename(cmd)} ${args.join(' ')}`);
+        callOptions.push({ stdio: opts?.stdio });
         if (path.basename(cmd).startsWith('initdb')) {
           fs.mkdirSync(mockPgData, { recursive: true });
           fs.writeFileSync(path.join(mockPgData, 'PG_VERSION'), '16\n');
@@ -182,16 +194,52 @@ describe('CARMEN Desktop module', () => {
         return { status: 0, stdout: 'ok', stderr: '' };
       },
     });
+    assert.equal(mockPg.getConnectionUrl(), 'postgresql://carmen:mock-desktop-pg-pass@127.0.0.1:55434/postgres?sslmode=disable');
+
+    const customDbPg = new EmbeddedPostgresManager({
+      pgDataDir: mockPgData,
+      port: 55434,
+      password: 'mock-desktop-pg-pass',
+      dbName: 'custom_db',
+    });
+    assert.equal(customDbPg.getConnectionUrl(), 'postgresql://carmen:mock-desktop-pg-pass@127.0.0.1:55434/custom_db?sslmode=disable');
+
     const started = await mockPg.start();
     assert.equal(started.mode, 'embedded');
     assert.equal(started.startedByUs, true);
+    assert.equal(started.databaseUrl, 'postgresql://carmen:mock-desktop-pg-pass@127.0.0.1:55434/postgres?sslmode=disable');
     assert.equal(mockPg.isRunning(), true);
     assert.equal(calls.some((c) => c.startsWith('initdb')), true);
-    assert.equal(calls.some((c) => c.includes('start')), true);
+    const startIdx = calls.findIndex((c) => c.includes('-w start'));
+    assert.ok(startIdx >= 0, 'pg_ctl start must include -w flag');
+    assert.equal(callOptions[startIdx].stdio, 'ignore', 'pg_ctl start must use stdio: ignore');
     assert.equal(fs.existsSync(path.join(tmpRoot, '.pg-desktop-pw.tmp')), false, 'Temp pw file must be removed');
     assert.equal(await mockPg.stop(), true);
     assert.equal(mockPg.isRunning(), false);
     assert.equal(calls.some((c) => c.includes('stop')), true);
+
+    // Stale postmaster.pid cleanup and embedded-postgres.log tail on start failure
+    const staleDir = path.join(tmpRoot, 'pg-stale');
+    const staleDataDir = path.join(staleDir, 'postgres-data');
+    fs.mkdirSync(staleDataDir, { recursive: true });
+    fs.writeFileSync(path.join(staleDataDir, 'PG_VERSION'), '16\n');
+    const stalePidFile = path.join(staleDataDir, 'postmaster.pid');
+    fs.writeFileSync(stalePidFile, '999999\n');
+    const staleLogFile = path.join(staleDir, 'embedded-postgres.log');
+    fs.writeFileSync(staleLogFile, 'LOG: line one\nFATAL: synthetic bind error on port 55435\n');
+    const failingPg = new EmbeddedPostgresManager({
+      pgDataDir: staleDataDir,
+      port: 55435,
+      findBinariesFn: () => ({ initdb: 'initdb', pgCtl: 'pg_ctl', postgres: 'postgres' }),
+      spawnSyncFn: (_cmd, args) => {
+        if (args.includes('status')) {
+          return { status: 3, stdout: '', stderr: '' };
+        }
+        return { status: 1, stdout: '', stderr: 'pg_ctl: could not start server' };
+      },
+    });
+    await assert.rejects(() => failingPg.start(), /synthetic bind error on port 55435/);
+    assert.equal(fs.existsSync(stalePidFile), false, 'Stale postmaster.pid must be removed');
   });
 
   it('DesktopLifecycleManager starts backend on loopback, waits for /api/health, fails fast on crash, and stops cleanly', async () => {
