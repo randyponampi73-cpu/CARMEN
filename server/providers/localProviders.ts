@@ -16,6 +16,7 @@ import {
   type PinnedTransportFn,
 } from '../security';
 import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
+import { createStreamTextDeltaNormalizer } from './streamDelta';
 import {
   getSecretsToScrub,
   normalizeProviderError,
@@ -884,6 +885,7 @@ export class LocalProviderAdapter implements ProviderAdapter {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    const textNormalizer = createStreamTextDeltaNormalizer();
     const pendingTools = new Map<number, { id: string; name: string; args: string }>();
     const nativeToolCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> = [];
     let nextUnindexedSlot = 0;
@@ -939,7 +941,10 @@ export class LocalProviderAdapter implements ProviderAdapter {
       }
       const textDelta = choice?.delta?.content;
       if (typeof textDelta === 'string' && textDelta.length > 0) {
-        events.push({ type: 'text_delta', text: textDelta });
+        const normalized = textNormalizer.push(textDelta);
+        if (normalized) {
+          events.push({ type: 'text_delta', text: normalized });
+        }
       }
       if (Array.isArray(choice?.delta?.tool_calls)) {
         for (const tc of choice.delta.tool_calls) {
@@ -1036,7 +1041,10 @@ export class LocalProviderAdapter implements ProviderAdapter {
         events.push({ type: 'thinking_delta', text: chunk.message.thinking });
       }
       if (typeof chunk.message?.content === 'string' && chunk.message.content.length > 0) {
-        events.push({ type: 'text_delta', text: chunk.message.content });
+        const normalized = textNormalizer.push(chunk.message.content);
+        if (normalized) {
+          events.push({ type: 'text_delta', text: normalized });
+        }
       }
       if (Array.isArray(chunk.message?.tool_calls)) {
         for (const tc of chunk.message.tool_calls) {

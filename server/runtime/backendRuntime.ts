@@ -98,6 +98,65 @@ const activeBackends = new Map<string, InternalBackendRecord>();
 const inflightStarts = new Map<string, Promise<BackendRuntimeStatus>>();
 const backendDepFailureStates = new Map<string, BackendDepInstallFailureState>();
 const lastBackendCompileErrorSignature = new Map<string, string>();
+const backendRevisions = new Map<string, number>();
+
+function isRetryableBackendSocketError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === 'ENOENT' || code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'EPIPE';
+}
+
+async function readIncomingRequestBody(req: Request, maxBytes = 10 * 1024 * 1024): Promise<Buffer | null> {
+  const reqWithRaw = req as Request & { rawBody?: Buffer };
+  if (req.method === 'GET' || req.method === 'HEAD') return null;
+  if (Buffer.isBuffer(reqWithRaw.rawBody)) return reqWithRaw.rawBody;
+  if (req.readableEnded && req.body !== undefined) {
+    if (Buffer.isBuffer(req.body)) return req.body;
+    if (typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
+    if (
+      req.body !== null &&
+      typeof req.body === 'object' &&
+      (Array.isArray(req.body) ||
+        Object.keys(req.body as Record<string, unknown>).length > 0 ||
+        String(req.headers['content-type'] || '').toLowerCase().includes('application/json'))
+    ) {
+      return Buffer.from(JSON.stringify(req.body), 'utf8');
+    }
+    return null;
+  }
+  if (!req.readable || req.readableEnded) return null;
+  return await new Promise<Buffer | null>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const onData = (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.byteLength;
+      if (total > maxBytes) {
+        cleanup();
+        const err = new Error(`Payload melebihi batas ${Math.round(maxBytes / (1024 * 1024))} MB.`);
+        (err as { code?: string }).code = 'PAYLOAD_TOO_LARGE';
+        reject(err);
+        return;
+      }
+      chunks.push(buf);
+    };
+    const onEnd = () => {
+      cleanup();
+      resolve(chunks.length > 0 ? Buffer.concat(chunks) : null);
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+    const cleanup = () => {
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+    };
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+  });
+}
 
 function toPublicStatus(rec: InternalBackendRecord): BackendRuntimeStatus {
   return {
@@ -856,6 +915,7 @@ export class BackendRuntimeManager {
     inflightStarts.delete(projectId);
     backendDepFailureStates.delete(projectId);
     lastBackendCompileErrorSignature.delete(projectId);
+    backendRevisions.delete(projectId);
   }
 
   async invalidateOnFilesChanged(projectId: string, changedPaths: string[]): Promise<void> {
@@ -866,19 +926,21 @@ export class BackendRuntimeManager {
       backendDepFailureStates.delete(projectId);
     }
     const rec = activeBackends.get(projectId);
-    if (!rec || rec.status === 'stopped') return;
     const touchesBackend = changedPaths.some(
       (p) =>
         p === 'package.json' ||
         p === 'schema.sql' ||
-        p === rec.entryPoint ||
+        (rec?.entryPoint ? p === rec.entryPoint : false) ||
         p.startsWith('server/') ||
         p.startsWith('server.') ||
         p.startsWith('shared/') ||
         p.startsWith('api/')
     );
     if (touchesBackend) {
-      this.stopBackend(projectId);
+      backendRevisions.set(projectId, (backendRevisions.get(projectId) ?? 0) + 1);
+      if (rec && rec.status !== 'stopped') {
+        this.stopBackend(projectId);
+      }
     }
   }
 
@@ -1050,6 +1112,7 @@ export class BackendRuntimeManager {
       }
     }
 
+    const startRevision = backendRevisions.get(projectId) ?? 0;
     const rec: InternalBackendRecord = {
       projectId,
       status: 'starting',
@@ -1287,7 +1350,7 @@ export class BackendRuntimeManager {
     rec.bridgeDir = bridgeDir;
     rec.socketPath = hostSockPath;
 
-    if (rec.stopping || activeBackends.get(projectId) !== rec) {
+    if (rec.stopping || activeBackends.get(projectId) !== rec || startRevision !== (backendRevisions.get(projectId) ?? 0)) {
       if (rec.pgBridgeClose) {
         rec.pgBridgeClose();
         rec.pgBridgeClose = null;
@@ -1527,147 +1590,187 @@ export class BackendRuntimeManager {
     targetApiPathWithQuery: string,
     options?: { carmenSessionToken?: string | null }
   ): Promise<void> {
-    const state = await this.ensureRunning(projectId, { requireRunnable: true });
-    const rec = activeBackends.get(projectId);
-
-    if (state.status !== 'running' || !rec?.socketPath) {
-      res.status(502).json({
-        error: state.lastError || 'Server backend proyek tidak aktif.',
-        backendStatus: state.status,
+    let bodyPayload: Buffer | null = null;
+    try {
+      bodyPayload = await readIncomingRequestBody(req);
+    } catch (err) {
+      const code = (err as { code?: unknown } | null)?.code;
+      res.status(code === 'PAYLOAD_TOO_LARGE' ? 413 : 400).json({
+        error: scrubSecrets(err instanceof Error ? err.message : 'Gagal membaca body request.'),
+        code: code === 'PAYLOAD_TOO_LARGE' ? 'PAYLOAD_TOO_LARGE' : 'INVALID_REQUEST_BODY',
       });
       return;
     }
 
-    const forwardHeaders = this.buildSafeProxyForwardHeaders(
-      req,
-      rec.port || 3000,
-      options?.carmenSessionToken
-    );
-
-    let bodyPayload: Buffer | null = null;
-    const reqWithRaw = req as Request & { rawBody?: Buffer };
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      if (Buffer.isBuffer(reqWithRaw.rawBody)) {
-        bodyPayload = reqWithRaw.rawBody;
-      } else if (req.readableEnded && req.body !== undefined) {
-        if (Buffer.isBuffer(req.body)) {
-          bodyPayload = req.body;
-        } else if (typeof req.body === 'string') {
-          bodyPayload = Buffer.from(req.body, 'utf8');
-        } else if (
-          req.body !== null &&
-          typeof req.body === 'object' &&
-          (Array.isArray(req.body) ||
-            Object.keys(req.body as Record<string, unknown>).length > 0 ||
-            String(forwardHeaders['content-type'] || '').toLowerCase().includes('application/json'))
-        ) {
-          bodyPayload = Buffer.from(JSON.stringify(req.body), 'utf8');
-          if (!forwardHeaders['content-type']) {
-            forwardHeaders['content-type'] = 'application/json';
-          }
-        }
-      }
-    }
-
-    if (bodyPayload !== null) {
-      forwardHeaders['content-length'] = String(bodyPayload.length);
-    }
-
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        res.off('close', onClientClose);
-        resolve();
-      };
-
-      const proxyReq = http.request(
-        {
-          socketPath: rec.socketPath!,
-          path: targetApiPathWithQuery,
-          method: req.method,
-          headers: forwardHeaders,
-          timeout: BACKEND_PROXY_TIMEOUT_MS,
-        },
-        (proxyRes) => {
-          if (!res.headersSent) {
-            res.status(proxyRes.statusCode || 200);
-            for (const [hk, hv] of Object.entries(proxyRes.headers)) {
-              if (hv === undefined) continue;
-              const lower = hk.toLowerCase();
-              if (
-                lower === 'transfer-encoding' ||
-                lower === 'connection' ||
-                lower === 'keep-alive' ||
-                lower === 'upgrade' ||
-                lower === 'content-security-policy' ||
-                lower === 'content-security-policy-report-only' ||
-                lower.startsWith('access-control-allow-') ||
-                lower === 'access-control-expose-headers'
-              ) {
-                continue;
-              }
-              if (lower === 'set-cookie') {
-                const safeCookies = filterSafeBackendProxySetCookies(Array.isArray(hv) ? hv : [String(hv)]);
-                if (safeCookies.length > 0) {
-                  res.setHeader(hk, safeCookies);
-                }
-                continue;
-              }
-              res.setHeader(hk, hv);
-            }
-          }
-          proxyRes.pipe(res);
-          proxyRes.once('end', done);
-          proxyRes.once('error', () => {
-            if (!res.headersSent) {
-              res.status(502).json({ error: 'Stream respons backend terputus.' });
-            } else if (!res.writableEnded) {
-              res.destroy();
-            }
-            done();
-          });
-        }
+    const attemptProxyOnce = async (
+      socketPath: string,
+      targetPort: number,
+      secretValues: string[]
+    ): Promise<'ok' | 'retryable_error' | 'handled_error'> => {
+      const forwardHeaders = this.buildSafeProxyForwardHeaders(
+        req,
+        targetPort || 3000,
+        options?.carmenSessionToken
       );
-
-      const onClientClose = () => {
-        if (!res.writableEnded) {
-          proxyReq.destroy();
-          done();
-        }
-      };
-      res.once('close', onClientClose);
-
-      proxyReq.once('timeout', () => {
-        proxyReq.destroy(new Error('Proxy request timeout'));
-        if (!res.headersSent) {
-          res.status(504).json({ error: 'Timeout menunggu respons backend proyek.' });
-        } else if (!res.writableEnded) {
-          res.destroy();
-        }
-        done();
-      });
-
-      proxyReq.once('error', (err) => {
-        if (!res.headersSent) {
-          res.status(502).json({
-            error: `Gagal menghubungi backend proyek: ${scrubSecrets(err.message, rec.secretValues)}`,
-          });
-        } else if (!res.writableEnded) {
-          res.destroy();
-        }
-        done();
-      });
-
       if (bodyPayload !== null) {
-        proxyReq.end(bodyPayload);
-      } else if (req.method !== 'GET' && req.method !== 'HEAD' && req.readable && !req.readableEnded) {
-        req.pipe(proxyReq);
-      } else {
-        proxyReq.end();
+        forwardHeaders['content-length'] = String(bodyPayload.length);
+        if (!forwardHeaders['content-type'] && typeof req.headers['content-type'] === 'string') {
+          forwardHeaders['content-type'] = req.headers['content-type'];
+        } else if (!forwardHeaders['content-type'] && req.body && typeof req.body === 'object') {
+          forwardHeaders['content-type'] = 'application/json';
+        }
       }
-    });
+
+      return await new Promise<'ok' | 'retryable_error' | 'handled_error'>((resolve) => {
+        let settled = false;
+        const done = (outcome: 'ok' | 'retryable_error' | 'handled_error') => {
+          if (settled) return;
+          settled = true;
+          res.off('close', onClientClose);
+          resolve(outcome);
+        };
+
+        const proxyReq = http.request(
+          {
+            socketPath,
+            path: targetApiPathWithQuery,
+            method: req.method,
+            headers: forwardHeaders,
+            timeout: BACKEND_PROXY_TIMEOUT_MS,
+          },
+          (proxyRes) => {
+            if (!res.headersSent) {
+              res.status(proxyRes.statusCode || 200);
+              for (const [hk, hv] of Object.entries(proxyRes.headers)) {
+                if (hv === undefined) continue;
+                const lower = hk.toLowerCase();
+                if (
+                  lower === 'transfer-encoding' ||
+                  lower === 'connection' ||
+                  lower === 'keep-alive' ||
+                  lower === 'upgrade' ||
+                  lower === 'content-security-policy' ||
+                  lower === 'content-security-policy-report-only' ||
+                  lower.startsWith('access-control-allow-') ||
+                  lower === 'access-control-expose-headers'
+                ) {
+                  continue;
+                }
+                if (lower === 'set-cookie') {
+                  const safeCookies = filterSafeBackendProxySetCookies(Array.isArray(hv) ? hv : [String(hv)]);
+                  if (safeCookies.length > 0) {
+                    res.setHeader(hk, safeCookies);
+                  }
+                  continue;
+                }
+                res.setHeader(hk, hv);
+              }
+            }
+            proxyRes.pipe(res);
+            proxyRes.once('end', () => done('ok'));
+            proxyRes.once('error', () => {
+              if (!res.headersSent) {
+                res.status(502).json({
+                  error: 'Stream respons backend terputus.',
+                  code: 'BACKEND_STREAM_ERROR',
+                  path: scrubSecrets(targetApiPathWithQuery, secretValues).slice(0, 160),
+                });
+              } else if (!res.writableEnded) {
+                res.destroy();
+              }
+              done('handled_error');
+            });
+          }
+        );
+
+        const onClientClose = () => {
+          if (!res.writableEnded) {
+            proxyReq.destroy();
+            done('handled_error');
+          }
+        };
+        res.once('close', onClientClose);
+
+        proxyReq.once('timeout', () => {
+          proxyReq.destroy(new Error('Proxy request timeout'));
+          if (!res.headersSent) {
+            res.status(504).json({
+              error: 'Timeout menunggu respons backend proyek.',
+              code: 'BACKEND_TIMEOUT',
+              path: scrubSecrets(targetApiPathWithQuery, secretValues).slice(0, 160),
+            });
+          } else if (!res.writableEnded) {
+            res.destroy();
+          }
+          done('handled_error');
+        });
+
+        proxyReq.once('error', (err) => {
+          if (!res.headersSent && isRetryableBackendSocketError(err)) {
+            done('retryable_error');
+            return;
+          }
+          if (!res.headersSent) {
+            res.status(502).json({
+              error: `Gagal menghubungi backend proyek: ${scrubSecrets(err.message, secretValues)}`,
+              code: 'BACKEND_PROXY_ERROR',
+              path: scrubSecrets(targetApiPathWithQuery, secretValues).slice(0, 160),
+              hint: 'Periksa log tab Dev/Terminal atau coba muat ulang pratinjau setelah backend selesai restart.',
+            });
+          } else if (!res.writableEnded) {
+            res.destroy();
+          }
+          done('handled_error');
+        });
+
+        if (bodyPayload !== null) {
+          proxyReq.end(bodyPayload);
+        } else {
+          proxyReq.end();
+        }
+      });
+    };
+
+    const maxAttempts = 2;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const state = await this.ensureRunning(projectId, { requireRunnable: true });
+      const rec = activeBackends.get(projectId);
+
+      if (state.status !== 'running' || !rec?.socketPath) {
+        if (attempt < maxAttempts && state.status === 'starting') {
+          await new Promise((r) => setTimeout(r, 150));
+          continue;
+        }
+        res.status(502).json({
+          error: scrubSecrets(state.lastError || 'Server backend proyek tidak aktif.', rec?.secretValues),
+          code: 'BACKEND_UNAVAILABLE',
+          backendStatus: state.status,
+          path: scrubSecrets(targetApiPathWithQuery, rec?.secretValues).slice(0, 160),
+          hint: 'Periksa error build/startup backend pada tab Logs sebelum mengirim ulang permintaan API.',
+        });
+        return;
+      }
+
+      const outcome = await attemptProxyOnce(rec.socketPath, rec.port || 3000, rec.secretValues);
+      if (outcome !== 'retryable_error') {
+        return;
+      }
+      if (attempt < maxAttempts && !res.headersSent && !res.writableEnded) {
+        // Backend socket dropped during auto-restart; wait briefly and re-ensure it is ready
+        await new Promise((r) => setTimeout(r, 150));
+        continue;
+      }
+      if (!res.headersSent && !res.writableEnded) {
+        res.status(502).json({
+          error: 'Koneksi ke socket backend proyek terputus saat restart otomatis.',
+          code: 'BACKEND_UNAVAILABLE',
+          backendStatus: this.getStatus(projectId).status,
+          path: scrubSecrets(targetApiPathWithQuery, rec.secretValues).slice(0, 160),
+          hint: 'Tunggu beberapa detik hingga backend selesai restart lalu coba ulang permintaan.',
+        });
+      }
+      return;
+    }
   }
 }
 

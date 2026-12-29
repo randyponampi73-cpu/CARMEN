@@ -4,7 +4,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
 import { asyncDb } from '../db';
 import { toIsoTimestamp } from '../db/dialect';
 import { SESSION_COOKIE, type AuthMiddleware } from '../middleware/auth';
-import { asyncHandler, type ProxyHelpers } from '../middleware/httpHelpers';
+import { asyncHandler, isEmbeddedPreviewHost, type ProxyHelpers } from '../middleware/httpHelpers';
 import { previewRateLimiter } from '../middleware/rateLimiter';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
 import {
@@ -88,6 +88,49 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
     }
   }
 
+  function getCallerSourceOrigin(req: Request): string {
+    const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (rawOrigin) {
+      return normalizeHttpOrigin(rawOrigin) || '';
+    }
+    const rawReferer = typeof req.headers.referer === 'string' ? req.headers.referer.trim() : '';
+    if (rawReferer) {
+      try {
+        return normalizeHttpOrigin(new URL(rawReferer).origin) || '';
+      } catch {
+        return '';
+      }
+    }
+    return '';
+  }
+
+  /**
+   * Browsers enforce `Sec-Fetch-Site: same-origin` as a forbidden header, proving
+   * the request originated from the server's real external origin even behind an
+   * HTTPS reverse proxy (e.g. GitHub Codespaces `*.app.github.dev`) when CARMEN_TRUST_PROXY=0.
+   */
+  function isBrowserSameOriginRequest(req: Request): boolean {
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+    if (fetchSite !== 'same-origin') return false;
+    const callerOrigin = getCallerSourceOrigin(req);
+    return !callerOrigin || isSafeHttpOrigin(callerOrigin);
+  }
+
+  function isEffectiveHttpsRequest(req: Request): boolean {
+    if (isHttpsRequest(req)) return true;
+    const callerOrigin = getCallerSourceOrigin(req);
+    if (isBrowserSameOriginRequest(req) && callerOrigin.startsWith('https://')) {
+      return true;
+    }
+    const hostCandidate =
+      getTrustedForwardedHeader(req, 'x-forwarded-host') ||
+      (typeof req.headers.host === 'string' ? req.headers.host : '');
+    if (hostCandidate && isEmbeddedPreviewHost(hostCandidate)) {
+      return true;
+    }
+    return false;
+  }
+
   function getTrustedPreviewOrigins(req: Request): Set<string> {
     const origins = new Set<string>(resolveExplicitTrustedAppOrigins(process.env, req.socket?.localPort));
     const { origin, host } = getPreviewOriginBase(req);
@@ -105,6 +148,12 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
           const directHttps = normalizeHostHeader(req.headers.host, 'https');
           if (directHttps) origins.add(directHttps.origin);
         }
+      }
+    }
+    if (isBrowserSameOriginRequest(req)) {
+      const callerOrigin = getCallerSourceOrigin(req);
+      if (callerOrigin && isSafeHttpOrigin(callerOrigin)) {
+        origins.add(callerOrigin);
       }
     }
     if (process.env.PREVIEW_ORIGIN) {
@@ -139,7 +188,7 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
   }
 
   function getPreviewSessionCookieOptions(req: Request, projectId: string): express.CookieOptions {
-    const https = isHttpsRequest(req);
+    const https = isEffectiveHttpsRequest(req);
     const safePathId = projectId.replace(/[^a-zA-Z0-9_-]/g, '');
     return {
       httpOnly: true,
@@ -154,7 +203,7 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
   async function authorizePreviewRequest(
     req: Request,
     projectId: string
-  ): Promise<{ ok: boolean; status: number; error?: string; code?: string; token?: string; userId?: string }> {
+  ): Promise<{ ok: boolean; status: number; error?: string; code?: string; hint?: string; token?: string; userId?: string }> {
     // Never accept tokens in URL paths or query strings
     if (typeof req.query.pt === 'string' && req.query.pt.length > 0) {
       return {
@@ -162,6 +211,7 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
         status: 403,
         code: 'URL_TOKEN_FORBIDDEN',
         error: 'Token pratinjau tidak diizinkan pada URL atau query string.',
+        hint: 'Kirim token melalui header X-Carmen-Preview-Token atau cookie sesi pratinjau HttpOnly.',
       };
     }
 
@@ -187,6 +237,7 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
           status: 403,
           code: 'INVALID_TOKEN',
           error: 'Token pratinjau tidak valid, kedaluwarsa, atau bukan untuk proyek ini.',
+          hint: 'Muat ulang panel pratinjau untuk menerbitkan ulang token pratinjau baru.',
         };
       }
       const owned = await asyncDb.get<{ id: string; is_active?: unknown; sessions_revoked_at?: unknown }>(
@@ -219,6 +270,7 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
             status: 403,
             code: 'TOKEN_REVOKED',
             error: 'Token pratinjau telah dicabut setelah perubahan sesi/kata sandi. Muat ulang pratinjau.',
+            hint: 'Masuk kembali atau muat ulang halaman workspace untuk memperbarui sesi.',
           };
         }
       }
@@ -232,6 +284,7 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
         status: 401,
         code: 'PREVIEW_TOKEN_REQUIRED',
         error: 'Bridge pratinjau wajib menyertakan X-Carmen-Preview-Token yang valid.',
+        hint: 'Muat ulang pratinjau agar parent frame menyinkronkan X-Carmen-Preview-Token terbaru.',
       };
     }
 
@@ -243,6 +296,7 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
         status: 401,
         code: 'UNAUTHORIZED',
         error: 'Autentikasi diperlukan untuk mengakses pratinjau proyek.',
+        hint: 'Pastikan sesi login aktif atau cookie pratinjau / header X-Carmen-Preview-Token terkirim. Di balik reverse proxy HTTPS, pastikan header Sec-Fetch-Site/X-Forwarded-Proto diteruskan.',
       };
     }
     const owned = await asyncDb.get<{ id: string }>(
@@ -472,7 +526,11 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
     res.setHeader('Cache-Control', 'no-store');
     const auth = await authorizePreviewRequest(req, projectId);
     if (!auth.ok || !auth.token || !auth.userId) {
-      return res.status(auth.status).json({ error: auth.error || 'Otorisasi pratinjau ditolak.', code: auth.code });
+      return res.status(auth.status).json({
+        error: auth.error || 'Otorisasi pratinjau ditolak.',
+        code: auth.code,
+        ...(auth.hint ? { hint: auth.hint } : {}),
+      });
     }
     previewLifecycleManager.touchPreviewSession(projectId, auth.userId);
     res.cookie(getPreviewCookieName(projectId), auth.token, getPreviewSessionCookieOptions(req, projectId));
@@ -487,26 +545,30 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
   async function handlePreviewApiGet(req: Request, res: Response, projectId: string, table: string) {
     setPreviewCorsHeaders(req, res, true);
     const auth = await authorizePreviewRequest(req, projectId);
-    if (!auth.ok) return res.status(auth.status).json({ error: auth.error, code: auth.code });
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error, code: auth.code, ...(auth.hint ? { hint: auth.hint } : {}) });
+    }
     if (auth.userId) previewLifecycleManager.touchPreviewSession(projectId, auth.userId);
     try {
       const rows = await projectRuntime.queryTableAsync(projectId, table);
       return res.json({ rows });
     } catch (err) {
-      return res.status(400).json({ error: err instanceof Error ? err.message : 'Query gagal.' });
+      return res.status(400).json({ error: scrubSecrets(err instanceof Error ? err.message : 'Query gagal.') });
     }
   }
 
   async function handlePreviewApiPost(req: Request, res: Response, projectId: string, table: string) {
     setPreviewCorsHeaders(req, res, true);
     const auth = await authorizePreviewRequest(req, projectId);
-    if (!auth.ok) return res.status(auth.status).json({ error: auth.error, code: auth.code });
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error, code: auth.code, ...(auth.hint ? { hint: auth.hint } : {}) });
+    }
     if (auth.userId) previewLifecycleManager.touchPreviewSession(projectId, auth.userId);
     try {
       const out = await projectRuntime.insertRowAsync(projectId, table, req.body || {});
       return res.status(201).json({ id: Number(out.id) });
     } catch (err) {
-      return res.status(400).json({ error: err instanceof Error ? err.message : 'Insert gagal.' });
+      return res.status(400).json({ error: scrubSecrets(err instanceof Error ? err.message : 'Insert gagal.') });
     }
   }
 
@@ -519,13 +581,15 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
   ) {
     setPreviewCorsHeaders(req, res, true);
     const auth = await authorizePreviewRequest(req, projectId);
-    if (!auth.ok) return res.status(auth.status).json({ error: auth.error, code: auth.code });
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error, code: auth.code, ...(auth.hint ? { hint: auth.hint } : {}) });
+    }
     if (auth.userId) previewLifecycleManager.touchPreviewSession(projectId, auth.userId);
     try {
       await projectRuntime.updateRowAsync(projectId, table, rowId, req.body || {});
       return res.json({ ok: true });
     } catch (err) {
-      return res.status(400).json({ error: err instanceof Error ? err.message : 'Update gagal.' });
+      return res.status(400).json({ error: scrubSecrets(err instanceof Error ? err.message : 'Update gagal.') });
     }
   }
 
@@ -538,13 +602,15 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
   ) {
     setPreviewCorsHeaders(req, res, true);
     const auth = await authorizePreviewRequest(req, projectId);
-    if (!auth.ok) return res.status(auth.status).json({ error: auth.error, code: auth.code });
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error, code: auth.code, ...(auth.hint ? { hint: auth.hint } : {}) });
+    }
     if (auth.userId) previewLifecycleManager.touchPreviewSession(projectId, auth.userId);
     try {
       await projectRuntime.deleteRowAsync(projectId, table, rowId);
       return res.json({ ok: true });
     } catch (err) {
-      return res.status(400).json({ error: err instanceof Error ? err.message : 'Delete gagal.' });
+      return res.status(400).json({ error: scrubSecrets(err instanceof Error ? err.message : 'Delete gagal.') });
     }
   }
 
@@ -671,7 +737,9 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
   ) {
     setPreviewCorsHeaders(req, res, true);
     const auth = await authorizePreviewRequest(req, projectId);
-    if (!auth.ok) return res.status(auth.status).json({ error: auth.error, code: auth.code });
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error, code: auth.code, ...(auth.hint ? { hint: auth.hint } : {}) });
+    }
     if (auth.userId) previewLifecycleManager.touchPreviewSession(projectId, auth.userId);
 
     const architecture = await detectProjectArchitectureAsync(projectId);
@@ -721,6 +789,23 @@ export function registerPreviewRoutes(app: Express, deps: PreviewRoutesDeps): vo
       String(req.params.rowId || '')
     )
   ));
+  app.all('/preview/:projectId/api{/*splat}', asyncHandler(async (req, res) => {
+    const projectId = String(req.params.projectId || '');
+    setPreviewCorsHeaders(req, res, true);
+    const auth = await authorizePreviewRequest(req, projectId);
+    if (!auth.ok) {
+      return res.status(auth.status).json({ error: auth.error, code: auth.code, ...(auth.hint ? { hint: auth.hint } : {}) });
+    }
+    const rawSplat = (req.params as Record<string, string | string[] | undefined>).splat;
+    const sub = (Array.isArray(rawSplat) ? rawSplat.join('/') : typeof rawSplat === 'string' ? rawSplat : '').replace(/^\/+/, '');
+    const safePath = scrubSecrets(`/api/${sub}`).slice(0, 160);
+    return res.status(404).json({
+      error: `Endpoint API pratinjau ${req.method.toUpperCase()} ${safePath} tidak ditemukan.`,
+      code: 'PREVIEW_API_NOT_FOUND',
+      path: safePath,
+      hint: 'Pastikan proyek memiliki server backend yang aktif (mis. server/index.ts) atau gunakan endpoint CRUD tabel schema.sql (/api/<nama_tabel>).',
+    });
+  }));
   app.get('/preview/:projectId{/*splat}', asyncHandler((req, res) => {
     const splat = (req.params as Record<string, string | string[] | undefined>).splat;
     const rawSub = Array.isArray(splat) ? splat.join('/') : typeof splat === 'string' ? splat : '';

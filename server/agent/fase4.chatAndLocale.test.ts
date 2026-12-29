@@ -321,6 +321,67 @@ test('assistant output sanitizer strips leaked XML tags and raw tool JSON from s
   assert.match(saved.content, /```json\n\{"tool":"demo","arguments":\{"ok":true\}\}\n```/);
 });
 
+test('buildLanguageDirective and runAgentTurn enforce first-token locale anchor and monotonic text_delta seq/offset', async () => {
+  const { buildLanguageDirective } = await import('../i18n');
+  const idDir = buildLanguageDirective('id');
+  assert.match(idDir, /\[KEBIJAKAN BAHASA — BAHASA INDONESIA\]/);
+  assert.match(idDir, /Sejak token pertama/i);
+  assert.match(idDir, /I'll start by/i);
+  assert.match(idDir, /JSON tool call/i);
+
+  const enDir = buildLanguageDirective('en');
+  assert.match(enDir, /\[LANGUAGE POLICY — ENGLISH\]/);
+  assert.match(enDir, /From the very first token/i);
+  assert.match(enDir, /tool-call JSON/i);
+
+  const { projectId, userId } = await seedProject('Locale Anchor + Seq', 'id');
+  let capturedSystemPrompt = '';
+  const textEvents: Array<{ text?: string; seq?: number; offset?: number }> = [];
+
+  const seqAdapter: ProviderAdapter = {
+    id: 'gemini',
+    capabilities: () => ({ toolCalling: 'yes', vision: 'no', maxContext: 128_000, maxOutput: 4096 }),
+    async testConnection() {
+      return { ok: true, message: 'ok' };
+    },
+    async listModels() {
+      return [];
+    },
+    async *chatStream(req): AsyncIterable<StreamEvent> {
+      capturedSystemPrompt = req.systemPrompt;
+      yield { type: 'text_delta', text: 'Saya mulai ' };
+      yield { type: 'text_delta', text: 'memeriksa struktur proyek.' };
+      yield { type: 'done' };
+    },
+  };
+
+  await runAgentTurn({
+    projectId,
+    userId,
+    prompt: 'Cek struktur proyek ini',
+    mode: 'discuss',
+    locale: 'id',
+    adapterConfig: primaryConfig,
+    modelId: 'gemini-2.5-flash',
+    maxSteps: 1,
+    adapterOverride: seqAdapter,
+    emit(event, payload) {
+      if (event === 'text_delta' && payload && typeof payload === 'object') {
+        textEvents.push(payload as { text?: string; seq?: number; offset?: number });
+      }
+    },
+  });
+
+  // Both top opening anchor and bottom directive must enforce Indonesian
+  assert.match(capturedSystemPrompt.slice(0, 400), /\[JANGKAR BAHASA\]/);
+  assert.match(capturedSystemPrompt, /\[KEBIJAKAN BAHASA — BAHASA INDONESIA\]/);
+  assert.equal(textEvents.length, 2);
+  assert.equal(textEvents[0].seq, 1);
+  assert.equal(textEvents[0].offset, 0);
+  assert.equal(textEvents[1].seq, 2);
+  assert.equal(textEvents[1].offset, 'Saya mulai '.length);
+});
+
 test.after(async () => {
   await closeDatabaseAsync();
   await pgEnv.drop();

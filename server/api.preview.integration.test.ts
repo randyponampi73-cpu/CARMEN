@@ -1478,4 +1478,186 @@ test('Preview CSP preserves non-default external port from X-Forwarded-Host and 
   }
 });
 
+test('Preview reverse-proxy auth (Codespaces), CSRF isolation, structured 401/404, bridge 401/403 fallback, and backend auto-restart readiness', async () => {
+  resetRateLimitsForTest();
+  const prevTrustProxy = process.env.CARMEN_TRUST_PROXY;
+  process.env.CARMEN_TRUST_PROXY = '0';
+
+  try {
+    const loginRes = await apiJson('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'alice@example.com', password: 'CarmenPreview#2026!Qa' },
+    });
+    const token = loginRes.cookieToken;
+
+    const projRes = await apiJson('/api/projects', {
+      method: 'POST',
+      token,
+      body: { name: 'Codespaces Proxy App', type: 'web' },
+    });
+    assert.equal(projRes.status, 201);
+    const projectId = String((projRes.json.project as { id: string }).id);
+
+    await apiJson(`/api/projects/${projectId}/files`, {
+      method: 'PUT',
+      token,
+      body: {
+        path: 'schema.sql',
+        content: 'CREATE TABLE IF NOT EXISTS proxy_items (id SERIAL PRIMARY KEY, label TEXT NOT NULL);',
+      },
+    });
+    await apiJson(`/api/projects/${projectId}/files`, {
+      method: 'PUT',
+      token,
+      body: {
+        path: 'index.html',
+        content: '<!doctype html><html><head></head><body><div id="root">ok</div></body></html>',
+      },
+    });
+
+    const tokRes = await apiJson(`/api/projects/${projectId}/preview-token`, { token });
+    assert.equal(tokRes.status, 200);
+    const previewTok = String(tokRes.json.token);
+
+    // 1) Simulate GitHub Codespaces HTTPS reverse proxy with CARMEN_TRUST_PROXY=0
+    const proxyOrigin = 'https://carmen-demo-3000.app.github.dev';
+    const sessionRes = await fetch(`${baseUrl}/preview/${projectId}/session`, {
+      method: 'POST',
+      headers: {
+        Origin: proxyOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        'X-Forwarded-Host': 'carmen-demo-3000.app.github.dev',
+        'X-Forwarded-Proto': 'https',
+        'X-Carmen-Preview-Token': previewTok,
+      },
+    });
+    assert.equal(sessionRes.status, 200);
+    const setCookie = sessionRes.headers.get('set-cookie') || '';
+    assert.match(setCookie, /Secure/i);
+    assert.match(setCookie, /SameSite=None/i);
+    assert.match(setCookie, /Partitioned/i);
+    const cookiePair = setCookie.split(';')[0];
+    assert.ok(cookiePair.startsWith(`carmen_preview_${projectId}=`));
+
+    // GET & POST using only the preview session cookie through reverse-proxy headers must succeed
+    const postRes = await fetch(`${baseUrl}/preview/${projectId}/api/proxy_items`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookiePair,
+        Origin: proxyOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ label: 'from-codespaces' }),
+    });
+    assert.equal(postRes.status, 201, `Expected 201 for same-origin reverse-proxy POST, got ${postRes.status}`);
+    assert.equal(postRes.headers.get('access-control-allow-origin'), proxyOrigin);
+
+    const getRes = await fetch(`${baseUrl}/preview/${projectId}/api/proxy_items`, {
+      headers: {
+        Cookie: cookiePair,
+        Origin: proxyOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    });
+    assert.equal(getRes.status, 200);
+    const getBody = (await getRes.json()) as { rows: Array<{ label: string }> };
+    assert.equal(getBody.rows.length, 1);
+    assert.equal(getBody.rows[0].label, 'from-codespaces');
+
+    // 2) Cross-site / untrusted Origin POST MUST remain strictly blocked (403 CSRF_FORBIDDEN)
+    const csrfCrossSite = await fetch(`${baseUrl}/preview/${projectId}/api/proxy_items`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookiePair,
+        Origin: 'https://evil.example',
+        'Sec-Fetch-Site': 'cross-site',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ label: 'csrf-attack' }),
+    });
+    assert.equal(csrfCrossSite.status, 403);
+    const csrfJson = (await csrfCrossSite.json()) as { code?: string };
+    assert.equal(csrfJson.code, 'CSRF_FORBIDDEN');
+
+    // 3) Unauthenticated request returns structured 401 with hint and never leaks token
+    const unauthRes = await fetch(`${baseUrl}/preview/${projectId}/api/proxy_items`);
+    assert.equal(unauthRes.status, 401);
+    const unauthJson = (await unauthRes.json()) as { code?: string; hint?: string };
+    assert.equal(unauthJson.code, 'UNAUTHORIZED');
+    assert.ok(typeof unauthJson.hint === 'string' && unauthJson.hint.length > 0);
+    assert.equal(JSON.stringify(unauthJson).includes(previewTok), false);
+
+    // 4) Non-existent nested preview API route returns structured JSON 404 (not raw Express HTML)
+    const notFoundRes = await fetch(`${baseUrl}/preview/${projectId}/api/missing/route`, {
+      headers: { 'X-Carmen-Preview-Token': previewTok },
+    });
+    assert.equal(notFoundRes.status, 404);
+    assert.match(notFoundRes.headers.get('content-type') || '', /application\/json/);
+    const notFoundJson = (await notFoundRes.json()) as { code?: string; path?: string };
+    assert.equal(notFoundJson.code, 'PREVIEW_API_NOT_FOUND');
+    assert.equal(notFoundJson.path, '/api/missing/route');
+
+    // 5) Injected runtime bridge includes 401/403 parent-bridge fallback
+    const { injectPreviewRuntimeBridge } = await import('./runtime/previewHtmlBridge');
+    const bridged = injectPreviewRuntimeBridge(
+      '<html><head></head><body>ok</body></html>',
+      projectId,
+      '',
+      `/preview/${projectId}/`,
+      { bridgeNonce: '0123456789abcdef', parentOrigin: proxyOrigin }
+    );
+    assert.match(bridged, /resp\.status===401\|\|resp\.status===403/);
+    assert.match(bridged, /proxyFetchThroughParent\(apiPath,init,backupReqObj\)/);
+
+    // 6) Backend auto-restart readiness: invalidateOnFilesChanged followed by immediate API call restarts cleanly
+    const { backendRuntimeManager } = await import('./runtime/backendRuntime');
+    await apiJson(`/api/projects/${projectId}/files`, {
+      method: 'PUT',
+      token,
+      body: {
+        path: 'server/index.mjs',
+        content: `import http from 'node:http';
+const port = Number(process.env.PORT || 3000);
+const server = http.createServer((req, res) => {
+  res.setHeader('Content-Type', 'application/json');
+  if (req.url === '/api/health') { res.end(JSON.stringify({ ok: true, v: 1 })); return; }
+  if (req.url === '/api/echo' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => { res.end(JSON.stringify({ echoed: JSON.parse(body || '{}') })); });
+    return;
+  }
+  res.statusCode = 404;
+  res.end(JSON.stringify({ error: 'not found' }));
+});
+server.listen(port, '127.0.0.1');
+`,
+      },
+    });
+    const health1 = await fetch(`${baseUrl}/preview/${projectId}/api/health`, {
+      headers: { 'X-Carmen-Preview-Token': previewTok },
+    });
+    assert.equal(health1.status, 200);
+    await backendRuntimeManager.invalidateOnFilesChanged(projectId, ['server/index.mjs']);
+    const echoAfterRestart = await fetch(`${baseUrl}/preview/${projectId}/api/echo`, {
+      method: 'POST',
+      headers: {
+        Cookie: cookiePair,
+        Origin: proxyOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ping: 'pong' }),
+    });
+    assert.equal(echoAfterRestart.status, 200);
+    const echoJson = (await echoAfterRestart.json()) as { echoed?: { ping?: string } };
+    assert.equal(echoJson.echoed?.ping, 'pong');
+    backendRuntimeManager.stopBackend(projectId);
+  } finally {
+    if (prevTrustProxy === undefined) delete process.env.CARMEN_TRUST_PROXY;
+    else process.env.CARMEN_TRUST_PROXY = prevTrustProxy;
+  }
+});
+
 

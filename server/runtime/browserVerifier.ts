@@ -438,8 +438,15 @@ async function startEphemeralPreviewServer(
       // Handle local project `./api/*` requests safely without touching CARMEN host APIs or cookies
       if (subPath === 'api' || subPath.startsWith('api/')) {
         const apiRest = subPath.slice(4);
-        const backendStatus = backendRuntimeManager.getStatus(projectId);
-        const backendSocket = backendRuntimeManager.getRunningSocketPath(projectId);
+        let backendStatus = backendRuntimeManager.getStatus(projectId);
+        let backendSocket = backendRuntimeManager.getRunningSocketPath(projectId);
+        if (backendStatus.status !== 'running' || !backendSocket) {
+          const runnable = await backendRuntimeManager.hasRunnableBackend(projectId).catch(() => false);
+          if (runnable) {
+            backendStatus = await backendRuntimeManager.ensureRunning(projectId, { requireRunnable: true }).catch(() => backendStatus);
+            backendSocket = backendRuntimeManager.getRunningSocketPath(projectId);
+          }
+        }
         if (backendStatus.status === 'running' && backendSocket) {
           await proxyBackendApiRequestWithLimits({
             req,
@@ -460,7 +467,7 @@ async function startEphemeralPreviewServer(
           return;
         }
 
-        // Read-only SQLite table preview support for schema.sql CRUD apps
+        // Read-only PostgreSQL table preview support for schema.sql CRUD apps
         if ((req.method || 'GET').toUpperCase() === 'GET' && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(apiRest)) {
           const tables = await projectRuntime.inspectDatabaseAsync(projectId).catch(() => []);
           const foundTable = tables.find((t) => t.name.toLowerCase() === apiRest.toLowerCase());
@@ -472,7 +479,14 @@ async function startEphemeralPreviewServer(
         }
 
         res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ error: `API endpoint /api/${apiRest} not available in static preview.` }));
+        res.end(
+          JSON.stringify({
+            error: `API endpoint /api/${apiRest} not available in static preview.`,
+            code: 'PREVIEW_API_NOT_FOUND',
+            path: `/api/${apiRest}`,
+            backendStatus: backendStatus.status,
+          })
+        );
         return;
       }
 
@@ -729,6 +743,10 @@ export async function verifyProjectInBrowserAsync(
         ],
         summary: `FAIL: Persiapan runtime proyek gagal sebelum membuka browser — ${prepError}`,
       };
+    }
+    const runnableBackend = await backendRuntimeManager.hasRunnableBackend(projectId).catch(() => false);
+    if (runnableBackend) {
+      await backendRuntimeManager.ensureRunning(projectId, { requireRunnable: true }).catch(() => {});
     }
     const ephemeral = await startEphemeralPreviewServer(projectId, activeSecrets);
     server = ephemeral.server;

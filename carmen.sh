@@ -1155,10 +1155,10 @@ print_capability_report() {
   fi
   if [ -n "$bdir" ] || [ -n "$brepo" ]; then
     skills_status="CONFIGURED"
-    skills_reason="Private built-in skills source configured."
+    skills_reason="Built-in skills source configured (public CARMEN-skills repo requires no token; CARMEN_BUILTIN_SKILLS_GIT_TOKEN is only needed for a custom private fork)."
   else
     skills_status="OPTIONAL_NOT_CONFIGURED"
-    skills_reason="Private CARMEN-skills repo is optional and not configured. Solution: set CARMEN_BUILTIN_SKILLS_DIR or CARMEN_BUILTIN_SKILLS_REPO_URL in .env if you have access."
+    skills_reason="Default public CARMEN-skills repo (https://github.com/randyponampi73-cpu/CARMEN-skills.git) can be enabled in .env without a token; set CARMEN_BUILTIN_SKILLS_GIT_TOKEN only for a custom private fork."
   fi
 
   printf "\n  Capability Report (no silent downgrade):\n"

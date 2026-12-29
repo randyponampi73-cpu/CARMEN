@@ -64,7 +64,9 @@ export function isEmbeddedPreviewHost(host: string): boolean {
     /\.usercontent\.goog$/i.test(cleanHost) ||
     /\.aistudio\.google\.com$/i.test(cleanHost) ||
     /\.cloudworkstations\.dev$/i.test(cleanHost) ||
-    /\.webcontainer\.io$/i.test(cleanHost)
+    /\.webcontainer\.io$/i.test(cleanHost) ||
+    /\.app\.github\.dev$/i.test(cleanHost) ||
+    /\.gitpod\.io$/i.test(cleanHost)
   );
 }
 

@@ -482,9 +482,14 @@ export function useWorkspaceChat({
             if (eventName === 'thinking_delta' && payload.text) {
               setStreamingTaskState('planning');
             } else if (eventName === 'text_delta' && payload.text) {
-              streamCoalescer.push(payload.text);
+              streamCoalescer.push(payload.text, {
+                seq: typeof payload.seq === 'number' ? payload.seq : undefined,
+                offset: typeof payload.offset === 'number' ? payload.offset : undefined,
+              });
             } else if (eventName === 'text_reset') {
-              streamCoalescer.reset(typeof payload.text === 'string' ? payload.text : '');
+              streamCoalescer.reset(typeof payload.text === 'string' ? payload.text : '', {
+                seq: typeof payload.seq === 'number' ? payload.seq : undefined,
+              });
             } else if (eventName === 'plan' && payload.steps) {
               setStreamingPlan(payload as AgentPlanSummary);
             } else if (eventName === 'usage') {
@@ -495,7 +500,6 @@ export function useWorkspaceChat({
                   typeof payload.estimatedCostUsd === 'number' ? payload.estimatedCostUsd : undefined,
               });
             } else if (eventName === 'fallback' && payload.toModel) {
-              streamCoalescer.reset('');
               setFallbackNotice(payload as FallbackEvent);
             } else if (eventName === 'tool_event') {
               const act = payload as ToolActionEvent;

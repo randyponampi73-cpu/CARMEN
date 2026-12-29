@@ -1,6 +1,11 @@
+export interface StreamChunkMeta {
+  seq?: number;
+  offset?: number;
+}
+
 export interface StreamChunkCoalescer {
-  push: (chunk: string) => void;
-  reset: (nextText?: string) => void;
+  push: (chunk: string, meta?: StreamChunkMeta) => void;
+  reset: (nextText?: string, meta?: { seq?: number }) => void;
   flushNow: () => void;
   cancel: () => void;
   getText: () => string;
@@ -10,6 +15,10 @@ export interface StreamChunkCoalescer {
  * Coalesces rapid token chunks into bounded UI flushes (default ~20 fps / 48ms)
  * so high-throughput streams (e.g. 5,000+ tokens) never block the main thread
  * with thousands of synchronous React renders.
+ *
+ * When the server provides monotonic `seq` / canonical `offset` metadata,
+ * duplicate or overlapping replayed chunks (e.g. across proxy reconnects)
+ * are dropped or trimmed cleanly.
  */
 export function createStreamChunkCoalescer(
   onFlush: (fullText: string) => void,
@@ -17,6 +26,7 @@ export function createStreamChunkCoalescer(
 ): StreamChunkCoalescer {
   let text = '';
   let dirty = false;
+  let lastSeq = 0;
   let timerId: ReturnType<typeof setTimeout> | null = null;
   let rafId: number | null = null;
 
@@ -61,13 +71,30 @@ export function createStreamChunkCoalescer(
   };
 
   return {
-    push(chunk: string) {
+    push(chunk: string, meta?: StreamChunkMeta) {
       if (!chunk) return;
-      text += chunk;
+      if (typeof meta?.seq === 'number' && Number.isFinite(meta.seq)) {
+        if (meta.seq <= lastSeq) return;
+        lastSeq = meta.seq;
+      }
+      let nextChunk = chunk;
+      if (typeof meta?.offset === 'number' && Number.isFinite(meta.offset) && meta.offset >= 0) {
+        if (meta.offset < text.length) {
+          const overlap = text.length - meta.offset;
+          if (overlap >= nextChunk.length) return;
+          nextChunk = nextChunk.slice(overlap);
+        }
+      }
+      if (!nextChunk) return;
+      text += nextChunk;
       dirty = true;
       schedule();
     },
-    reset(nextText = '') {
+    reset(nextText = '', meta?: { seq?: number }) {
+      if (typeof meta?.seq === 'number' && Number.isFinite(meta.seq)) {
+        if (meta.seq <= lastSeq) return;
+        lastSeq = meta.seq;
+      }
       clearScheduled();
       text = nextText;
       dirty = false;

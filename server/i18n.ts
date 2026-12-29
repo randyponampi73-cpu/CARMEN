@@ -93,16 +93,18 @@ export function buildLanguageDirective(locale: ServerLocale): string {
   if (locale === 'en') {
     return [
       '[LANGUAGE POLICY — ENGLISH]',
-      'Respond strictly in clear, concise **English** for all explanations, plans, status summaries, headings, review notes, and error explanations.',
-      'Do NOT translate source code, identifiers, file paths, shell commands, or verbatim compiler/runtime log lines.',
-      'Apply this language policy identically even if a model failover occurs mid-turn.',
+      'From the very first token, write ALL user-visible text strictly in clear, concise **English**: opening sentences, brief pre-tool progress narration, intermediate updates, plans, status summaries, headings, review notes, error explanations, and final reports.',
+      'Do NOT open a turn or step in another language.',
+      'Keep tool-call JSON structures, source code, identifiers, file paths, shell commands, and verbatim compiler/runtime log lines untranslated.',
+      'Apply this language policy identically even if a model failover occurs mid-turn or skills/context files are in another language.',
     ].join('\n');
   }
   return [
     '[KEBIJAKAN BAHASA — BAHASA INDONESIA]',
-    'Balas seluruh penjelasan, rencana, ringkasan status, heading, catatan review, dan penjelasan error dalam **Bahasa Indonesia** yang jelas dan ringkas.',
-    'JANGAN menerjemahkan kode sumber, identifier, path file, perintah shell, atau pesan log asli dari compiler/runtime.',
-    'Terapkan kebijakan bahasa ini secara konsisten meskipun terjadi failover model di tengah giliran.',
+    'Sejak token pertama, tulis SELURUH teks yang terlihat pengguna secara konsisten dalam **Bahasa Indonesia** yang jelas, ringkas, dan natural: kalimat pembuka, narasi progres singkat sebelum memanggil tool, pembaruan antar-langkah, rencana, ringkasan status, heading, catatan review, penjelasan error, dan laporan akhir.',
+    'DILARANG membuka giliran atau langkah dengan kalimat berbahasa Inggris (contoh yang dilarang: "I\'ll start by...", "Let me inspect...", "Next, I will...").',
+    'JANGAN menerjemahkan struktur JSON tool call, kode sumber, identifier, path file, perintah shell, atau pesan log asli dari compiler/runtime.',
+    'Terapkan kebijakan bahasa ini secara konsisten meskipun terjadi failover model di tengah giliran atau panduan/file konteks proyek berbahasa Inggris.',
   ].join('\n');
 }
 

@@ -3,6 +3,7 @@ import type { ProviderModel } from '../../src/types';
 import { readResponseTextWithLimit, safeOutboundFetch, scrubSecrets } from '../security';
 import { findCatalogEntry, isNonChatModel, loadModelCatalog, resolveModelTier } from './catalog';
 import { resolveMaxOutputTokens } from './maxTokens';
+import { createStreamTextDeltaNormalizer } from './streamDelta';
 import {
   getSecretsToScrub,
   normalizeProviderError,
@@ -387,6 +388,7 @@ export class GeminiAdapter implements ProviderAdapter {
       let emittedTruncated = false;
       let emittedOutput = false;
       let emittedBlockedWarning = false;
+      const textNormalizer = createStreamTextDeltaNormalizer();
       const BLOCKED_FINISH_REASONS = new Set([
         'SAFETY',
         'RECITATION',
@@ -403,8 +405,11 @@ export class GeminiAdapter implements ProviderAdapter {
         }
         armIdleTimer();
         if (chunk.text) {
-          emittedOutput = true;
-          yield { type: 'text_delta', text: chunk.text };
+          const normalized = textNormalizer.push(chunk.text);
+          if (normalized) {
+            emittedOutput = true;
+            yield { type: 'text_delta', text: normalized };
+          }
         }
 
         // Read raw candidate parts to preserve official `thoughtSignature` alongside `functionCall`

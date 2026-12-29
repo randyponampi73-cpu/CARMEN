@@ -306,7 +306,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       adapterConfig.provider,
       modelId
     );
-    emit('text_delta', { text: refusal });
+    emit('text_delta', { text: refusal, seq: 1, offset: 0 });
     const msg: ChatMessage = {
       id: assistantMessageId,
       projectId,
@@ -391,7 +391,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         modelId
       );
       emit('status', { warning: blockReason.split('\n')[0] });
-      emit('text_delta', { text: blockReason });
+      emit('text_delta', { text: blockReason, seq: 1, offset: 0 });
       const msg: ChatMessage = {
         id: assistantMessageId,
         projectId,
@@ -664,6 +664,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       projectHandoff: await getProjectHandoffAsync(projectId),
       skillInstructions: skillPreflight.promptInstructions,
       maxAutoFixCycles: Number.isFinite(routePolicy.maxAutoFixCycles) ? routePolicy.maxAutoFixCycles : undefined,
+      locale,
       sandboxMode,
     });
     const memoryIsFresh = cachedEngMemory !== null && cachedEngMemoryMutationIdx === lastMutationEventIdx;
@@ -712,6 +713,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
 
   const toolEvents: ToolActionEvent[] = [];
   let fullAssistantText = '';
+  let textStreamSeq = 0;
   let tokensIn = 0;
   let tokensOut = 0;
   let filesMutated = false;
@@ -1920,12 +1922,14 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       if (needsStepSeparator) {
         needsStepSeparator = false;
         if (!/^\s/.test(chunk)) {
+          const sepOffset = fullAssistantText.length;
           fullAssistantText += '\n';
-          emit('text_delta', { text: '\n' });
+          emit('text_delta', { text: '\n', seq: ++textStreamSeq, offset: sepOffset });
         }
       }
+      const chunkOffset = fullAssistantText.length;
       fullAssistantText += chunk;
-      emit('text_delta', { text: chunk });
+      emit('text_delta', { text: chunk, seq: ++textStreamSeq, offset: chunkOffset });
     };
     const structuredFilter = mode === 'build' && useStructuredFallback ? new StructuredActionStreamFilter() : null;
     let stepText = '';
@@ -2083,7 +2087,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     if (turnDurationExceeded && !abortController.signal.aborted) {
       const secs = Math.max(1, Math.round(stepPolicy.maxTurnDurationMs / 1000));
       fullAssistantText = assistantTextBeforeStep;
-      emit('text_reset', { reason: 'turn_duration_limit', text: fullAssistantText });
+      emit('text_reset', { reason: 'turn_duration_limit', text: fullAssistantText, seq: ++textStreamSeq });
       pausedCheckpointSaved = true;
       await persistCheckpointAsync('paused', 'turn_duration_limit');
       loopBrokenReason = `Batas durasi maksimal per giliran (${secs} detik) tercapai. Kirim "lanjutkan" untuk meneruskan dari checkpoint ini.`;
@@ -2114,7 +2118,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     ) {
       forcedStructuredRoutes.add(routeKey);
       fullAssistantText = assistantTextBeforeStep;
-      emit('text_reset', { reason: 'structured_fallback', text: assistantTextBeforeStep });
+      emit('text_reset', { reason: 'structured_fallback', text: assistantTextBeforeStep, seq: ++textStreamSeq });
       lastStreamError = null;
       stepCount = Math.max(0, stepCount - 1);
       emit('status', {
@@ -2134,7 +2138,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       const nextPass = priorCompactions + 1;
       compactionCounts.set(routeKey, nextPass);
       fullAssistantText = assistantTextBeforeStep;
-      emit('text_reset', { reason: 'context_compaction', text: assistantTextBeforeStep });
+      emit('text_reset', { reason: 'context_compaction', text: assistantTextBeforeStep, seq: ++textStreamSeq });
       if (nextPass === 1) {
         const checklistSummary = formatChecklistForPrompt(checklistRef.items) || undefined;
         const todoSummary =
@@ -2173,7 +2177,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     ) {
       toolArgsTruncatedRetries += 1;
       fullAssistantText = assistantTextBeforeStep;
-      emit('text_reset', { reason: 'tool_args_truncated', text: assistantTextBeforeStep });
+      emit('text_reset', { reason: 'tool_args_truncated', text: assistantTextBeforeStep, seq: ++textStreamSeq });
       const errDetail = streamError.message;
       lastStreamError = null;
       loopMessages.push({
@@ -2221,7 +2225,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         lastStreamError = null;
         // Roll back partial text emitted before the failed stream errored
         fullAssistantText = assistantTextBeforeStep;
-        emit('text_reset', { reason: 'fallback', text: assistantTextBeforeStep });
+        emit('text_reset', { reason: 'fallback', text: assistantTextBeforeStep, seq: ++textStreamSeq });
         // Do not consume a full agent step on transparent failover
         stepCount = Math.max(0, stepCount - 1);
         emit('fallback', {
@@ -2282,7 +2286,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
           });
           if (!abortController.signal.aborted) {
             fullAssistantText = assistantTextBeforeStep;
-            emit('text_reset', { reason: 'rate_limit_retry', text: assistantTextBeforeStep });
+            emit('text_reset', { reason: 'rate_limit_retry', text: assistantTextBeforeStep, seq: ++textStreamSeq });
             lastStreamError = null;
             stepCount = Math.max(0, stepCount - 1);
             continue;
@@ -2323,7 +2327,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         stepText = refusal;
         fullAssistantText = refusal;
         stepToolCalls.length = 0;
-        emit('text_reset', { text: fullAssistantText, reason: 'confidentiality_guard' });
+        emit('text_reset', { text: fullAssistantText, reason: 'confidentiality_guard', seq: ++textStreamSeq });
         break;
       }
     }
@@ -2338,6 +2342,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         emit('text_reset', {
           reason: parsed.hasUnclosedAction ? 'strip_unclosed_action' : 'strip_structured_action',
           text: fullAssistantText,
+          seq: ++textStreamSeq,
         });
       }
 

@@ -8,6 +8,7 @@ import {
 import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
 import { findCatalogEntry, isNonChatModel, resolveModelTier } from './catalog';
 import { getFallbackMaxOutputTokens, resolveMaxOutputTokens } from './maxTokens';
+import { createStreamTextDeltaNormalizer } from './streamDelta';
 import {
   getSecretsToScrub,
   normalizeProviderError,
@@ -701,6 +702,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    const textNormalizer = createStreamTextDeltaNormalizer();
     const pendingTools = new Map<number, { id: string; name: string; args: string }>();
     const streamCallPrefix = `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     let readerExhausted = false;
@@ -756,8 +758,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
               return;
             }
             const delta = choice?.delta;
-            if (delta?.content) {
-              yield { type: 'text_delta', text: delta.content };
+            if (typeof delta?.content === 'string' && delta.content.length > 0) {
+              const normalized = textNormalizer.push(delta.content);
+              if (normalized) {
+                yield { type: 'text_delta', text: normalized };
+              }
             }
             if (Array.isArray(delta?.tool_calls)) {
               for (const tc of delta.tool_calls) {

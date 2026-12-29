@@ -245,6 +245,7 @@ export function buildAgentSystemPrompt(params: {
   projectHandoff?: string;
   skillInstructions?: string;
   maxAutoFixCycles?: number;
+  locale?: 'id' | 'en';
   sandboxMode?: {
     freeContainer: boolean;
     freeHost?: boolean;
@@ -272,6 +273,7 @@ export function buildAgentSystemPrompt(params: {
     projectHandoff,
     skillInstructions,
     maxAutoFixCycles = 5,
+    locale = 'id',
     sandboxMode,
   } = params;
 
@@ -291,7 +293,13 @@ export function buildAgentSystemPrompt(params: {
       ? `- Mode kontainer bebas AKTIF: perintah pada \`run_command\` dijalankan dengan \`bash -c\` di dalam kontainer proyek sehingga perintah bebas digabung (\`&&\`, \`;\`, \`||\`, \`|\`) maupun multi-baris, NAMUN tetap terbatas hanya ke folder workspace proyek (\`/workspace\`), ${sandboxNetworkBullet}, dan dibatasi sumber daya (CPU: ${sandboxMode.cpuLimit ?? 2}, RAM: ${sandboxMode.memoryLimitMb ?? 2048} MB, Disk: ${sandboxMode.diskLimit ?? '5g'}).`
       : '- Proses runtime berjalan dalam sandbox OS terisolasi TANPA akses jaringan keluar; hanya `npm install` yang dapat mengakses registry npm resmi via proxy allowlist. Jangan bergantung pada panggilan HTTP eksternal saat runtime kecuali diminta secara eksplisit.';
 
+  const openingLanguageAnchor =
+    locale === 'en'
+      ? '[LANGUAGE ANCHOR] From the very first token, write all user-visible openings, progress narration before tool calls, and summaries strictly in **English**. Keep tool-call JSON, code, identifiers, file paths, and verbatim logs untranslated.'
+      : '[JANGKAR BAHASA] Sejak token pertama, tulis seluruh kalimat pembuka, narasi progres singkat sebelum memanggil tool, dan ringkasan hanya dalam **Bahasa Indonesia** (jangan membuka dengan bahasa Inggris seperti "I\'ll start by..." atau "Let me inspect..."). Biarkan JSON tool call, kode, identifier, path file, dan log asli tetap apa adanya.';
+
   const lines: string[] = [
+    openingLanguageAnchor,
     'Kamu adalah agent pembuat aplikasi web full-stack profesional di dalam platform CARMEN.',
     `Proyek aktif: "${projectName}" (Tipe: Web Fullstack, Stack: ${stack}).`,
     'Aturan keamanan mutlak:',
