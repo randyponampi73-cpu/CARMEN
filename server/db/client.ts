@@ -294,6 +294,30 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
     }
   }
 
+  private readonly tenantOpLocks = new Map<string, Promise<unknown>>();
+
+  private async withTenantSchemaLock<T>(schema: string, fn: () => Promise<T>): Promise<T> {
+    if (this.txStorage.getStore()) {
+      return await fn();
+    }
+    const prev = this.tenantOpLocks.get(schema) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const next = prev.catch(() => {}).then(() => gate);
+    this.tenantOpLocks.set(schema, next);
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.tenantOpLocks.get(schema) === next) {
+        this.tenantOpLocks.delete(schema);
+      }
+    }
+  }
+
   /**
    * Provisions an isolated per-project PostgreSQL schema (`tenant_<project>`) separate from core platform tables.
    * When `CARMEN_PG_PER_PROJECT_ROLES=1`, also provisions a dedicated least-privilege login role for the project
@@ -303,46 +327,49 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
   async ensureTenantSchema(projectId: string): Promise<string> {
     const schema = getTenantSchemaName(projectId);
     const ddl = buildTenantSchemaProvisionSql(projectId);
-    await this.transaction(async (tx) => {
-      await tx.exec(ddl);
-      if (isPerProjectTenantRolesEnabled()) {
-        const roleDdl = buildPerProjectTenantRoleProvisionSql(projectId);
-        try {
-          await this.transaction(async (spTx) => {
-            await spTx.exec(roleDdl);
-          });
-          recordPerProjectRoleProvisionStatus(projectId, 'provisioned');
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          const code = (err as { code?: string })?.code || '';
-          const isPermissionIssue = code === '42501' || /permission denied|createrole|must be superuser/i.test(msg);
-          if (!isPermissionIssue) {
-            throw err;
+    return await this.withTenantSchemaLock(schema, async () => {
+      await this.transaction(async (tx) => {
+        await tx.run('SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(?))', schema);
+        await tx.exec(ddl);
+        if (isPerProjectTenantRolesEnabled()) {
+          const roleDdl = buildPerProjectTenantRoleProvisionSql(projectId);
+          try {
+            await this.transaction(async (spTx) => {
+              await spTx.exec(roleDdl);
+            });
+            recordPerProjectRoleProvisionStatus(projectId, 'provisioned');
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            const code = (err as { code?: string })?.code || '';
+            const isPermissionIssue = code === '42501' || /permission denied|createrole|must be superuser/i.test(msg);
+            if (!isPermissionIssue) {
+              throw err;
+            }
+            const sharedRole = resolveTenantDbRole();
+            if (isTenantDbRoleRequired() && !sharedRole) {
+              throw new Error(
+                `CARMEN_PG_PER_PROJECT_ROLES=1 gagal (${msg}) dan CARMEN_PG_REQUIRE_TENANT_ROLE=1 aktif tanpa CARMEN_PG_TENANT_ROLE cadangan.`,
+                { cause: err }
+              );
+            }
+            if (sharedRole) {
+              recordPerProjectRoleProvisionStatus(projectId, 'shared-tenant-role-fallback');
+              console.warn(
+                `[postgres][role-fallback] Role per proyek untuk ${schema} tidak dapat dibuat (${msg}); beralih secara eksplisit ke CARMEN_PG_TENANT_ROLE="${sharedRole}".`
+              );
+            } else {
+              recordPerProjectRoleProvisionStatus(projectId, 'schema-only-fallback');
+              console.warn(
+                `[postgres][role-fallback] Role per proyek untuk ${schema} tidak dapat dibuat (${msg}) dan CARMEN_PG_TENANT_ROLE belum diatur; hanya isolasi search_path skema yang aktif.`
+              );
+            }
           }
-          const sharedRole = resolveTenantDbRole();
-          if (isTenantDbRoleRequired() && !sharedRole) {
-            throw new Error(
-              `CARMEN_PG_PER_PROJECT_ROLES=1 gagal (${msg}) dan CARMEN_PG_REQUIRE_TENANT_ROLE=1 aktif tanpa CARMEN_PG_TENANT_ROLE cadangan.`,
-              { cause: err }
-            );
-          }
-          if (sharedRole) {
-            recordPerProjectRoleProvisionStatus(projectId, 'shared-tenant-role-fallback');
-            console.warn(
-              `[postgres][role-fallback] Role per proyek untuk ${schema} tidak dapat dibuat (${msg}); beralih secara eksplisit ke CARMEN_PG_TENANT_ROLE="${sharedRole}".`
-            );
-          } else {
-            recordPerProjectRoleProvisionStatus(projectId, 'schema-only-fallback');
-            console.warn(
-              `[postgres][role-fallback] Role per proyek untuk ${schema} tidak dapat dibuat (${msg}) dan CARMEN_PG_TENANT_ROLE belum diatur; hanya isolasi search_path skema yang aktif.`
-            );
-          }
+        } else {
+          recordPerProjectRoleProvisionStatus(projectId, 'disabled');
         }
-      } else {
-        recordPerProjectRoleProvisionStatus(projectId, 'disabled');
-      }
+      });
+      return schema;
     });
-    return schema;
   }
 
   /**
@@ -412,16 +439,19 @@ export class PostgresAsyncDbClient implements AsyncDbClient {
         'CARMEN_PG_REQUIRE_TENANT_ROLE=1 aktif tetapi CARMEN_PG_TENANT_ROLE belum diatur; eksekusi SQL tenant ditolak (fail-closed).'
       );
     }
-    await this.transaction(async (tx) => {
-      await tx.exec(`SET LOCAL statement_timeout = '15000'`);
-      await tx.exec(`SET LOCAL lock_timeout = '5000'`);
-      await tx.exec(`SET LOCAL search_path TO "${check.tenantSchema}"`);
-      if (tenantRole) {
-        await tx.exec(`SET LOCAL ROLE "${tenantRole}"`);
-      }
-      await tx.exec(sql);
+    return await this.withTenantSchemaLock(check.tenantSchema, async () => {
+      await this.transaction(async (tx) => {
+        await tx.exec(`SET LOCAL statement_timeout = '15000'`);
+        await tx.exec(`SET LOCAL lock_timeout = '5000'`);
+        await tx.run('SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext(?))', check.tenantSchema);
+        await tx.exec(`SET LOCAL search_path TO "${check.tenantSchema}"`);
+        if (tenantRole) {
+          await tx.exec(`SET LOCAL ROLE "${tenantRole}"`);
+        }
+        await tx.exec(sql);
+      });
+      return { tenantSchema: check.tenantSchema };
     });
-    return { tenantSchema: check.tenantSchema };
   }
 
   async healthCheck(): Promise<{ ok: boolean; dialect: DbDialect; detail: string; latencyMs?: number }> {

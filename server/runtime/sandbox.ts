@@ -563,7 +563,27 @@ function scanFreeWorkspaceDisk(workspaceDir: string, maxFileBytes: number): Scan
 }
 const lastSyncedSchemaHash = new Map<string, string>();
 const lastSchemaErrorSignature = new Map<string, string>();
+const schemaSyncLocks = new Map<string, Promise<unknown>>();
 const announcedReadyProjects = new Set<string>();
+
+async function withProjectSchemaSyncLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = schemaSyncLocks.get(projectId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const next = prev.catch(() => {}).then(() => gate);
+  schemaSyncLocks.set(projectId, next);
+  await prev.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (schemaSyncLocks.get(projectId) === next) {
+      schemaSyncLocks.delete(projectId);
+    }
+  }
+}
 
 const MAX_DISK_LS_ENTRIES = 200;
 
@@ -2330,66 +2350,68 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
     projectId: string,
     schemaContent?: string
   ): Promise<{ ok: boolean; error?: string }> {
-    if (!schemaContent || !schemaContent.trim()) {
-      lastSyncedSchemaHash.delete(projectId);
-      lastSchemaErrorSignature.delete(projectId);
-      if (lastRuntimeErrors.get(projectId)?.startsWith('PostgreSQL ')) {
-        lastRuntimeErrors.set(projectId, null);
+    return await withProjectSchemaSyncLock(projectId, async () => {
+      if (!schemaContent || !schemaContent.trim()) {
+        lastSyncedSchemaHash.delete(projectId);
+        lastSchemaErrorSignature.delete(projectId);
+        if (lastRuntimeErrors.get(projectId)?.startsWith('PostgreSQL ')) {
+          lastRuntimeErrors.set(projectId, null);
+        }
+        return { ok: true };
       }
-      return { ok: true };
-    }
 
-    const rawSchemaHash = crypto.createHash('sha256').update(schemaContent).digest('hex');
-    const appendSchemaErrorOnce = (signature: string, message: string) => {
-      if (lastSchemaErrorSignature.get(projectId) === signature) {
-        return;
+      const rawSchemaHash = crypto.createHash('sha256').update(schemaContent).digest('hex');
+      const appendSchemaErrorOnce = (signature: string, message: string) => {
+        if (lastSchemaErrorSignature.get(projectId) === signature) {
+          return;
+        }
+        lastSchemaErrorSignature.set(projectId, signature);
+        this.appendLog(projectId, 'dev', 'error', message);
+      };
+
+      const safety = validateSqlSchemaSafe(schemaContent);
+      if (!safety.safe) {
+        const errMsg = safety.reason || 'Skema SQL ditolak oleh kebijakan keamanan.';
+        lastSyncedSchemaHash.delete(projectId);
+        lastRuntimeErrors.set(projectId, `PostgreSQL security error: ${errMsg}`);
+        appendSchemaErrorOnce(`${rawSchemaHash}:safety:${errMsg}`, errMsg);
+        return { ok: false, error: errMsg };
       }
-      lastSchemaErrorSignature.set(projectId, signature);
-      this.appendLog(projectId, 'dev', 'error', message);
-    };
 
-    const safety = validateSqlSchemaSafe(schemaContent);
-    if (!safety.safe) {
-      const errMsg = safety.reason || 'Skema SQL ditolak oleh kebijakan keamanan.';
-      lastSyncedSchemaHash.delete(projectId);
-      lastRuntimeErrors.set(projectId, `PostgreSQL security error: ${errMsg}`);
-      appendSchemaErrorOnce(`${rawSchemaHash}:safety:${errMsg}`, errMsg);
-      return { ok: false, error: errMsg };
-    }
-
-    const normalizedSql = normalizeLegacyProjectSchemaSql(schemaContent);
-    const tenantSafety = validateTenantQuerySql(normalizedSql, projectId);
-    if (!tenantSafety.safe) {
-      const errMsg = tenantSafety.reason || 'Skema SQL ditolak oleh kebijakan isolasi skema PostgreSQL.';
-      lastSyncedSchemaHash.delete(projectId);
-      lastRuntimeErrors.set(projectId, `PostgreSQL security error: ${errMsg}`);
-      appendSchemaErrorOnce(`${rawSchemaHash}:tenant:${errMsg}`, errMsg);
-      return { ok: false, error: errMsg };
-    }
-
-    const schemaHash = crypto.createHash('sha256').update(normalizedSql).digest('hex');
-    const prevErr = lastRuntimeErrors.get(projectId);
-    if (lastSyncedSchemaHash.get(projectId) === schemaHash && (!prevErr || !prevErr.startsWith('PostgreSQL '))) {
-      return { ok: true };
-    }
-
-    try {
-      await asyncDb.ensureTenantSchema(projectId);
-      await asyncDb.execTenantSql(projectId, normalizedSql);
-      lastSyncedSchemaHash.set(projectId, schemaHash);
-      lastSchemaErrorSignature.delete(projectId);
-      if (lastRuntimeErrors.get(projectId)?.startsWith('PostgreSQL ')) {
-        lastRuntimeErrors.set(projectId, null);
+      const normalizedSql = normalizeLegacyProjectSchemaSql(schemaContent);
+      const tenantSafety = validateTenantQuerySql(normalizedSql, projectId);
+      if (!tenantSafety.safe) {
+        const errMsg = tenantSafety.reason || 'Skema SQL ditolak oleh kebijakan isolasi skema PostgreSQL.';
+        lastSyncedSchemaHash.delete(projectId);
+        lastRuntimeErrors.set(projectId, `PostgreSQL security error: ${errMsg}`);
+        appendSchemaErrorOnce(`${rawSchemaHash}:tenant:${errMsg}`, errMsg);
+        return { ok: false, error: errMsg };
       }
-      this.appendLog(projectId, 'dev', 'success', 'Skema PostgreSQL (schema.sql) berhasil disinkronkan.');
-      return { ok: true };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      lastSyncedSchemaHash.delete(projectId);
-      lastRuntimeErrors.set(projectId, `PostgreSQL schema error: ${message}`);
-      appendSchemaErrorOnce(`${schemaHash}:exec:${message}`, `Gagal sinkronisasi schema.sql: ${message}`);
-      return { ok: false, error: message };
-    }
+
+      const schemaHash = crypto.createHash('sha256').update(normalizedSql).digest('hex');
+      const prevErr = lastRuntimeErrors.get(projectId);
+      if (lastSyncedSchemaHash.get(projectId) === schemaHash && (!prevErr || !prevErr.startsWith('PostgreSQL '))) {
+        return { ok: true };
+      }
+
+      try {
+        await asyncDb.ensureTenantSchema(projectId);
+        await asyncDb.execTenantSql(projectId, normalizedSql);
+        lastSyncedSchemaHash.set(projectId, schemaHash);
+        lastSchemaErrorSignature.delete(projectId);
+        if (lastRuntimeErrors.get(projectId)?.startsWith('PostgreSQL ')) {
+          lastRuntimeErrors.set(projectId, null);
+        }
+        this.appendLog(projectId, 'dev', 'success', 'Skema PostgreSQL (schema.sql) berhasil disinkronkan.');
+        return { ok: true };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        lastSyncedSchemaHash.delete(projectId);
+        lastRuntimeErrors.set(projectId, `PostgreSQL schema error: ${message}`);
+        appendSchemaErrorOnce(`${schemaHash}:exec:${message}`, `Gagal sinkronisasi schema.sql: ${message}`);
+        return { ok: false, error: message };
+      }
+    });
   }
 
   async syncSchemaAsync(projectId: string): Promise<{ ok: boolean; error?: string }> {
