@@ -84,7 +84,7 @@ CARMEN does not silently lower isolation or runtime settings. When `doctor` flag
 - Rejected plugin ZIP archives fail Central Directory header checks for path traversal (`../`), absolute paths, or symlink entries. Re-package the ZIP cleanly before retrying.
 - Newly installed plugins and MCP servers stay disabled until their permissions are explicitly approved in the **Plugins** tab or **MCP** modal.
 - MCP endpoints and OAuth URLs must use valid HTTPS (or allowed local settings) and cannot target loopback, RFC1918, or cloud metadata (`169.254.169.254`) addresses.
-- Built-in skills remain admin-only in the UI and API (non-admin accounts start with an empty personal Skill Library). The official [`CARMEN-skills`](https://github.com/randyponampi73-cpu/CARMEN-skills) repository is **public** and needs no token; CARMEN Desktop bundles it offline and `docker-compose.free.yml` connects to it automatically. Set `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` only if you override `CARMEN_BUILTIN_SKILLS_REPO_URL` with a private repository.
+- Built-in skills remain admin-only in the UI and API (non-admin accounts start with an empty personal Skill Library). The official [`CARMEN-skills`](https://github.com/randyponampi73-cpu/CARMEN-skills) repository is **public** and needs no token; Carmen Desktop bundles it offline and `docker-compose.free.yml` connects to it automatically. Set `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` only if you override `CARMEN_BUILTIN_SKILLS_REPO_URL` with a private repository.
 
 ---
 
@@ -154,8 +154,8 @@ Repeated identical TypeScript compile errors in `backendRuntime.ts` are deduplic
 
 ---
 
-## 17. Free Mode Egress Blocking, Per-Project PG Role Fallback, and CARMEN Desktop
+## 17. Free Mode Egress Blocking, Per-Project PG Role Fallback, and Carmen Desktop
 
 - **HTTP `403` inside `docker-compose.free.yml` containers:** the egress proxy blocks loopback (`127.0.0.0/8`, `::1`), RFC1918 (`10/8`, `172.16/12`, `192.168/16`), link-local and cloud metadata (`169.254/16`, `fe80::/10`), host interface IPs, internal hostnames (`localhost`, `host.docker.internal`, `metadata.google.internal`), and internal CARMEN ports (`PORT` / `CARMEN_REMOTE_RUNNER_PORT`) with post-DNS IP pinning.
-- **`[postgres][role-fallback]` warning:** when `CARMEN_PG_PER_PROJECT_ROLES=1` runs against a PostgreSQL account lacking `CREATEROLE` (`42501`), CARMEN logs this warning explicitly and falls back to `CARMEN_PG_TENANT_ROLE` or schema-only isolation unless `CARMEN_PG_REQUIRE_TENANT_ROLE=1`.
-- **CARMEN Desktop cannot locate PostgreSQL:** install PostgreSQL 16+ locally so `initdb`, `pg_ctl`, and `postgres` are reachable on `PATH` or standard OS paths, or set `CARMEN_DESKTOP_DATABASE_URL` / `DATABASE_URL` to an external PostgreSQL or Supabase database. See [docs/DESKTOP.md](docs/DESKTOP.md).
+- **`[postgres][role-fallback]` warning:** when `CARMEN_PG_PER_PROJECT_ROLES=1` runs against a PostgreSQL account lacking `CREATEROLE` (`42501`), Carmen logs this warning explicitly and falls back to `CARMEN_PG_TENANT_ROLE` or schema-only isolation unless `CARMEN_PG_REQUIRE_TENANT_ROLE=1`.
+- **Carmen Desktop cannot locate PostgreSQL:** install PostgreSQL 16+ locally so `initdb`, `pg_ctl`, and `postgres` are reachable on `PATH` or standard OS paths, or set `CARMEN_DESKTOP_DATABASE_URL` / `DATABASE_URL` to an external PostgreSQL or Supabase database. Local embedded clusters use loopback-only `trust` auth (`127.0.0.1/32` and `::1/128`) and auto-heal legacy `pg_hba.conf` files before startup; external URLs always keep full credential and TLS checks. See [docs/DESKTOP.md](docs/DESKTOP.md).

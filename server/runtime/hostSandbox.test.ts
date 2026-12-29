@@ -18,6 +18,25 @@ import {
 } from './hostSandbox';
 import { resolveEffectiveFreeSandboxStatusAsync } from './freeContainer';
 
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform === 'linux') {
+    try {
+      const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+      if (/^State:\s*Z\b/m.test(status)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function clearNonDemoUsers(asyncDb: { run: (sql: string, ...params: unknown[]) => Promise<unknown> }) {
   await asyncDb.run('DELETE FROM users WHERE id <> ? AND lower(trim(email)) <> ?', DEMO_USER_ID, DEMO_USER_EMAIL);
 }
@@ -304,13 +323,7 @@ test('Stage 4B host mode user-count gate, execution, audit log, dynamic revocati
     if (pidMatch) {
       const childPid = Number(pidMatch[1]);
       await new Promise((r) => setTimeout(r, 250));
-      let alive = true;
-      try {
-        process.kill(childPid, 0);
-      } catch {
-        alive = false;
-      }
-      assert.equal(alive, false, `Child PID ${childPid} should be killed on timeout`);
+      assert.equal(isProcessAlive(childPid), false, `Child PID ${childPid} should be killed on timeout`);
     }
 
     // 5. Registering 2nd user while host mode is active immediately disables host mode and terminates running processes
@@ -364,13 +377,7 @@ test('Stage 4B host mode user-count gate, execution, audit log, dynamic revocati
 
     // Confirm background child process died
     await new Promise((r) => setTimeout(r, 250));
-    let bgAlive = true;
-    try {
-      process.kill(bgChildPid, 0);
-    } catch {
-      bgAlive = false;
-    }
-    assert.equal(bgAlive, false, `Background PID ${bgChildPid} must be terminated when host mode shuts down`);
+    assert.equal(isProcessAlive(bgChildPid), false, `Background PID ${bgChildPid} must be terminated when host mode shuts down`);
 
     // Status now reports normal mode
     const afterRevokeStatus = await resolveEffectiveFreeSandboxStatusAsync();

@@ -1,6 +1,8 @@
 <div align="center">
 
-# CARMEN
+<img src="public/carmen-logo.png" alt="Carmen" width="72" height="72" />
+
+# Carmen
 
 Self-hosted AI web app builder berbasis PostgreSQL 16+ dengan isolasi sandbox tingkat OS. Kode proyek, riwayat percakapan, dan API key LLM tetap berada di mesin atau server Anda sendiri.
 
@@ -13,7 +15,7 @@ Self-hosted AI web app builder berbasis PostgreSQL 16+ dengan isolasi sandbox ti
 
 <br />
 
-<img src="docs/assets/dashboard-home.png" alt="Tampilan beranda CARMEN bertema gelap dengan prompt composer, daftar proyek terakhir, grafik aktivitas, dan template starter" width="100%" />
+<img src="docs/assets/dashboard-home.png" alt="Tampilan beranda Carmen bertema gelap dengan logo baru, prompt composer, daftar proyek terakhir, grafik aktivitas, dan template starter" width="100%" />
 
 <p>
   <a href="#memulai-cepat">Memulai Cepat</a> ·
@@ -34,7 +36,7 @@ CARMEN menjalankan alur kerja pengembangan aplikasi full-stack dari prompt, edit
 
 - **Docker Compose standar (`docker-compose.yml`)** untuk server self-hosted atau pengembangan lokal dengan isolasi sandbox ketat.
 - **Public Free Mode (`docker-compose.free.yml`)** untuk server multi-pengguna yang membutuhkan perintah shell bebas di dalam kontainer terpisah (`docker-rootless` + `remote-runner`) tanpa mengekspos Docker socket ke aplikasi utama.
-- **CARMEN Desktop (`desktop/`)** berbasis Electron untuk Windows, macOS, dan Linux tanpa kewajiban Docker, lengkap dengan mode lokal 1-pengguna, Open Local Folder, dan manajemen PostgreSQL 16 lokal. Panduan lengkap tersedia di [docs/DESKTOP.md](docs/DESKTOP.md).
+- **Carmen Desktop (`desktop/`)** berbasis Electron untuk Windows, macOS, dan Linux tanpa kewajiban Docker, lengkap dengan mode lokal 1-pengguna, Open Local Folder, dan manajemen PostgreSQL 16 lokal. Panduan lengkap tersedia di [docs/DESKTOP.md](docs/DESKTOP.md).
 
 ---
 
@@ -130,7 +132,7 @@ Setiap aplikasi yang dibangun memperoleh skema PostgreSQL 16+ tersendiri (`tenan
 
 Isi skill bawaan (78 skill) dipisahkan dari repo utama ke [`CARMEN-skills`](https://github.com/randyponampi73-cpu/CARMEN-skills) agar ukuran repositori tetap ringan. Repositori tersebut bersifat **publik** (branch `main`) dan tidak memerlukan `CARMEN_BUILTIN_SKILLS_GIT_TOKEN`.
 
-- Pada **CARMEN Desktop**, workflow rilis melakukan *shallow clone* `CARMEN-skills` ke dalam installer (`resources/builtin-skills`) sehingga langsung siap dipakai secara offline tanpa Git di komputer pengguna.
+- Pada **Carmen Desktop**, workflow rilis melakukan *shallow clone* `CARMEN-skills` ke dalam installer (`resources/builtin-skills`) sehingga langsung siap dipakai secara offline tanpa Git di komputer pengguna.
 - Pada **Free Mode** (`docker-compose.free.yml`), `CARMEN_BUILTIN_SKILLS_REPO_URL` dan `CARMEN_BUILTIN_SKILLS_REPO_BRANCH` otomatis mengarah ke repo publik tersebut tanpa token.
 - Token `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` hanya opsional jika admin mengarahkan sumber skill ke repo privat sendiri. Mount direktori lokal tetap bisa diatur lewat `CARMEN_BUILTIN_SKILLS_DIR`.
 - Di server multi-pengguna, akses manajemen dan isi mentah `SKILL.md` tetap dibatasi untuk admin dan tidak diekspos lewat API, SSE, log, maupun ekspor proyek.
@@ -143,7 +145,7 @@ Stack terpisah ini memisahkan web app dari Docker daemon dengan `remote-runner` 
 
 Pipeline GitHub Actions menjalankan `typecheck`, `lint`, `build`, tes keamanan/RBAC, skills, runtime, concurrency, integration, PostgreSQL 16, Playwright E2E, smoke test Docker, dan matriks installer (`ubuntu-24.04`, `macos-15`, `macos-15-intel`, `windows-latest`). Clone publik tanpa koneksi ke `CARMEN-skills` tetap bisa menguji seluruh logika skill memakai fixture sintetis non-rahasia ([`server/testing/builtinSkillsFixture.ts`](server/testing/builtinSkillsFixture.ts)). Pemindaian CodeQL dan Trivy ikut berjalan pada alur keamanan repositori (0 kerentanan pada audit v0.2.0).
 
-Hasil verifikasi terakhir pada devbox Linux (`2` putaran penuh berturut-turut tanpa perubahan kode di antaranya):
+Hasil verifikasi penuh sebelumnya pada devbox Linux (`2` putaran berturut-turut tanpa perubahan kode di antaranya), diperbarui dengan hasil terbaru suite `desktop/` (**10/10**):
 
 | Pemeriksaan | Run 1 | Run 2 | Gagal / Dilewati / Batal |
 | --- | :---: | :---: | :---: |
@@ -151,10 +153,10 @@ Hasil verifikasi terakhir pada devbox Linux (`2` putaran penuh berturut-turut ta
 | `npm run lint` | Lulus | Lulus | 0 |
 | `npm run build` | Lulus (`7.74s`) | Lulus (`7.73s`) | 0 |
 | `npm run test:all` (incl. `test:unit` 365, `test:runtime` 34, live PG16 26, Playwright 8) | 587/587 | 587/587 | 0 / 0 / 0 |
-| `desktop/` (`tsc --noEmit && tsc && tsx --test`) | 8/8 | 8/8 | 0 / 0 / 0 |
-| **Total** | **595/595** | **595/595** | **0 / 0 / 0** |
+| `desktop/` (`tsc --noEmit && tsc && tsx --test`) | 10/10 | 10/10 | 0 / 0 / 0 |
+| **Total** | **597/597** | **597/597** | **0 / 0 / 0** |
 
-Pembaruan lanjutan untuk **CARMEN Desktop** menambahkan bundle backend mandiri `desktop/bundled-server/server.cjs` (`npm run build:desktop-server`, dijalankan dengan `ELECTRON_RUN_AS_NODE=1`), penyertaan `playwright-core` dan `esbuild`, deteksi otomatis browser OS (Edge/Chrome/Brave/Chromium) ke `CHROMIUM_PATH`, deteksi `pg` terbundel, dan penanganan TLS loopback untuk PostgreSQL lokal. Smoke test terisolasi `server.cjs` (`16.3mb`) tanpa `express`/`pg`/`cookie-parser`/`tsx`/`vite` mengembalikan HTTP `200` pada `/api/health` dan `/`. Pemeriksaan lanjutan `npm run typecheck`, `npm run lint`, `desktop/` (`tsc --noEmit`, `tsc`, **10/10** tes), `envConfig.test.ts` (8/8), dan `postgres.test.ts` lulus dua putaran berturut-turut tanpa perubahan kode di antaranya. Packaging installer native (`.exe`, `.dmg`, `.AppImage`, `.deb`) dijalankan terpisah melalui runner OS native di `.github/workflows/desktop-release.yml`.
+Pembaruan lanjutan untuk **Carmen Desktop** mencakup bundle backend mandiri `desktop/bundled-server/server.cjs` (`npm run build:desktop-server`, dijalankan dengan `ELECTRON_RUN_AS_NODE=1`), penyertaan `playwright-core` dan `esbuild`, deteksi otomatis browser OS ke `CHROMIUM_PATH`, perbaikan startup `pg_ctl` Windows, autentikasi loopback-only `--auth=trust` + auto-heal `pg_hba.conf`, cleanup otomatis `pgManager.stop()` saat gagal start, metadata `.deb` Linux, blokir `/private/etc` macOS, serta logo transparan `1024×1024` dan nama aplikasi `Carmen` di Desktop maupun Web. Smoke test terisolasi `server.cjs` (`16.3mb`) mengembalikan HTTP `200` pada `/api/health` dan `/`. Verifikasi terbaru (`tsc -p desktop/tsconfig.json --noEmit`, `tsc -p desktop/tsconfig.json`, `desktop/tests/desktop.test.ts` **10/10**, `server/runtime/hostSandbox.test.ts`, `npm run typecheck`, `npm run lint`, dan `npm run build`) dijalankan dua putaran berturut-turut tanpa perubahan kode di antaranya. Packaging installer native (`.exe`, `.dmg`, `.AppImage`, `.deb`) dijalankan terpisah melalui runner OS native di `.github/workflows/desktop-release.yml`.
 
 ---
 

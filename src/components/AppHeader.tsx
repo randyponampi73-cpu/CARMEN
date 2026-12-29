@@ -26,11 +26,13 @@ function getInitials(name: string, email: string): string {
 }
 
 export function CarmenBrandMark({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
-  const dim = size === 'lg' ? 'h-3 w-3' : size === 'sm' ? 'h-2 w-2' : 'h-2.5 w-2.5';
+  const dim = size === 'lg' ? 'h-8 w-8' : size === 'sm' ? 'h-5 w-5' : 'h-6 w-6';
   return (
-    <span
-      className={`${dim} rotate-45 rounded-[2px] bg-[var(--accent)] shrink-0 inline-block`}
+    <img
+      src="/carmen-logo.png"
+      alt=""
       aria-hidden="true"
+      className={`${dim} object-contain shrink-0 select-none`}
     />
   );
 }
@@ -75,14 +77,14 @@ export function AppHeader({
   return (
     <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--surface-elevated)] pt-safe shrink-0">
       <div className="h-12 max-w-[1440px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
-        {/* Zone 1: Brand wordmark + Carmen Diamond */}
+        {/* Zone 1: Brand wordmark + Carmen logo */}
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex items-center gap-2.5 text-[14px] sm:text-[15px] font-bold tracking-[0.04em] text-[var(--text)] whitespace-nowrap shrink-0 hover:opacity-85 cursor-pointer min-h-[40px] sm:min-h-[32px]"
+          className="flex items-center gap-2 text-[14px] sm:text-[15px] font-bold tracking-[0.01em] text-[var(--text)] whitespace-nowrap shrink-0 hover:opacity-85 cursor-pointer min-h-[40px] sm:min-h-[32px]"
         >
           <CarmenBrandMark />
-          <span>CARMEN</span>
+          <span>Carmen</span>
         </button>
 
         {/* Zone 2: Desktop & Tablet clean horizontal nav (mobile uses thumb-zone bottom bar for zero overflow at 320px) */}

@@ -100,7 +100,7 @@ async function createDesktopApp(): Promise<void> {
 app.whenReady().then(() => {
   void createDesktopApp().catch(async (err) => {
     const message = err instanceof Error ? err.message : String(err);
-    dialog.showErrorBox('CARMEN Desktop gagal dimulai', message);
+    dialog.showErrorBox('Carmen gagal dimulai', message);
     if (lifecycle) await lifecycle.stop().catch(() => {});
     app.quit();
   });

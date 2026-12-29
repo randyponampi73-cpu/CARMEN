@@ -214,7 +214,7 @@ export default function App() {
     } else if (route === 'settings') {
       document.title = t.titleSettings;
     } else if (route === 'admin') {
-      document.title = effectiveLocale === 'id' ? 'Admin — CARMEN' : 'Admin — CARMEN';
+      document.title = 'Admin — Carmen';
     } else {
       document.title = t.titleHome;
     }

@@ -207,7 +207,7 @@ export function WorkspaceView({
   // Dynamic workspace page title
   useEffect(() => {
     if (data?.project?.name) {
-      document.title = `${data.project.name} — CARMEN`;
+      document.title = `${data.project.name} — Carmen`;
     }
   }, [data?.project?.name]);
 

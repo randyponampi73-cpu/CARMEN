@@ -93,7 +93,7 @@ Public signup never grants admin privileges (Coarena provider, built-in skills m
 
 Built-in agent skills live in [`CARMEN-skills`](https://github.com/randyponampi73-cpu/CARMEN-skills) (branch `main`). The repository is **public**, so no GitHub token is required:
 
-- In **CARMEN Desktop**, release installers bundle `CARMEN-skills` offline into `resources/builtin-skills` (see [docs/DESKTOP.md](docs/DESKTOP.md)).
+- In **Carmen Desktop**, release installers bundle `CARMEN-skills` offline into `resources/builtin-skills` (see [docs/DESKTOP.md](docs/DESKTOP.md)).
 - In **`docker-compose.free.yml`**, `CARMEN_BUILTIN_SKILLS_REPO_URL` and `CARMEN_BUILTIN_SKILLS_REPO_BRANCH` default to the public repository automatically.
 - In standard **`docker-compose.yml`**, add these lines to `.env` if you want automatic Git sync:
 
@@ -106,7 +106,7 @@ Set `CARMEN_BUILTIN_SKILLS_GIT_TOKEN` only if you point `CARMEN_BUILTIN_SKILLS_R
 
 ---
 
-## CARMEN Desktop (No Docker Required)
+## Carmen Desktop (No Docker Required)
 
 For single-user local usage without Docker, CARMEN provides an Electron desktop wrapper in [`desktop/`](desktop/package.json). Release installers bundle:
 
@@ -143,7 +143,7 @@ See [docs/DESKTOP.md](docs/DESKTOP.md) for development, testing, and installer w
 
 ## Related Guides
 
-- [docs/DESKTOP.md](docs/DESKTOP.md) — CARMEN Desktop (Electron) without Docker
+- [docs/DESKTOP.md](docs/DESKTOP.md) — Carmen Desktop (Electron) without Docker
 - [DOCKER.md](DOCKER.md) — Docker Compose architecture, networking, volumes, and `docker-compose.free.yml`
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — Full environment variable reference
 - [BACKUP_AND_RESTORE.md](BACKUP_AND_RESTORE.md) — Verified backups and restore steps

@@ -3,6 +3,28 @@
 All notable changes to CARMEN are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - 2026-12-29
+
+### Changed
+- **Branding dan Logo Transparan `Carmen` (Desktop & Web):**
+  - Mengganti ikon aplikasi Desktop ke [`desktop/assets/icon.png`](desktop/assets/icon.png) (`1024×1024` RGBA transparan) dan menghapus `desktop/assets/icon.svg`.
+  - Mengubah `productName: Carmen` dan `nsis.shortcutName: Carmen` di [`desktop/electron-builder.yml`](desktop/electron-builder.yml), judul jendela `Carmen` di [`desktop/src/ipcHandlers.ts`](desktop/src/ipcHandlers.ts), serta judul dialog error `Carmen gagal dimulai` di [`desktop/src/main.ts`](desktop/src/main.ts).
+  - Menambahkan [`public/carmen-logo.png`](public/carmen-logo.png) (`1024×1024` RGBA transparan), memperbarui `<link rel="icon" type="image/png" href="/carmen-logo.png" />` di [`index.html`](index.html), dan menghapus `public/favicon.svg`.
+  - Memperbarui `CarmenBrandMark` di [`src/components/AppHeader.tsx`](src/components/AppHeader.tsx) agar menampilkan `/carmen-logo.png` tanpa bingkai kotak pada ukuran `sm`/`md`/`lg`, serta menyeragamkan tampilan nama dan `document.title` menjadi `Carmen` di `AppHeader.tsx`, `AuthView.tsx`, `index.html`, `src/App.tsx`, `src/components/WorkspaceView.tsx`, dan `src/i18n.ts` (`id`/`en`).
+- **Screenshot & Dokumentasi:**
+  - Memperbarui tangkapan layar aktual [`docs/assets/dashboard-home.png`](docs/assets/dashboard-home.png) menggunakan Playwright terhadap build terbaru (tema gelap, `1440×900`, tanpa kredensial nyata).
+  - Memperbarui [`README.md`](README.md) (logo `Carmen` di header, screenshot aktual, dan tabel verifikasi terbaru), [`docs/DESKTOP.md`](docs/DESKTOP.md) (ikon `1024×1024`, loopback `trust` + auto-heal `pg_hba.conf`, cleanup `pgManager.stop()`, perbaikan `pg_ctl` Windows, dan panduan akun admin via `ADMIN_EMAIL`/`ADMIN_PASSWORD`/`ADMIN_NAME`), serta referensi `Carmen Desktop` di `docs/CONFIGURATION.md`, `INSTALLATION.md`, dan `TROUBLESHOOTING.md`.
+
+### Fixed
+- **Carmen Desktop Lintas OS (`desktop/`):**
+  - Mengisolasi tes binary PostgreSQL absen lewat opsi `findBinariesFn` di `desktop/src/embeddedPostgres.ts` serta retry cleanup di `desktop/tests/desktop.test.ts` agar tidak terpengaruh PostgreSQL bawaan runner CI.
+  - Menambahkan `homepage` dan `author` di `desktop/package.json` untuk build `.deb` Linux, serta memblokir `/private/etc`, `/private/var/run`, dan `/system` di `desktop/src/ipcHandlers.ts` untuk `realpath` macOS.
+  - Memperbaiki startup `pg_ctl` Windows (`-w start`, `stdio: 'ignore'`, tanpa `-k` pada `win32`, pembersihan `postmaster.pid` basi, tail `embedded-postgres.log` saat gagal, dan database default `postgres`).
+  - Mengganti `initdb` klaster embedded loopback lokal ke `--auth=trust` (tanpa file password sementara) dan menambahkan `ensureLoopbackTrustPgHba()` untuk auto-heal `pg_hba.conf` lama ke loopback-only (`127.0.0.1/32` dan `::1/128` `trust`, plus `local all all trust` pada POSIX). Koneksi eksternal (`CARMEN_DESKTOP_DATABASE_URL`) tetap mewajibkan kredensial dan TLS penuh.
+  - Membungkus alur startup backend di `desktop/src/lifecycle.ts` agar `pgManager.stop()` selalu dieksekusi tepat sekali pada early crash, spawn error, pembatalan, maupun timeout.
+- **Deteksi Proses Zombie di `server/runtime/hostSandbox.test.ts`:**
+  - Menambahkan helper `isProcessAlive(pid)` yang membaca `/proc/<pid>/status` pada Linux dan menganggap status `State: Z` sebagai proses sudah mati (sambil mempertahankan perilaku `process.kill(pid, 0)` di OS non-Linux).
+
 ## [Unreleased] - 2026-12-28
 
 ### Fixed

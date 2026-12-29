@@ -18,7 +18,7 @@ export function buildSecureBrowserWindowOptions(preloadPath: string, iconPath?: 
     minWidth: 1024,
     minHeight: 680,
     backgroundColor: '#0d0e11',
-    title: 'CARMEN Desktop',
+    title: 'Carmen',
     autoHideMenuBar: true,
     show: false,
     ...(iconPath && fs.existsSync(iconPath) ? { icon: iconPath } : {}),

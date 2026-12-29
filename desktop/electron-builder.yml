@@ -1,5 +1,5 @@
 appId: app.carmen.desktop
-productName: CARMEN Desktop
+productName: Carmen
 copyright: Copyright © 2026 CARMEN
 directories:
   output: release
@@ -48,7 +48,7 @@ nsis:
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
-  shortcutName: CARMEN Desktop
+  shortcutName: Carmen
 mac:
   target:
     - target: dmg
