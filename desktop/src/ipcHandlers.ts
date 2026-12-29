@@ -48,7 +48,7 @@ export function validatePickedFolderPath(rawPath: string | null | undefined): st
   const lower = resolved.toLowerCase().replace(/\\/g, '/');
   if (
     resolved === parsedRoot ||
-    /^\/(?:etc|proc|sys|dev|boot|sbin|bin|usr|lib|lib64|var\/run|root)(?:\/|$)/.test(lower) ||
+    /^\/(?:(?:private\/)?(?:etc|var\/run)|proc|sys|dev|boot|sbin|bin|usr|lib|lib64|root|system)(?:\/|$)/.test(lower) ||
     /^[a-z]:\/(?:windows|program files|program files \(x86\)|programdata)(?:\/|$)/.test(lower)
   ) {
     return null;

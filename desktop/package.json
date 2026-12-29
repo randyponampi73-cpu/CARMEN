@@ -2,6 +2,8 @@
   "name": "carmen-desktop",
   "version": "1.0.0",
   "description": "CARMEN Desktop — AI Full-Stack Coding Workspace (local free command mode, embedded PostgreSQL 16, zero Docker required)",
+  "homepage": "https://github.com/randyponampi73-cpu/CARMEN",
+  "author": "CARMEN Maintainers",
   "main": "dist/main.js",
   "private": true,
   "scripts": {
