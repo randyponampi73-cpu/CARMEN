@@ -3,6 +3,16 @@
 All notable changes to CARMEN are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased] - 2026-12-30
+
+### Changed
+- **Redesain UI/UX Obsidian & Crimson Aurora v2 (24 layar, Fase 1–3):** Login/Daftar, Workspace, Modal Deploy, Command Palette, Proyek, Skill (5 tab), Pengaturan (4 tab), dan Panel Admin memakai kartu solid matte `#13151C`, latar `#0A0B0F` dengan aurora Deep Maroon dan garis horizon crimson, tanpa glassmorphism. Hanya perubahan frontend di `src/`.
+- **Logo:** ikon Desktop `desktop/build/icon.{png,ico,icns}` berupa tile squircle obsidian dengan tepi luar transparan; logo Web `<CarmenLogo />`, `public/logos/carmen-mark.svg`, `public/favicon.svg`, dan `public/favicon.ico` berlatar transparan.
+- **Dokumentasi:** `README.md` ditulis ulang ringkas (logo Desktop dan satu screenshot onboarding); `docs/CARMEN_DESIGN_SYSTEM.md` (v6.0) dan `docs/DESKTOP.md` disinkronkan; sembilan screenshot `docs/assets/` diambil ulang.
+
+### Removed
+- Teks `authShowcaseBadge` yang tidak terpakai dari `src/i18n.ts`.
+
 ## [Unreleased] - 2026-12-29
 
 ### Changed

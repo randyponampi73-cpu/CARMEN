@@ -162,7 +162,7 @@ export function SettingsView({
   return (
     <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
       {/* Settings left sub-menu on desktop, horizontal tab strip on mobile */}
-      <aside className="w-full md:w-[224px] shrink-0 border-b md:border-b-0 md:border-r border-[var(--border)] bg-[var(--bg)]/95 px-3 py-2 md:px-3.5 md:py-6 flex flex-col gap-1">
+      <aside className="w-full md:w-[224px] shrink-0 border-b md:border-b-0 md:border-r border-[var(--border)] bg-[var(--surface)] px-3 py-2 md:px-3.5 md:py-6 flex flex-col gap-1">
         <div className="hidden md:block px-3 pb-2.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[var(--text-muted)]">
           {isId ? 'PENGATURAN' : 'SETTINGS'}
         </div>
@@ -188,14 +188,14 @@ export function SettingsView({
                   setSettingsError(null);
                 }}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={`min-h-[36px] px-3 rounded-[7px] border-l-2 text-[13px] font-medium flex items-center gap-2.5 whitespace-nowrap cursor-pointer transition-colors ${
+                className={`min-h-[38px] px-3 rounded-[8px] border text-[13px] flex items-center gap-2.5 whitespace-nowrap cursor-pointer transition-colors ${
                   active
-                    ? 'border-l-[var(--accent)] bg-[var(--surface)] text-[var(--text)]'
-                    : 'border-l-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)]/60'
+                    ? 'bg-[var(--accent)] border-transparent text-white font-semibold'
+                    : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] font-medium'
                 }`}
               >
                 <Icon
-                  className={`w-4 h-4 shrink-0 ${active ? 'text-[var(--accent-text)]' : 'text-[var(--text-muted)]'}`}
+                  className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-[var(--text-muted)]'}`}
                   strokeWidth={1.6}
                 />
                 <span>{item.label}</span>

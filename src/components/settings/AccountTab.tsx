@@ -1,4 +1,4 @@
-import { AlertTriangle, Lock, LogOut } from 'lucide-react';
+import { AlertTriangle, KeyRound, Lock, LogOut, User } from 'lucide-react';
 import { useState } from 'react';
 import { COPY } from '../../i18n';
 import { api } from '../../lib/api';
@@ -136,7 +136,9 @@ export function AccountTab({
   return (
     <div className="space-y-5 carmen-fade-in">
       <div>
-        <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text)]">{t.tabAccount}</h1>
+        <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text)]">
+          {isId ? 'Pengaturan Akun' : 'Account Settings'}
+        </h1>
         <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
           {isId
             ? 'Kelola informasi profil, keamanan kata sandi, dan akses akun Carmen.'
@@ -145,9 +147,12 @@ export function AccountTab({
       </div>
 
       {/* Account Info Card */}
-      <section className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+      <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
         <div>
-          <h2 className="text-[14px] font-semibold text-[var(--text)]">{t.accountInfoTitle}</h2>
+          <h2 className="text-[14px] font-semibold text-[var(--text)] flex items-center gap-2">
+            <User className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.7} />
+            <span>{t.accountInfoTitle}</span>
+          </h2>
           <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
             {isId ? 'Detail identitas dan alamat email akun Anda.' : 'Your account identity and registered email address.'}
           </p>
@@ -203,9 +208,10 @@ export function AccountTab({
       </section>
 
       {/* Change Password Card */}
-      <section className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
-        <h2 className="text-[14px] font-semibold text-[var(--text)]">
-          {isId ? 'Ubah Kata Sandi' : 'Change Password'}
+      <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+        <h2 className="text-[14px] font-semibold text-[var(--text)] flex items-center gap-2">
+          <KeyRound className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.7} />
+          <span>{isId ? 'Ubah Kata Sandi' : 'Change Password'}</span>
         </h2>
 
         <div className="rounded-[7px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 flex items-center gap-2 text-[12px] text-[var(--accent-text)]">
@@ -295,7 +301,7 @@ export function AccountTab({
       </section>
 
       {/* Danger Zone */}
-      <section className="rounded-[10px] border border-[var(--error)]/50 bg-[var(--error-soft)]/30 p-5 space-y-4">
+      <section className="rounded-[12px] border border-[#5E1A2A] bg-[#1A1014] p-5 space-y-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-[var(--error-text)]">
             <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.7} />
@@ -343,7 +349,7 @@ export function AccountTab({
               type="button"
               disabled={(deleteConfirm !== 'HAPUS' && deleteConfirm !== 'DELETE') || !deletePassword || deletingAccount}
               onClick={onRequestDeleteAccount}
-              className="h-9 w-full px-3 rounded-[6px] border border-[var(--error)]/60 bg-[var(--error-soft)] hover:bg-[var(--error-fill)] hover:text-white text-[12.5px] font-medium text-[var(--error-text)] whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors"
+              className="h-9 w-full px-3 rounded-[6px] border border-transparent bg-[var(--error-fill)] hover:bg-[var(--error)] text-white text-[12.5px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors"
             >
               {isId ? 'Hapus Akun Permanen' : t.deleteAccountButton}
             </button>

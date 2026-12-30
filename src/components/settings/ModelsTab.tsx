@@ -53,7 +53,7 @@ export function ModelsTab({
     <div className="space-y-5 carmen-fade-in">
       <div>
         <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text)]">
-          {t.tabModels}
+          {isId ? 'Konfigurasi Model AI' : 'AI Model Configuration'}
         </h1>
         <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
           {isId
@@ -63,7 +63,7 @@ export function ModelsTab({
       </div>
 
       {/* Model Preferences Card */}
-      <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+      <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
         <div>
           <h2 className="text-[14px] font-semibold text-[var(--text)]">
             {isId ? 'Preferensi Model' : 'Model Preferences'}
@@ -77,7 +77,10 @@ export function ModelsTab({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label htmlFor="default-model-select" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
+            <label
+              htmlFor="default-model-select"
+              className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)] mb-1.5"
+            >
               {t.defaultModelLabel}
             </label>
             <ModelSelect
@@ -103,7 +106,10 @@ export function ModelsTab({
             />
           </div>
           <div>
-            <label htmlFor="fallback-model-select" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
+            <label
+              htmlFor="fallback-model-select"
+              className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)] mb-1.5"
+            >
               {t.fallbackModelLabel}
             </label>
             <ModelSelect
@@ -231,17 +237,17 @@ export function ModelsTab({
       )}
 
       {/* 7-Column Desktop Table */}
-      <div className="hidden sm:block rounded-[10px] border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
+      <div className="hidden sm:block rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
         <table aria-label={t.modelCatalogAria} className="w-full text-left border-collapse text-[13px]">
           <thead>
-            <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-[12px] text-[var(--text-muted)]">
-              <th scope="col" className="py-2.5 px-4 font-medium">Model</th>
-              <th scope="col" className="py-2.5 px-3 font-medium">Creator</th>
-              <th scope="col" className="py-2.5 px-3 font-medium">Provider</th>
-              <th scope="col" className="py-2.5 px-3 font-medium">Tier</th>
-              <th scope="col" className="py-2.5 px-3 font-medium">Tool-calling</th>
-              <th scope="col" className="py-2.5 px-3 font-medium">{t.colVision}</th>
-              <th scope="col" className="py-2.5 px-4 font-medium text-right tabular-nums">{t.colContext}</th>
+            <tr className="border-b border-[var(--border)] bg-[var(--bg)]/60 text-[11px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              <th scope="col" className="py-2.5 px-4 font-semibold">Model</th>
+              <th scope="col" className="py-2.5 px-3 font-semibold">Creator</th>
+              <th scope="col" className="py-2.5 px-3 font-semibold">Provider</th>
+              <th scope="col" className="py-2.5 px-3 font-semibold">Tier</th>
+              <th scope="col" className="py-2.5 px-3 font-semibold">Tool-calling</th>
+              <th scope="col" className="py-2.5 px-3 font-semibold">{t.colVision}</th>
+              <th scope="col" className="py-2.5 px-4 font-semibold text-right tabular-nums">{t.colContext}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border)]">

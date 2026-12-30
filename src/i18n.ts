@@ -314,7 +314,6 @@ export const COPY = {
     authDemoErrorFallback: 'Gagal masuk akun demo. Pastikan mode demo aktif di server.',
     authDemoButton: 'Masuk dengan Akun Demo (dev@carmen.app)',
     authDemoDesc: 'Sudah memuat contoh proyek Web PostgreSQL siap uji.',
-    authShowcaseBadge: 'CARMEN PLATFORM',
     authShowcaseTitle: 'Bangun, uji, dan jalankan aplikasi full-stack dari satu ruang kerja.',
     authShowcaseSubtitle:
       'Lingkungan pengembangan terisolasi dengan PostgreSQL 16, sandbox eksekusi, dan dukungan 12+ provider LLM.',
@@ -1016,7 +1015,6 @@ export const COPY = {
     authDemoErrorFallback: 'Failed to sign in with demo account. Ensure demo mode is enabled on the server.',
     authDemoButton: 'Continue with Demo Account (dev@carmen.app)',
     authDemoDesc: 'Includes a preloaded Web PostgreSQL starter project.',
-    authShowcaseBadge: 'CARMEN PLATFORM',
     authShowcaseTitle: 'Build, test, and run full-stack web apps from one workspace.',
     authShowcaseSubtitle:
       'Isolated engineering environment with PostgreSQL 16, execution sandbox, and 12+ LLM providers.',

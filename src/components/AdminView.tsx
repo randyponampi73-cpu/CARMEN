@@ -270,9 +270,9 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
         {notice && <Alert tone="success">{notice}</Alert>}
 
         {/* Section 1: Public Registration Toggle */}
-        <section className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+        <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-0.5">
-            <h2 className="text-[14px] font-semibold text-[var(--text)]">
+            <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
               {isId ? 'Pendaftaran Publik' : 'Public Registration'}
             </h2>
             <p className="text-[12px] text-[var(--text-muted)]">
@@ -282,19 +282,6 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
             </p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <span
-              className={`text-[12.5px] font-medium ${
-                settings.publicRegistrationEnabled ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'
-              }`}
-            >
-              {settings.publicRegistrationEnabled
-                ? isId
-                  ? 'Terbuka'
-                  : 'Open'
-                : isId
-                  ? 'Ditutup'
-                  : 'Closed'}
-            </span>
             <button
               type="button"
               role="switch"
@@ -310,7 +297,7 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
                 <span
                   className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors ${
                     settings.publicRegistrationEnabled
-                      ? 'bg-[var(--accent)] border-[var(--accent)]'
+                      ? 'bg-[var(--success)] border-[var(--success)]'
                       : 'bg-[var(--surface-2)] border-[var(--border-strong)]'
                   }`}
                 >
@@ -322,166 +309,194 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
                 </span>
               )}
             </button>
+            <span
+              className={`px-2.5 py-0.5 rounded-full border text-[11.5px] font-medium ${
+                settings.publicRegistrationEnabled
+                  ? 'border-[var(--success)]/40 bg-[var(--success-soft)] text-[var(--success-text)]'
+                  : 'border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-muted)]'
+              }`}
+            >
+              {settings.publicRegistrationEnabled
+                ? isId
+                  ? 'Terbuka'
+                  : 'Open'
+                : isId
+                  ? 'Ditutup'
+                  : 'Closed'}
+            </span>
           </div>
         </section>
 
-        {/* Middle 2-Column Grid: Platform API Keys + User Accounts */}
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-          {/* Section 2: Encrypted Platform API Keys (6 providers) */}
-          <section className="xl:col-span-5 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
-            <div>
-              <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
-                {isId ? 'API Key Platform Terenkripsi' : 'Encrypted Platform API Keys'}
-              </h2>
-              <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
-                {isId
-                  ? 'Prioritas resolusi: BYOK Pengguna > Database > .env.'
-                  : 'Resolution order: User BYOK > Database > .env.'}
-              </p>
-            </div>
+        {/* Section 2: Encrypted Platform API Keys (2x3 grid of 6 providers including CoArena Admin Only) */}
+        <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+          <div>
+            <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
+              {isId ? 'API Key Platform Terenkripsi' : 'Encrypted Platform API Keys'}
+            </h2>
+            <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+              {isId
+                ? 'Prioritas resolusi: BYOK Pengguna > Database > .env.'
+                : 'Resolution order: User BYOK > Database > .env.'}
+            </p>
+          </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {orderedPlatformKeys.map((item) => {
-                const isEditing = editingProvider === item.provider;
-                const sourceLabel =
-                  item.source === 'db'
-                    ? 'Database'
-                    : item.source === 'env'
-                      ? '.env'
-                      : isId
-                        ? 'Kosong'
-                        : 'Empty';
-                return (
-                  <div
-                    key={item.provider}
-                    className="rounded-[8px] border border-[var(--border)] bg-[var(--bg)] p-3 space-y-2.5 flex flex-col justify-between"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex items-center gap-2 min-w-0">
-                          <ProviderLogo provider={item.provider} size={16} />
-                          <span className="text-[13px] font-semibold text-[var(--text)] truncate">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {orderedPlatformKeys.map((item) => {
+              const isEditing = editingProvider === item.provider;
+              const isCoarena = item.provider === 'coarena';
+              const statusLabel =
+                item.source === 'db'
+                  ? isId
+                    ? 'Terkonfigurasi'
+                    : 'Database'
+                  : item.source === 'env'
+                    ? '.env'
+                    : isId
+                      ? 'Kosong'
+                      : 'Empty';
+              return (
+                <div
+                  key={item.provider}
+                  className="rounded-[10px] border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] p-3.5 space-y-2.5 flex flex-col justify-between transition-colors"
+                >
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span className="w-6 h-6 flex items-center justify-center shrink-0 mt-0.5">
+                        <ProviderLogo provider={item.provider} size={20} />
+                      </span>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[13.5px] font-semibold text-[var(--text)] truncate">
                             {PROVIDER_LABELS[item.provider]}
                           </span>
-                        </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded-[4px] border text-[10px] font-mono shrink-0 ${
-                            item.source === 'db'
-                              ? 'border-[var(--success)]/40 bg-[var(--success-soft)] text-[var(--success-text)]'
-                              : item.source === 'env'
-                                ? 'border-[var(--info)]/40 bg-[var(--info-soft)] text-[var(--info-text)]'
-                                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
-                          }`}
-                        >
-                          {sourceLabel}
-                        </span>
-                      </div>
-                      <div className="text-[11px] font-mono text-[var(--text-muted)] truncate">
-                        {item.configured && item.keyLast4
-                          ? `••••${item.keyLast4}`
-                          : isId
-                            ? 'Belum dikonfigurasi'
-                            : 'Not configured'}
+                          {isCoarena && (
+                            <span className="px-1.5 py-0.5 rounded-[4px] border border-[var(--warning)]/40 bg-[var(--warning-soft)] text-[10px] font-semibold text-[var(--warning-text)] shrink-0">
+                              Admin Only
+                            </span>
+                          )}
+                          <span
+                            className={`px-1.5 py-0.5 rounded-[4px] border text-[10px] font-mono shrink-0 ${
+                              item.source === 'db'
+                                ? 'border-[var(--success)]/40 bg-[var(--success-soft)] text-[var(--success-text)]'
+                                : item.source === 'env'
+                                  ? 'border-[var(--info)]/40 bg-[var(--info-soft)] text-[var(--info-text)]'
+                                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <div className="text-[11.5px] font-mono text-[var(--text-muted)] truncate">
+                          {item.configured && item.keyLast4
+                            ? `••••${item.keyLast4}`
+                            : isId
+                              ? 'Belum dikonfigurasi'
+                              : 'Not configured'}
+                        </div>
                       </div>
                     </div>
 
-                    {isEditing ? (
-                      <div className="space-y-2">
-                        <input
-                          type="password"
-                          value={keyDraft}
-                          onChange={(e) => setKeyDraft(e.target.value)}
-                          placeholder={isId ? 'Masukkan API key...' : 'Enter API key...'}
-                          aria-label={
-                            isId
-                              ? `API key platform ${PROVIDER_LABELS[item.provider]}`
-                              : `${PROVIDER_LABELS[item.provider]} platform API key`
-                          }
-                          autoComplete="off"
-                          className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
-                        />
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={savingKey || keyDraft.trim().length < 4}
-                            onClick={() => void handleSavePlatformKey(item.provider)}
-                            className="min-h-[32px] px-2.5 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
-                          >
-                            {isId ? 'Simpan' : 'Save'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingProvider(null);
-                              setKeyDraft('');
-                            }}
-                            className="min-h-[32px] px-2.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-                          >
-                            {isId ? 'Batal' : 'Cancel'}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-1.5">
+                    {!isEditing && (
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => {
                             setEditingProvider(item.provider);
                             setKeyDraft('');
                           }}
-                          className="min-h-[32px] flex-1 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--text)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                          className="min-h-[32px] px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[11.5px] font-medium text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Pencil className="w-3 h-3" strokeWidth={1.6} />
-                          <span>Edit</span>
+                          <span>{isId ? 'Ubah' : 'Edit'}</span>
                         </button>
                         {item.source === 'db' && (
                           <button
                             type="button"
                             disabled={busyAction === `del-key-${item.provider}`}
+                            aria-label={`${isId ? 'Hapus' : 'Remove'} ${PROVIDER_LABELS[item.provider]}`}
+                            title={isId ? 'Hapus' : 'Remove'}
                             onClick={() => void handleDeletePlatformKey(item.provider)}
-                            className="min-h-[32px] px-2.5 rounded-[6px] border border-[var(--error)]/40 bg-[var(--surface)] hover:bg-[var(--error-soft)] text-[11.5px] font-medium text-[var(--error-text)] inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                            className="h-8 w-8 rounded-[6px] border border-[var(--error)]/40 bg-[var(--surface)] hover:bg-[var(--error-soft)] text-[var(--error-text)] inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
                           >
-                            <Trash2 className="w-3 h-3" strokeWidth={1.6} />
-                            <span>{isId ? 'Hapus' : 'Remove'}</span>
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                           </button>
                         )}
                       </div>
                     )}
                   </div>
-                );
-              })}
-            </div>
-          </section>
 
-          {/* Section 3: User Accounts (NO "+ Tambah Pengguna") */}
-          <section className="xl:col-span-7 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-            <div className="px-5 py-4 border-b border-[var(--border)]">
-              <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
-                {isId ? `Akun Pengguna (${users.length})` : `User Accounts (${users.length})`}
-              </h2>
-              <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
-                {isId ? 'Daftar pengguna terdaftar pada platform Carmen.' : 'Registered user accounts on this instance.'}
-              </p>
-            </div>
+                  {isEditing && (
+                    <div className="space-y-2 pt-1">
+                      <input
+                        type="password"
+                        value={keyDraft}
+                        onChange={(e) => setKeyDraft(e.target.value)}
+                        placeholder={isId ? 'Masukkan API key...' : 'Enter API key...'}
+                        aria-label={
+                          isId
+                            ? `API key platform ${PROVIDER_LABELS[item.provider]}`
+                            : `${PROVIDER_LABELS[item.provider]} platform API key`
+                        }
+                        autoComplete="off"
+                        className="w-full h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={savingKey || keyDraft.trim().length < 4}
+                          onClick={() => void handleSavePlatformKey(item.provider)}
+                          className="min-h-[32px] px-2.5 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11.5px] font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          {isId ? 'Simpan' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProvider(null);
+                            setKeyDraft('');
+                          }}
+                          className="min-h-[32px] px-2.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                        >
+                          {isId ? 'Batal' : 'Cancel'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[12px] border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-[var(--text-muted)]">
-                    <th className="py-2.5 px-4 font-medium">{isId ? 'Nama' : 'Name'}</th>
-                    <th className="py-2.5 px-3 font-medium">Email</th>
-                    <th className="py-2.5 px-3 font-medium">{isId ? 'Peran' : 'Role'}</th>
-                    <th className="py-2.5 px-3 font-medium">Status</th>
-                    <th className="py-2.5 px-4 font-medium text-right">{isId ? 'Aksi' : 'Actions'}</th>
-                  </tr>
-                </thead>
+        {/* Section 3: User Accounts (NO "+ Tambah Pengguna") */}
+        <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+          <div className="px-5 py-4 border-b border-[var(--border)]">
+            <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
+              {isId ? `Akun Pengguna (${users.length})` : `User Accounts (${users.length})`}
+            </h2>
+            <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+              {isId ? 'Daftar pengguna terdaftar pada platform Carmen.' : 'Registered user accounts on this instance.'}
+            </p>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[12px] border-collapse">
+              <thead>
+                <tr className="border-b border-[var(--border)] bg-[var(--bg)]/60 text-[11px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                  <th className="py-2.5 px-5 font-semibold">{isId ? 'Nama' : 'Name'}</th>
+                  <th className="py-2.5 px-3 font-semibold">Email</th>
+                  <th className="py-2.5 px-3 font-semibold">{isId ? 'Peran' : 'Role'}</th>
+                  <th className="py-2.5 px-3 font-semibold">Status</th>
+                  <th className="py-2.5 px-5 font-semibold text-right">{isId ? 'Aksi' : 'Actions'}</th>
+                </tr>
+              </thead>
                 <tbody className="divide-y divide-[var(--border)]">
                   {users.map((u) => {
                     const isSelf = u.id === user.id;
                     const isResetting = resetUserId === u.id;
                     return (
                       <tr key={u.id} className="hover:bg-[var(--surface-2)]/60">
-                        <td className="py-2.5 px-4 font-medium text-[var(--text)] whitespace-nowrap">{u.name}</td>
+                        <td className="py-2.5 px-5 font-medium text-[var(--text)] whitespace-nowrap">{u.name}</td>
                         <td className="py-2.5 px-3 font-mono text-[11.5px] text-[var(--text-muted)] whitespace-nowrap">
                           {u.email}
                         </td>
@@ -509,7 +524,7 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
                             <span>{u.isActive ? (isId ? 'Aktif' : 'Active') : isId ? 'Nonaktif' : 'Disabled'}</span>
                           </span>
                         </td>
-                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <td className="py-2.5 px-5 text-right whitespace-nowrap">
                           {isResetting ? (
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                               <input
@@ -580,11 +595,10 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
                 </tbody>
               </table>
             </div>
-          </section>
-        </div>
+        </section>
 
         {/* Section 4: Audit Log */}
-        <section className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+        <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
           <div className="px-5 py-4 border-b border-[var(--border)]">
             <h2 className="text-[14.5px] font-semibold text-[var(--text)]">
               {isId ? 'Log Audit' : 'Audit Log'}
@@ -604,11 +618,11 @@ export function AdminView({ user, freeSandboxStatus, onPlatformKeysChanged }: Ad
             <div className="overflow-x-auto max-h-80 overflow-y-auto">
               <table className="w-full text-left text-[12px] border-collapse">
                 <thead className="sticky top-0 bg-[var(--surface)] z-10">
-                  <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-[var(--text-muted)]">
-                    <th className="py-2.5 px-5 font-medium whitespace-nowrap">{isId ? 'Waktu' : 'Time'}</th>
-                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">{isId ? 'Aktor' : 'Actor'}</th>
-                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">{isId ? 'Aksi' : 'Action'}</th>
-                    <th className="py-2.5 px-5 font-medium">{isId ? 'Detail' : 'Details'}</th>
+                  <tr className="border-b border-[var(--border)] bg-[var(--bg)]/60 text-[11px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                    <th className="py-2.5 px-5 font-semibold whitespace-nowrap">{isId ? 'Waktu' : 'Time'}</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">{isId ? 'Aktor' : 'Actor'}</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">{isId ? 'Aksi' : 'Action'}</th>
+                    <th className="py-2.5 px-5 font-semibold">{isId ? 'Detail' : 'Details'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border)]">

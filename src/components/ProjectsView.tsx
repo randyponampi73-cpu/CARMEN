@@ -1,5 +1,6 @@
 import {
   Archive,
+  ArrowRight,
   Check,
   Copy,
   Edit3,
@@ -404,10 +405,10 @@ export function ProjectsView({
                 type="button"
                 aria-pressed={filter === id}
                 onClick={() => setFilter(id)}
-                className={`min-h-[32px] px-3 rounded-[6px] text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`min-h-[32px] px-3 rounded-[6px] text-[12px] whitespace-nowrap cursor-pointer transition-colors ${
                   filter === id
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
+                    ? 'bg-[var(--accent)] text-white font-semibold border border-[var(--accent)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)] font-medium border border-transparent'
                 }`}
               >
                 {label}
@@ -484,7 +485,7 @@ export function ProjectsView({
               return (
                 <article
                   key={proj.id}
-                  className={`relative rounded-[10px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                  className={`relative rounded-[12px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] p-4 flex flex-col justify-between gap-3 transition-colors ${
                     isMenuOpen ? 'z-20' : ''
                   } ${idx >= 12 ? 'carmen-deferred-item' : ''}`}
                 >
@@ -660,9 +661,10 @@ export function ProjectsView({
                       type="button"
                       disabled={rowBusy}
                       onClick={() => onOpenProject(proj.id)}
-                      className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text)] disabled:opacity-50 cursor-pointer shrink-0 transition-colors"
+                      className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] text-[12px] font-medium text-[var(--text)] inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer shrink-0 transition-colors"
                     >
-                      {t.open}
+                      <span>{t.open}</span>
+                      <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.7} />
                     </button>
                   </div>
                 </article>
@@ -679,7 +681,7 @@ export function ProjectsView({
         busy={busyId === 'create'}
         ariaLabelledBy={createTitleId}
         maxWidthClass="max-w-[440px]"
-        className="p-5 !bg-[var(--surface)] !border-[var(--border)]"
+        className="p-5 !bg-[var(--surface)] !border-[var(--border-strong)]"
       >
         <h2 id={createTitleId} className="text-[16px] font-semibold text-[var(--text)] mb-4">
           {t.newProject}
@@ -736,7 +738,7 @@ export function ProjectsView({
         busy={busyId === 'import-gh'}
         ariaLabelledBy={ghImportTitleId}
         maxWidthClass="max-w-[460px]"
-        className="p-5 !bg-[var(--surface)] !border-[var(--border)]"
+        className="p-5 !bg-[var(--surface)] !border-[var(--border-strong)]"
       >
         <h2 id={ghImportTitleId} className="text-[16px] font-semibold text-[var(--text)] mb-3">
           {isId ? 'Impor Repositori GitHub' : 'Import GitHub Repository'}
@@ -817,7 +819,7 @@ export function ProjectsView({
         busy={busyId === 'open-local'}
         onClose={() => setLocalFolderOpen(false)}
         maxWidthClass="max-w-md"
-        className="p-5 !bg-[var(--surface)] !border-[var(--border)]"
+        className="p-5 !bg-[var(--surface)] !border-[var(--border-strong)]"
       >
         <form onSubmit={handleLocalFolderSubmit} className="space-y-3.5">
           <div className="flex items-center justify-between gap-2">

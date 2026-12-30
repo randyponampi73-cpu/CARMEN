@@ -169,18 +169,21 @@ export function ProvidersTab({
         <span>{t.encryptionNotice}</span>
       </div>
 
-      {/* Unified Provider Rows Card */}
-      <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)] overflow-hidden">
+      {/* Individual Solid Provider Cards */}
+      <div className="space-y-2.5">
         {visibleCatalog.map((meta) => {
           const slotKeys = keys.filter((k) => k.provider === meta.id);
           const connected = slotKeys.length > 0;
           const isLocal = meta.id === 'ollama' || meta.id === 'lmstudio';
           return (
-            <div key={meta.id} className="px-4 py-3.5 space-y-3">
+            <div
+              key={meta.id}
+              className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] px-4 py-3.5 space-y-3 transition-colors"
+            >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <span className="w-6 h-6 flex items-center justify-center shrink-0">
-                    <ProviderLogo provider={meta.id} size={20} />
+                  <span className="w-7 h-7 flex items-center justify-center shrink-0">
+                    <ProviderLogo provider={meta.id} size={22} />
                   </span>
                   <div className="min-w-0 flex flex-wrap items-center gap-2">
                     <h2 className="text-[14px] font-semibold text-[var(--text)] truncate">{meta.name}</h2>

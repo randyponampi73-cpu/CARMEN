@@ -212,7 +212,7 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
   return (
     <div className="space-y-5">
       {/* Install Plugin Card */}
-      <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+      <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
         <div>
           <h2 className="text-[15px] font-semibold text-[var(--text)]">{t.pluginsTitle}</h2>
           <p className="text-[12.5px] text-[var(--text-muted)] mt-0.5">{t.pluginsSubtitle}</p>
@@ -221,7 +221,7 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
         <div
           role="group"
           aria-label={isId ? 'Jenis sumber plugin' : 'Plugin source type'}
-          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg)]"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-[9px] border border-[var(--border)] bg-[var(--bg)]"
         >
           {(
             [
@@ -241,14 +241,17 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
                   setSourceType(id);
                   setPreview(null);
                 }}
-                className={`min-h-[32px] px-3 rounded-[6px] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+                className={`min-h-[34px] px-3 rounded-[6px] text-[12px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[var(--surface-2)] border border-[var(--border-strong)] text-[var(--text)]'
-                    : 'border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
+                    ? 'bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--text)] font-semibold'
+                    : 'border border-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] font-medium'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" strokeWidth={1.6} />
-                <span>{label}</span>
+                <Icon
+                  className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[var(--accent-text)]' : ''}`}
+                  strokeWidth={1.6}
+                />
+                <span className="truncate">{label}</span>
               </button>
             );
           })}
@@ -256,7 +259,10 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
 
         {sourceType === 'git' && (
           <div className="space-y-1.5">
-            <label htmlFor={sourceInputId} className="block text-[12px] font-medium text-[var(--text-muted)]">
+            <label
+              htmlFor={sourceInputId}
+              className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]"
+            >
               {isId ? 'URL Repositori / Sumber Plugin' : 'Repository URL / Plugin Source'}
             </label>
             <div className="relative">
@@ -278,7 +284,10 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
 
         {sourceType === 'folder' && (
           <div className="space-y-1.5">
-            <label htmlFor={sourceInputId} className="block text-[12px] font-medium text-[var(--text-muted)]">
+            <label
+              htmlFor={sourceInputId}
+              className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]"
+            >
               {isId ? 'Path Folder Plugin Lokal' : 'Local Plugin Folder Path'}
             </label>
             <input
@@ -294,7 +303,7 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
 
         {sourceType === 'zip' && (
           <div className="space-y-1.5">
-            <span className="block text-[12px] font-medium text-[var(--text-muted)]">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
               {isId ? 'Paket ZIP Plugin' : 'Plugin ZIP Package'}
             </span>
             <input
@@ -317,7 +326,10 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
 
         {sourceType === 'json' && (
           <div className="space-y-1.5">
-            <label htmlFor={sourceInputId} className="block text-[12px] font-medium text-[var(--text-muted)]">
+            <label
+              htmlFor={sourceInputId}
+              className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]"
+            >
               {isId ? 'Konfigurasi MCP JSON' : 'MCP JSON Configuration'}
             </label>
             <textarea
@@ -433,7 +445,7 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
             <span>{isId ? 'Memuat plugin...' : 'Loading plugins...'}</span>
           </div>
         ) : plugins.length === 0 ? (
-          <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-[13px] text-[var(--text-muted)]">
+          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-6 text-center text-[13px] text-[var(--text-muted)]">
             {t.pluginEmpty}
           </div>
         ) : (
@@ -445,7 +457,7 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
               return (
                 <div
                   key={plg.id}
-                  className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors"
+                  className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors"
                 >
                   <div className="flex items-start gap-3 min-w-0 lg:flex-1">
                     <span className="w-9 h-9 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] flex items-center justify-center shrink-0 text-[var(--text-muted)]">
@@ -557,7 +569,7 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
         ariaLabelledBy={approveTitleId}
         busy={approving}
         maxWidthClass="max-w-lg"
-        className="p-5 space-y-4 max-h-[88dvh] overflow-y-auto !bg-[var(--surface)] !border-[var(--border)]"
+        className="p-5 space-y-4 max-h-[88dvh] overflow-y-auto !bg-[var(--surface)] !border-[var(--border-strong)]"
       >
         {approveTarget && (
           <>

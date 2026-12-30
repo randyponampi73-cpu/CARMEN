@@ -117,7 +117,7 @@ npm start
 
 ## Build Installer Lintas OS
 
-Konfigurasi packaging disimpan di [`desktop/electron-builder.yml`](../desktop/electron-builder.yml) dengan `productName: Carmen`, `nsis.shortcutName: Carmen`, dan aset ikon transparan [`desktop/assets/icon.png`](../desktop/assets/icon.png) (`1024×1024` RGBA; `icon.svg` lama sudah dihapus). Folder hasil build sementara `desktop/bundled-skills/` dan `desktop/bundled-server/` diabaikan oleh `.gitignore` dan `.dockerignore` agar tidak ikut ter-commit ke repositori utama.
+Konfigurasi packaging disimpan di [`desktop/electron-builder.yml`](../desktop/electron-builder.yml) dengan `productName: Carmen`, `nsis.shortcutName: Carmen`, dan ikon tile squircle obsidian di [`desktop/build/`](../desktop/build/) (`icon.png` 1024×1024 RGBA untuk Linux, `icon.ico` multi-ukuran untuk Windows, `icon.icns` untuk macOS; area di luar squircle transparan, `alpha = 0`). Folder hasil build sementara `desktop/bundled-skills/` dan `desktop/bundled-server/` diabaikan oleh `.gitignore` dan `.dockerignore` agar tidak ikut ter-commit ke repositori utama.
 
 | Platform | Output Installer | Perintah di `desktop/` |
 | --- | --- | --- |

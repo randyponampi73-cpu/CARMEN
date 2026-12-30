@@ -66,14 +66,6 @@ function trustDotClass(status: string): string {
   return 'bg-[var(--text-muted)]';
 }
 
-function statusTextClass(status: string): string {
-  const s = status.toLowerCase();
-  if (s === 'success' || s === 'ok' || s === 'completed') return 'text-[var(--success-text)]';
-  if (s === 'fallback' || s === 'warning') return 'text-[var(--warning-text)]';
-  if (s === 'denied' || s === 'failed' || s === 'error') return 'text-[var(--error-text)]';
-  return 'text-[var(--text-muted)]';
-}
-
 export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
   const t = COPY[locale];
   const isId = locale === 'id';
@@ -709,139 +701,156 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                   return (
                     <article
                       key={skill.id}
-                      className={`relative rounded-[10px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] px-3.5 py-3 transition-colors ${
+                      className={`relative rounded-[12px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] p-4 flex flex-col justify-between gap-2.5 transition-colors ${
                         isMenuOpen ? 'z-20' : ''
                       } ${idx >= 16 ? 'carmen-deferred-item' : ''}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleInspect(skill.id)}
-                          title={skill.description || skill.name || skill.slug}
-                          className="min-h-[32px] text-[13px] font-semibold text-[var(--text)] hover:text-[var(--accent-text)] truncate text-left flex-1 min-w-0 cursor-pointer transition-colors"
-                        >
-                          {skill.name || skill.slug}
-                        </button>
-
-                        <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
                           <button
                             type="button"
-                            role="switch"
-                            aria-checked={skill.enabled}
-                            disabled={busySkillId === skill.id}
-                            aria-label={`${skill.enabled ? t.skillsDisableBtn : t.skillsEnableBtn} ${skill.slug}`}
-                            title={isAdmin && skill.source === 'builtin' ? t.skillsGlobalToggleHint : undefined}
-                            onClick={() => void handleToggleEnabled(skill)}
-                            className="min-h-[32px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-50"
+                            onClick={() => void handleInspect(skill.id)}
+                            title={skill.description || skill.name || skill.slug}
+                            className="min-h-[28px] text-[13.5px] font-semibold text-[var(--text)] hover:text-[var(--accent-text)] truncate text-left flex-1 min-w-0 cursor-pointer transition-colors"
                           >
-                            {busySkillId === skill.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--text-muted)]" />
-                            ) : (
-                              <span
-                                className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors ${
-                                  skill.enabled
-                                    ? 'bg-[var(--accent)] border-[var(--accent)]'
-                                    : 'bg-[var(--surface-2)] border-[var(--border-strong)]'
-                                }`}
-                              >
-                                <span
-                                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transform transition-transform mt-[2px] ${
-                                    skill.enabled ? 'translate-x-[17px]' : 'translate-x-[2px]'
-                                  }`}
-                                />
-                              </span>
-                            )}
+                            {skill.name || skill.slug}
                           </button>
 
-                          <div className="relative" data-skill-menu-root>
+                          <div className="flex items-center gap-0.5 shrink-0">
                             <button
                               type="button"
-                              aria-label={`${isId ? 'Menu aksi untuk' : 'Actions for'} ${skill.slug}`}
-                              aria-haspopup="menu"
-                              aria-expanded={isMenuOpen}
-                              onClick={() => setOpenMenuId((prev) => (prev === skill.id ? null : skill.id))}
-                              className="h-8 w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
+                              role="switch"
+                              aria-checked={skill.enabled}
+                              disabled={busySkillId === skill.id}
+                              aria-label={`${skill.enabled ? t.skillsDisableBtn : t.skillsEnableBtn} ${skill.slug}`}
+                              title={isAdmin && skill.source === 'builtin' ? t.skillsGlobalToggleHint : undefined}
+                              onClick={() => void handleToggleEnabled(skill)}
+                              className="min-h-[32px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-50"
                             >
-                              <MoreHorizontal className="w-4 h-4" strokeWidth={1.7} />
+                              {busySkillId === skill.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--text-muted)]" />
+                              ) : (
+                                <span
+                                  className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors ${
+                                    skill.enabled
+                                      ? 'bg-[var(--accent)] border-[var(--accent)]'
+                                      : 'bg-[var(--surface-2)] border-[var(--border-strong)]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transform transition-transform mt-[2px] ${
+                                      skill.enabled ? 'translate-x-[17px]' : 'translate-x-[2px]'
+                                    }`}
+                                  />
+                                </span>
+                              )}
                             </button>
 
-                            {isMenuOpen && (
-                              <div
-                                role="menu"
-                                aria-label={`${isId ? 'Aksi skill' : 'Skill actions'} ${skill.slug}`}
-                                className="absolute right-0 top-9 z-30 min-w-[168px] rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-2)] shadow-[var(--shadow-md)] py-1"
+                            <div className="relative" data-skill-menu-root>
+                              <button
+                                type="button"
+                                aria-label={`${isId ? 'Menu aksi untuk' : 'Actions for'} ${skill.slug}`}
+                                aria-haspopup="menu"
+                                aria-expanded={isMenuOpen}
+                                onClick={() => setOpenMenuId((prev) => (prev === skill.id ? null : skill.id))}
+                                className="h-8 w-8 rounded-[6px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer"
                               >
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    void handleInspect(skill.id);
-                                  }}
-                                  className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                <MoreHorizontal className="w-4 h-4" strokeWidth={1.7} />
+                              </button>
+
+                              {isMenuOpen && (
+                                <div
+                                  role="menu"
+                                  aria-label={`${isId ? 'Aksi skill' : 'Skill actions'} ${skill.slug}`}
+                                  className="absolute right-0 top-9 z-30 min-w-[168px] rounded-[8px] border border-[var(--border-strong)] bg-[var(--surface-2)] shadow-[var(--shadow-md)] py-1"
                                 >
-                                  <Eye className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
-                                  <span>{t.skillsInspectBtn}</span>
-                                </button>
-                                {needsApproval && (
                                   <button
                                     type="button"
                                     role="menuitem"
                                     onClick={() => {
                                       setOpenMenuId(null);
-                                      openPermissionModal(skill);
+                                      void handleInspect(skill.id);
                                     }}
-                                    className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--warning-text)] hover:bg-[var(--warning-soft)] cursor-pointer"
+                                    className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
                                   >
-                                    <ShieldAlert className="w-3.5 h-3.5" strokeWidth={1.6} />
-                                    <span>{t.skillsApproveBtn}</span>
+                                    <Eye className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+                                    <span>{t.skillsInspectBtn}</span>
                                   </button>
-                                )}
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    setError(null);
-                                    void api
-                                      .downloadSkillZip(skill.id, skill.slug)
-                                      .catch((err) =>
-                                        setError(
-                                          err instanceof Error ? err.message : 'Gagal mengekspor paket ZIP skill.'
-                                        )
-                                      );
-                                  }}
-                                  className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
-                                >
-                                  <Download className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
-                                  <span>{t.skillsExportBtn}</span>
-                                </button>
-                                {(skill.source !== 'builtin' || isAdmin) && (
-                                  <>
-                                    <div className="my-1 border-t border-[var(--border)]" />
+                                  {needsApproval && (
                                     <button
                                       type="button"
                                       role="menuitem"
                                       onClick={() => {
                                         setOpenMenuId(null);
-                                        setDeleteError(null);
-                                        setDeleteTarget(skill);
+                                        openPermissionModal(skill);
                                       }}
-                                      className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--error-text)] hover:bg-[var(--error-soft)] cursor-pointer"
+                                      className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--warning-text)] hover:bg-[var(--warning-soft)] cursor-pointer"
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
-                                      <span>{t.delete}</span>
+                                      <ShieldAlert className="w-3.5 h-3.5" strokeWidth={1.6} />
+                                      <span>{t.skillsApproveBtn}</span>
                                     </button>
-                                  </>
-                                )}
-                              </div>
-                            )}
+                                  )}
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      setError(null);
+                                      void api
+                                        .downloadSkillZip(skill.id, skill.slug)
+                                        .catch((err) =>
+                                          setError(
+                                            err instanceof Error ? err.message : 'Gagal mengekspor paket ZIP skill.'
+                                          )
+                                        );
+                                    }}
+                                    className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                                  >
+                                    <Download className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+                                    <span>{t.skillsExportBtn}</span>
+                                  </button>
+                                  {(skill.source !== 'builtin' || isAdmin) && (
+                                    <>
+                                      <div className="my-1 border-t border-[var(--border)]" />
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenMenuId(null);
+                                          setDeleteError(null);
+                                          setDeleteTarget(skill);
+                                        }}
+                                        className="min-h-[32px] w-full px-3 flex items-center gap-2 text-[12px] text-[var(--error-text)] hover:bg-[var(--error-soft)] cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+                                        <span>{t.delete}</span>
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
+
+                        <div className="font-mono text-[11px] text-[var(--text-muted)] truncate">/{skill.slug}</div>
+
+                        {skill.description && (
+                          <p className="text-[12px] leading-relaxed text-[var(--text-muted)] line-clamp-2">
+                            {skill.description}
+                          </p>
+                        )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 mt-0.5">
-                        <span className="font-mono text-[11px] text-[var(--text-muted)] truncate">/{skill.slug}</span>
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border)]/60">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="px-2 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--text-muted)] capitalize truncate">
+                            {skill.category}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg)] font-mono text-[10.5px] text-[var(--text-muted)] tabular-nums shrink-0">
+                            v{skill.currentVersion}
+                          </span>
+                        </div>
                         {needsApproval && (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-[var(--warning)]/40 bg-[var(--warning-soft)] text-[10px] font-medium text-[var(--warning-text)] shrink-0">
                             {skill.trustLevel}
@@ -859,7 +868,18 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
         {/* TAB 2: CREATE SKILL (2-Column) */}
         {tab === 'create' && (
           <form onSubmit={(e) => void handleCreateDraft(e)} className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            <div className="lg:col-span-5 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+            <div className="lg:col-span-5 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+              <div className="pb-2 border-b border-[var(--border)]/70">
+                <h2 className="text-[15px] font-semibold text-[var(--text)]">
+                  {isId ? 'Buat Skill Baru' : 'Create New Skill'}
+                </h2>
+                <p className="text-[12px] text-[var(--text-muted)] mt-0.5">
+                  {isId
+                    ? 'Definisikan metadata, kategori, dan instruksi Markdown untuk skill kustom Anda.'
+                    : 'Define metadata, category, and Markdown instructions for your custom skill.'}
+                </p>
+              </div>
+
               {isAdmin && (
                 <div className="space-y-1.5">
                   <label htmlFor="skill-create-scope" className="block text-[12px] font-medium text-[var(--text)]">
@@ -1024,7 +1044,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
               </div>
             </div>
 
-            <div className="lg:col-span-7 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden flex flex-col">
+            <div className="lg:col-span-7 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden flex flex-col">
               <div className="px-4 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2 bg-[var(--surface)]">
                 <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text)]">
                   <FileCode2 className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.6} />
@@ -1060,23 +1080,28 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                 className="w-full min-h-[380px] lg:min-h-[440px] flex-1 p-4 bg-[var(--bg)] font-mono text-[12px] leading-relaxed text-[var(--text)] focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[var(--accent)] resize-y"
               />
 
-              <div className="px-4 py-3 border-t border-[var(--border)] bg-[var(--surface)] flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={() => setTab('installed')}
-                  className="h-9 px-3.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50"
-                >
-                  {t.cancel}
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="h-9 px-4 rounded-[7px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                  <span>{isId ? 'Simpan Skill' : t.skillsCreateSubmit}</span>
-                </button>
+              <div className="px-4 py-3 border-t border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-mono text-[var(--text-muted)]">
+                  Markdown &amp; YAML Frontmatter
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={() => setTab('installed')}
+                    className="h-9 px-3.5 rounded-[7px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-hover)] cursor-pointer disabled:opacity-50"
+                  >
+                    {t.cancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creating}
+                    className="h-9 px-4 rounded-[7px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-medium flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                    <span>{isId ? 'Simpan Skill' : t.skillsCreateSubmit}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </form>
@@ -1156,7 +1181,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
             </div>
 
             {filteredMarketplaceItems.length === 0 ? (
-              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-[13px] text-[var(--text-muted)]">
+              <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-[13px] text-[var(--text-muted)]">
                 {marketplace ? (isId ? 'Tidak ada skill katalog yang cocok.' : 'No matching catalog skills.') : t.loadingApp}
               </div>
             ) : (
@@ -1164,7 +1189,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                 {filteredMarketplaceItems.map((item) => (
                   <article
                     key={item.slug}
-                    className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] p-4 flex flex-col justify-between gap-3 transition-colors"
+                    className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] p-4 flex flex-col justify-between gap-3 transition-colors"
                   >
                     <div className="space-y-1.5 min-w-0">
                       <div className="text-[13.5px] font-semibold text-[var(--text)] truncate" title={item.name || item.slug}>
@@ -1186,9 +1211,10 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
                         <button
                           type="button"
                           onClick={() => void handleInspect(item.slug)}
-                          className="h-8 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer shrink-0"
+                          className="h-8 px-3 rounded-[6px] border border-[var(--success)]/35 bg-[var(--success-soft)] hover:bg-[var(--surface-hover)] text-[12px] font-medium text-[var(--success-text)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
                         >
-                          {isId ? 'Terpasang' : 'Installed'}
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
+                          <span>{isId ? 'Terpasang' : 'Installed'}</span>
                         </button>
                       ) : (
                         <button
@@ -1212,102 +1238,140 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
         {tab === 'plugins' && <PluginsTabPanel locale={locale} />}
 
         {/* TAB 5: ANALYTICS */}
-        {tab === 'analytics' && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-4">
-                <div className="text-[12px] text-[var(--text-muted)]">{t.skillsAnalyticsTotal}</div>
-                <div className="mt-1.5 text-[22px] font-semibold font-mono tabular-nums text-[var(--text)]">
-                  {analytics?.totalExecutions ?? 0}
+        {tab === 'analytics' && (() => {
+          const totalExec = analytics?.totalExecutions ?? 0;
+          const successCount = analytics?.successCount ?? 0;
+          const fallbackCount = analytics?.fallbackCount ?? 0;
+          const deniedCount = analytics?.deniedCount ?? 0;
+          const avgDurationMs = analytics?.avgDurationMs ?? 0;
+          const pct = (val: number) => (totalExec > 0 ? `${((val / totalExec) * 100).toFixed(1)}%` : '—');
+          const statusPillClass = (status: string) => {
+            const s = status.toLowerCase();
+            if (s === 'success' || s === 'ok' || s === 'completed') {
+              return 'border-[var(--success)]/35 bg-[var(--success-soft)] text-[var(--success-text)]';
+            }
+            if (s === 'fallback' || s === 'warning') {
+              return 'border-[var(--warning)]/35 bg-[var(--warning-soft)] text-[var(--warning-text)]';
+            }
+            if (s === 'denied' || s === 'failed' || s === 'error') {
+              return 'border-[var(--error)]/35 bg-[var(--error-soft)] text-[var(--error-text)]';
+            }
+            return 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]';
+          };
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4">
+                  <div className="text-[11.5px] font-medium text-[var(--text-muted)]">{t.skillsAnalyticsTotal}</div>
+                  <div className="mt-1.5 text-[24px] font-semibold font-mono tabular-nums text-[var(--text)]">
+                    {totalExec}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                    {isId ? 'Eksekusi tercatat' : 'Recorded runs'}
+                  </div>
+                </div>
+                <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4">
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium text-[var(--text-muted)]">
+                    <span>{t.skillsAnalyticsSuccess}</span>
+                    <span className="w-2 h-2 rounded-full bg-[var(--success)] shrink-0" aria-hidden="true" />
+                  </div>
+                  <div className="mt-1.5 text-[24px] font-semibold font-mono tabular-nums text-[var(--success-text)]">
+                    {successCount}
+                  </div>
+                  <div className="mt-1 text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                    {totalExec > 0 ? `${pct(successCount)} ${isId ? 'dari total' : 'of total'}` : isId ? 'Belum ada data' : 'No data yet'}
+                  </div>
+                </div>
+                <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4">
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium text-[var(--text-muted)]">
+                    <span>{t.skillsAnalyticsFallback}</span>
+                    <span className="w-2 h-2 rounded-full bg-[var(--warning)] shrink-0" aria-hidden="true" />
+                  </div>
+                  <div className="mt-1.5 text-[24px] font-semibold font-mono tabular-nums text-[var(--warning-text)]">
+                    {fallbackCount}
+                  </div>
+                  <div className="mt-1 text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                    {totalExec > 0 ? `${pct(fallbackCount)} ${isId ? 'dari total' : 'of total'}` : isId ? 'Belum ada data' : 'No data yet'}
+                  </div>
+                </div>
+                <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4">
+                  <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium text-[var(--text-muted)]">
+                    <span>{t.skillsAnalyticsDenied}</span>
+                    <span className="w-2 h-2 rounded-full bg-[var(--error)] shrink-0" aria-hidden="true" />
+                  </div>
+                  <div className="mt-1.5 text-[24px] font-semibold font-mono tabular-nums text-[var(--error-text)]">
+                    {deniedCount}
+                  </div>
+                  <div className="mt-1 text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
+                    {totalExec > 0 ? `${pct(deniedCount)} ${isId ? 'dari total' : 'of total'}` : isId ? 'Belum ada data' : 'No data yet'}
+                  </div>
+                </div>
+                <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 col-span-2 sm:col-span-1">
+                  <div className="text-[11.5px] font-medium text-[var(--text-muted)]">{t.skillsAnalyticsAvgDuration}</div>
+                  <div className="mt-1.5 text-[24px] font-semibold font-mono tabular-nums text-[var(--text)]">
+                    {avgDurationMs} ms
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                    {isId ? 'Rata-rata waktu proses' : 'Mean execution time'}
+                  </div>
                 </div>
               </div>
-              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-4">
-                <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
-                  <span>{t.skillsAnalyticsSuccess}</span>
-                  <span className="w-2 h-2 rounded-full bg-[var(--success)] shrink-0" aria-hidden="true" />
-                </div>
-                <div className="mt-1.5 text-[22px] font-semibold font-mono tabular-nums text-[var(--success-text)]">
-                  {analytics?.successCount ?? 0}
-                </div>
-              </div>
-              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-4">
-                <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
-                  <span>{t.skillsAnalyticsFallback}</span>
-                  <span className="w-2 h-2 rounded-full bg-[var(--warning)] shrink-0" aria-hidden="true" />
-                </div>
-                <div className="mt-1.5 text-[22px] font-semibold font-mono tabular-nums text-[var(--warning-text)]">
-                  {analytics?.fallbackCount ?? 0}
-                </div>
-              </div>
-              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-4">
-                <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
-                  <span>{t.skillsAnalyticsDenied}</span>
-                  <span className="w-2 h-2 rounded-full bg-[var(--error)] shrink-0" aria-hidden="true" />
-                </div>
-                <div className="mt-1.5 text-[22px] font-semibold font-mono tabular-nums text-[var(--error-text)]">
-                  {analytics?.deniedCount ?? 0}
-                </div>
-              </div>
-              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-4 col-span-2 sm:col-span-1">
-                <div className="text-[12px] text-[var(--text-muted)]">{t.skillsAnalyticsAvgDuration}</div>
-                <div className="mt-1.5 text-[22px] font-semibold font-mono tabular-nums text-[var(--text)]">
-                  {analytics?.avgDurationMs ?? 0} ms
-                </div>
-              </div>
-            </div>
 
-            <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-              <div className="px-4 py-3 border-b border-[var(--border)] text-[13.5px] font-semibold text-[var(--text)]">
-                {t.skillsAnalyticsRecentTitle}
-              </div>
-              {!analytics || analytics.recentExecutions.length === 0 ? (
-                <div className="p-8 text-center text-[13px] text-[var(--text-muted)]">{t.skillsAnalyticsEmpty}</div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-[12px]">
-                    <thead>
-                      <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-[var(--text-muted)]">
-                        <th className="py-2.5 px-4 font-medium whitespace-nowrap">{t.colTimestamp}</th>
-                        <th className="py-2.5 px-3 font-medium">Skill</th>
-                        <th className="py-2.5 px-3 font-medium">Mode</th>
-                        <th className="py-2.5 px-3 font-medium">Status</th>
-                        <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">
-                          {isId ? 'Durasi' : 'Duration'}
-                        </th>
-                        <th className="py-2.5 px-4 font-medium">Reason</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border)]">
-                      {analytics.recentExecutions.map((row) => (
-                        <tr key={row.id} className="hover:bg-[var(--surface-2)]">
-                          <td className="py-2.5 px-4 font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap">
-                            {formatDateTime(row.createdAt, locale)}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono font-medium text-[var(--text)] whitespace-nowrap">
-                            {row.skillName}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-[var(--text-muted)] whitespace-nowrap">
-                            {row.mode}
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <span className={`inline-flex items-center gap-1.5 font-medium ${statusTextClass(row.status)}`}>
-                              <span className={`w-1.5 h-1.5 rounded-full ${trustDotClass(row.status)}`} aria-hidden="true" />
-                              <span>{row.status}</span>
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap">
-                            {row.durationMs} ms
-                          </td>
-                          <td className="py-2.5 px-4 text-[var(--text-muted)] max-w-xs truncate">{row.reason}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
+                <div className="px-4 py-3 border-b border-[var(--border)] text-[13.5px] font-semibold text-[var(--text)]">
+                  {t.skillsAnalyticsRecentTitle}
                 </div>
-              )}
+                {!analytics || analytics.recentExecutions.length === 0 ? (
+                  <div className="p-8 text-center text-[13px] text-[var(--text-muted)]">{t.skillsAnalyticsEmpty}</div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-[12px]">
+                      <thead>
+                        <tr className="border-b border-[var(--border)] bg-[var(--bg)]/60 text-[11px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                          <th className="py-2.5 px-4 font-semibold whitespace-nowrap">{t.colTimestamp}</th>
+                          <th className="py-2.5 px-3 font-semibold">Skill</th>
+                          <th className="py-2.5 px-3 font-semibold">Mode</th>
+                          <th className="py-2.5 px-3 font-semibold">Status</th>
+                          <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                            {isId ? 'Durasi' : 'Duration'}
+                          </th>
+                          <th className="py-2.5 px-4 font-semibold">Reason</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border)]">
+                        {analytics.recentExecutions.map((row) => (
+                          <tr key={row.id} className="hover:bg-[var(--surface-2)]">
+                            <td className="py-2.5 px-4 font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap">
+                              {formatDateTime(row.createdAt, locale)}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-medium text-[var(--text)] whitespace-nowrap">
+                              {row.skillName}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-[var(--text-muted)] whitespace-nowrap">
+                              {row.mode}
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-medium ${statusPillClass(row.status)}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${trustDotClass(row.status)}`} aria-hidden="true" />
+                                <span>{row.status}</span>
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap">
+                              {row.durationMs} ms
+                            </td>
+                            <td className="py-2.5 px-4 text-[var(--text-muted)] max-w-xs truncate">{row.reason}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* INSPECT / VERSION / EDIT MODAL */}
         <ModalShell
@@ -1316,7 +1380,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
           ariaLabelledBy={inspectTitleId}
           busy={savingMd}
           maxWidthClass="max-w-3xl"
-          className="p-5 space-y-4 max-h-[88dvh] overflow-y-auto !bg-[var(--surface)] !border-[var(--border)]"
+          className="p-5 space-y-4 max-h-[88dvh] overflow-y-auto !bg-[var(--surface)] !border-[var(--border-strong)]"
         >
           {inspectLoading || !inspectDetail ? (
             <div className="py-8 flex items-center justify-center gap-2 text-[13px] text-[var(--text-muted)]">
@@ -1532,7 +1596,7 @@ export function SkillsView({ locale, isAdmin = false }: SkillsViewProps) {
           busy={approvingPerm}
           ariaLabelledBy={permTitleId}
           maxWidthClass="max-w-md"
-          className="p-5 space-y-4 !bg-[var(--surface)] !border-[var(--border)]"
+          className="p-5 space-y-4 !bg-[var(--surface)] !border-[var(--border-strong)]"
         >
           {permModalSkill && (
             <>

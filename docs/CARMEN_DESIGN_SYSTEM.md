@@ -1,13 +1,13 @@
 # CARMEN — Design System Specification
 
-**Version:** `5.0` (Obsidian & Crimson Studio — Dark-Only Solid UI)  
+**Version:** `6.0` (Obsidian & Crimson Aurora v2 — Dark-Only Solid UI)  
 **Source of Truth:** [`src/index.css`](../src/index.css), [`src/lib/designSystem.test.ts`](../src/lib/designSystem.test.ts), [`src/lib/fase5.performance.test.ts`](../src/lib/fase5.performance.test.ts), `src/components/ui/*`
 
 ---
 
 ## 1. Prinsip Desain
 
-CARMEN menggunakan sistem visual **Obsidian & Crimson Studio** dengan aturan berikut:
+CARMEN menggunakan sistem visual **Obsidian & Crimson Aurora v2** dengan aturan berikut:
 
 - **Dark-only:** seluruh token, tombol, API, dan preferensi tema terang telah dihapus. Migrasi `023_dark_only_theme_migration` otomatis memigrasikan nilai tema tersimpan ke `dark`.
 - **Zero glassmorphism:** `backdrop-blur`, `backdrop-filter`, dan utilitas `.carmen-glass*` dilarang di seluruh pohon `src/` (dijaga oleh [`src/lib/designSystem.test.ts`](../src/lib/designSystem.test.ts)). Permukaan selalu memakai hex solid dengan border hairline tipis.
@@ -99,7 +99,7 @@ Logo provider pada `ProviderBadge.tsx`, `ModelIdentityBadge.tsx`, `OnboardingCon
 - **`tablet` (iPadOS):** bezel `10px solid #1A1E28`, outline `1px solid var(--border-strong)`, radius `26px`, kamera atas `18px`, dan indikator home bawah `14px`.
 - **`mobile` (iOS):** bezel `10px solid #1A1E28`, outline `1px solid var(--border-strong)`, radius `40px`, area notch/Dynamic Island atas `26px`, dan indikator home bawah `18px`.
 
-Area luar frame memakai kanvas micro-dot (`22px × 22px`, `rgba(255, 255, 255, 0.045)`) dan pendaran maroon `18%`.
+Area luar frame memakai latar Aurora v2 (`#0A0B0F` dengan pendaran maroon).
 
 ---
 
@@ -137,3 +137,13 @@ Area luar frame memakai kanvas micro-dot (`22px × 22px`, `rgba(255, 255, 255, 0
 - **Performa streaming:** tidak ada long task `> 200 ms` pada simulasi stream 5.000 token.
 - **Aksesibilitas:** nol pelanggaran serius pada audit Chromium otomatis.
 - **Pengujian otomatis:** [`src/lib/designSystem.test.ts`](../src/lib/designSystem.test.ts), [`src/lib/fase5.performance.test.ts`](../src/lib/fase5.performance.test.ts), dan `scripts/e2e.playwright.test.ts` (Scenario 8).
+
+---
+
+## 7. Latar Aurora v2 & Logo
+
+- **`.carmen-canvas-bg`** (di `@layer components`): latar `#0A0B0F` dengan lapisan `::before` berisi gradien Deep Maroon dan midnight-slate, serta `::after` berupa garis lengkung horizon crimson (SVG, stroke `#8F1D36` → `#D9233A` → `#F07D95`).
+- **`.carmen-card-hairline`** dan **`.carmen-top-hairline`:** garis crimson `2px` di tepi atas kartu/modal.
+- **`.carmen-c-loader`:** spinner `C` selama `1.8s` tanpa rotasi, mematuhi `prefers-reduced-motion`.
+- **Logo Web (`<CarmenLogo />`, `public/logos/carmen-mark.svg`):** simbol `C` heksagonal faceted, latar transparan penuh tanpa tile.
+- **Logo Desktop (`desktop/build/icon.{png,ico,icns}`):** simbol yang sama pada tile squircle obsidian `#0D0F16`–`#171B26`; area di luar squircle transparan.
