@@ -76,7 +76,7 @@ async function createDesktopApp(): Promise<void> {
   });
 
   const preloadPath = path.join(__dirname, 'preload.js');
-  const iconPath = path.resolve(__dirname, '..', 'assets', 'icon.png');
+  const iconPath = path.resolve(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
   mainWindow = new BrowserWindow(buildSecureBrowserWindowOptions(preloadPath, iconPath));
 
   // Deny external popups in Electron window and open http/https safely in OS browser

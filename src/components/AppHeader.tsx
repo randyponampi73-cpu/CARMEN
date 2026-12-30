@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { COPY } from '../i18n';
 import { useViewportBreakpoints } from '../hooks/useMediaQuery';
 import type { UserProfile } from '../types';
+import { CarmenBrandMark, CarmenLogo } from './CarmenLogo';
+
+export { CarmenBrandMark, CarmenLogo };
 
 export type MainRoute = 'home' | 'projects' | 'skills' | 'settings' | 'admin';
 
@@ -23,18 +26,6 @@ function getInitials(name: string, email: string): string {
     return words[0].slice(0, 2).toUpperCase();
   }
   return email.slice(0, 2).toUpperCase();
-}
-
-export function CarmenBrandMark({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
-  const dim = size === 'lg' ? 'h-8 w-8' : size === 'sm' ? 'h-5 w-5' : 'h-6 w-6';
-  return (
-    <img
-      src="/carmen-logo.png"
-      alt=""
-      aria-hidden="true"
-      className={`${dim} object-contain shrink-0 select-none`}
-    />
-  );
 }
 
 export function AppHeader({
@@ -87,10 +78,9 @@ export function AppHeader({
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex items-center gap-2 text-[15px] font-semibold tracking-[0.01em] text-[var(--text)] whitespace-nowrap shrink-0 hover:opacity-85 cursor-pointer min-h-[34px]"
+          className="inline-flex items-center whitespace-nowrap shrink-0 hover:opacity-85 cursor-pointer min-h-[34px]"
         >
-          <CarmenBrandMark size="sm" />
-          <span>Carmen</span>
+          <CarmenLogo size="sm" />
         </button>
 
         {/* Zone 2: Desktop & Tablet centered pill nav bar */}

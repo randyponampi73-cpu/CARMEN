@@ -3,10 +3,11 @@ productName: Carmen
 copyright: Copyright © 2026 CARMEN
 directories:
   output: release
-  buildResources: assets
+  buildResources: build
 files:
   - dist/**/*
-  - assets/**/*
+  - build/icon.png
+  - build/icon.ico
   - package.json
 extraResources:
   - from: ../dist
@@ -42,7 +43,7 @@ win:
     - target: nsis
       arch:
         - x64
-  icon: assets/icon.png
+  icon: build/icon.ico
 nsis:
   oneClick: false
   perMachine: false
@@ -56,7 +57,7 @@ mac:
         - arm64
         - x64
   category: public.app-category.developer-tools
-  icon: assets/icon.png
+  icon: build/icon.icns
   hardenedRuntime: false
 linux:
   target:
@@ -67,5 +68,5 @@ linux:
       arch:
         - x64
   category: Development
-  icon: assets/icon.png
+  icon: build/icon.png
   maintainer: CARMEN Maintainers

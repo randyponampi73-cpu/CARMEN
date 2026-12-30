@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <clipPath id="carmen-fav-clip">
+      <path d="M128 16L225 72L176.5 100L128 72L79.5 100L79.5 156L128 184L176.5 156L225 184L128 240L31 184L31 72Z"/>
+    </clipPath>
+    <linearGradient id="fv1" x1="128" y1="16" x2="225" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7D59"/>
+      <stop offset="100%" stop-color="#F86348"/>
+    </linearGradient>
+    <linearGradient id="fv2" x1="128" y1="16" x2="176.5" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F86047"/>
+      <stop offset="100%" stop-color="#EE453B"/>
+    </linearGradient>
+    <linearGradient id="fv3" x1="128" y1="16" x2="31" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F65641"/>
+      <stop offset="100%" stop-color="#E8363A"/>
+    </linearGradient>
+    <linearGradient id="fv4" x1="31" y1="72" x2="128" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E22B3A"/>
+      <stop offset="100%" stop-color="#D9233A"/>
+    </linearGradient>
+    <linearGradient id="fv5" x1="31" y1="72" x2="31" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D9233A"/>
+      <stop offset="100%" stop-color="#C31D37"/>
+    </linearGradient>
+    <linearGradient id="fv6" x1="79.5" y1="100" x2="31" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B71B35"/>
+      <stop offset="100%" stop-color="#9E1833"/>
+    </linearGradient>
+    <linearGradient id="fv7" x1="31" y1="184" x2="128" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#9B1833"/>
+      <stop offset="100%" stop-color="#8F1D36"/>
+    </linearGradient>
+    <linearGradient id="fv8" x1="79.5" y1="156" x2="128" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#84152E"/>
+      <stop offset="100%" stop-color="#731129"/>
+    </linearGradient>
+    <linearGradient id="fv9" x1="128" y1="240" x2="225" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8A1934"/>
+      <stop offset="100%" stop-color="#70132B"/>
+    </linearGradient>
+    <linearGradient id="fv10" x1="128" y1="184" x2="225" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#75142D"/>
+      <stop offset="100%" stop-color="#5E1024"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#carmen-fav-clip)" stroke-width="0.9" stroke-linejoin="round">
+    <polygon points="128,16 225,72 176.5,100" fill="url(#fv1)" stroke="url(#fv1)"/>
+    <polygon points="128,16 176.5,100 128,72" fill="url(#fv2)" stroke="url(#fv2)"/>
+    <polygon points="128,16 128,72 31,72" fill="url(#fv3)" stroke="url(#fv3)"/>
+    <polygon points="31,72 128,72 79.5,100" fill="url(#fv4)" stroke="url(#fv4)"/>
+    <polygon points="31,72 79.5,100 31,184" fill="url(#fv5)" stroke="url(#fv5)"/>
+    <polygon points="79.5,100 79.5,156 31,184" fill="url(#fv6)" stroke="url(#fv6)"/>
+    <polygon points="31,184 79.5,156 128,240" fill="url(#fv7)" stroke="url(#fv7)"/>
+    <polygon points="79.5,156 128,184 128,240" fill="url(#fv8)" stroke="url(#fv8)"/>
+    <polygon points="128,240 128,184 225,184" fill="url(#fv9)" stroke="url(#fv9)"/>
+    <polygon points="128,184 176.5,156 225,184" fill="url(#fv10)" stroke="url(#fv10)"/>
+  </g>
+</svg>

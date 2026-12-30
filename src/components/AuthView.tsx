@@ -9,7 +9,6 @@ import {
   EyeOff,
   Globe,
   KeyRound,
-  Layers,
   Loader2,
   LogOut,
   ShieldCheck,
@@ -24,7 +23,7 @@ import { COPY, getVisibleProviderCatalogMeta, PROVIDER_KEY_PLACEHOLDERS } from '
 import { ApiError, api } from '../lib/api';
 import { isLoginChallengePayload, solveLoginChallenge } from '../lib/loginChallenge';
 import type { Locale, ModelTier, ProviderType, UserProfile } from '../types';
-import { CarmenBrandMark } from './AppHeader';
+import { CarmenLogo } from './CarmenLogo';
 import { CustomSelect } from './CustomSelect';
 
 const LAST_EMAIL_STORAGE_KEY = 'carmen_last_email';
@@ -267,9 +266,8 @@ export function AuthView({
     <div className="min-h-dvh w-full carmen-canvas-bg text-[var(--text)] flex flex-col pt-safe pb-safe">
       {/* Top header with brand mark & language switch */}
       <header className="w-full max-w-[1080px] mx-auto px-4 sm:px-6 pt-5 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <CarmenBrandMark size="md" />
-          <span className="text-[16px] font-semibold tracking-[0.01em] text-[var(--text)]">Carmen</span>
+        <div className="flex items-center">
+          <CarmenLogo size="md" />
         </div>
         <button
           type="button"
@@ -628,10 +626,6 @@ export function AuthView({
           {/* Right column: Solid Obsidian Carmen Platform Overview Card */}
           <aside className="hidden lg:block rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-7 space-y-6">
             <div className="space-y-3">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1 text-[11px] font-mono font-semibold tracking-wider text-[var(--accent-text)]">
-                <Layers className="w-3 h-3" strokeWidth={1.8} />
-                <span>{t.authShowcaseBadge}</span>
-              </span>
               <h2 className="text-[24px] font-semibold tracking-tight leading-snug text-[var(--text)]">
                 {t.authShowcaseTitle}
               </h2>
@@ -972,9 +966,8 @@ export function OnboardingConnectView({
       {/* Uniform onboarding top bar */}
       <header className="h-14 border-b border-[var(--border)] bg-[var(--surface)] shrink-0">
         <div className="h-full max-w-[1040px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <CarmenBrandMark size="sm" />
-            <span className="text-[15px] font-semibold text-[var(--text)]">Carmen</span>
+          <div className="flex items-center">
+            <CarmenLogo size="sm" />
           </div>
           <div className="flex items-center gap-3">
             <button

@@ -10,6 +10,7 @@ desktop/release/
 desktop/node_modules/
 desktop/bundled-skills/
 desktop/bundled-server/
+!desktop/build/
 
 # Runtime Data, Backups, Databases & Generated Build Artifacts
 /data/
