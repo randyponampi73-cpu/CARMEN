@@ -422,7 +422,10 @@ export default function App() {
       setModelWarnings(mergedWarnings);
 
       const activeUser = profileOverride ?? userRef.current;
-      const preferredModel = mergedModels.find((m) => !isModelNonChat(m)) ?? mergedModels[0];
+      const preferredModel =
+        mergedModels.find((m) => m.id === 'claude-opus-5-6' && !isModelNonChat(m)) ??
+        mergedModels.find((m) => !isModelNonChat(m)) ??
+        mergedModels[0];
       setSelectedModelKey((prev) => {
         if (prev && mergedModels.some((m) => `${m.providerKeyId}::${m.id}` === prev)) {
           return prev;

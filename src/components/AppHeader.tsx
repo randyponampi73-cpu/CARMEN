@@ -72,7 +72,7 @@ export function AppHeader({
   }, [mobileMenuOpen, accountMenuOpen]);
 
   return (
-    <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--surface)] pt-safe shrink-0">
+    <header className="sticky top-0 z-30 w-full border-b border-[var(--border)] bg-[var(--bg)] pt-safe shrink-0">
       <div className="h-14 max-w-[1280px] mx-auto px-3 sm:px-5 flex items-center justify-between gap-3">
         {/* Zone 1: Brand wordmark + Carmen logo */}
         <button
@@ -83,11 +83,11 @@ export function AppHeader({
           <CarmenLogo size="sm" />
         </button>
 
-        {/* Zone 2: Desktop & Tablet centered pill nav bar */}
+        {/* Zone 2: Desktop & Tablet centered nav bar */}
         {!isMobile && (
           <nav
             aria-label={t.navMainAria}
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] p-1 text-[13px] font-medium"
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1 text-[13px] font-medium"
           >
             {navItems.map((item) => {
               const label =
@@ -109,7 +109,7 @@ export function AppHeader({
                   aria-current={active ? 'page' : undefined}
                   className={`h-8 px-3.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 border ${
                     active
-                      ? 'bg-[var(--surface-2)] text-[var(--text)] border-[var(--border-strong)] font-semibold'
+                      ? 'bg-[var(--accent-soft)] text-[var(--text)] border-[var(--accent-border)] font-semibold'
                       : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >

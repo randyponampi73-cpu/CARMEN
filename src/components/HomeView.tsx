@@ -1,16 +1,20 @@
 import {
-  Activity,
   AlertCircle,
-  ArrowRight,
+  BarChart3,
   CheckCircle2,
+  FileText,
+  FolderOpen,
   FolderPlus,
   GitCommitHorizontal,
   Globe,
-  ImagePlus,
   Loader2,
   Lock,
+  Paperclip,
   Rocket,
+  Send,
+  Store,
   X,
+  Zap,
 } from 'lucide-react';
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { COPY, PROMPT_SUGGESTIONS, formatDateTime } from '../i18n';
@@ -118,7 +122,11 @@ export function HomeView({
 
   const hasValidKey = keys.length > 0 && models.length > 0;
   const activeModel = useMemo(
-    () => models.find((m) => `${m.providerKeyId}::${m.id}` === selectedModelKey) ?? models[0] ?? null,
+    () =>
+      models.find((m) => `${m.providerKeyId}::${m.id}` === selectedModelKey) ??
+      models.find((m) => m.id === 'claude-opus-5-6') ??
+      models[0] ??
+      null,
     [models, selectedModelKey]
   );
   const canAttachImage = hasValidKey && activeModel?.vision === 'yes';
@@ -331,8 +339,8 @@ export function HomeView({
                 </p>
               </div>
 
-              {/* Hero Prompt Composer — Solid #13151C with Maroon Focus Frame */}
-              <div className="rounded-[var(--radius-lg)] border border-[var(--accent-border)] bg-[var(--surface)] shadow-[var(--shadow-md)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/35 transition-colors flex flex-col">
+              {/* Hero Prompt Composer — Solid #13151C with Crimson Top Hairline */}
+              <div className="rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] carmen-card-hairline shadow-[var(--shadow-float)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/35 transition-colors flex flex-col">
                 <label htmlFor="home-prompt" className="sr-only">
                   {t.heroTitle}
                 </label>
@@ -411,7 +419,7 @@ export function HomeView({
                       aria-label={t.attachImage}
                       className="h-9 w-9 sm:h-8 sm:w-8 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
                     >
-                      <ImagePlus className="w-4 h-4" strokeWidth={1.6} />
+                      <Paperclip className="w-4 h-4" strokeWidth={1.6} />
                     </button>
                   </div>
 
@@ -424,12 +432,12 @@ export function HomeView({
                       disabled={!hasValidKey || !prompt.trim() || submitting}
                       onClick={() => void handleSubmit()}
                       title={isMac ? t.shortcutHintMac : t.shortcutHintOther}
-                      className="h-9 sm:h-8 w-full sm:w-auto px-4 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer shrink-0"
+                      className="h-9 sm:h-8 w-full sm:w-auto px-4 rounded-[8px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer shrink-0"
                     >
                       {submitting ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.7} />
                       ) : (
-                        <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.8} />
+                        <Send className="w-3.5 h-3.5" strokeWidth={1.8} />
                       )}
                       <span>{t.send}</span>
                     </button>
@@ -437,26 +445,30 @@ export function HomeView({
                 </div>
               </div>
 
-              {/* 3 Centered Prompt Suggestion Chips */}
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {PROMPT_SUGGESTIONS[locale].map((chip) => (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    disabled={!hasValidKey || submitting}
-                    onClick={() => {
-                      if (!hasValidKey || submitting) return;
-                      if (prompt.trim() && prompt.trim() !== chip.prompt.trim()) {
-                        setPendingChip(chip);
-                      } else {
-                        applySuggestion(chip);
-                      }
-                    }}
-                    className="min-h-[32px] px-3.5 py-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent-border)] hover:bg-[var(--surface-2)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer text-center"
-                  >
-                    {chip.label}
-                  </button>
-                ))}
+              {/* 3 Centered Quick-Start Suggestion Chips */}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                {PROMPT_SUGGESTIONS[locale].map((chip, idx) => {
+                  const ChipIcon = idx === 0 ? Store : idx === 1 ? BarChart3 : FileText;
+                  return (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      disabled={!hasValidKey || submitting}
+                      onClick={() => {
+                        if (!hasValidKey || submitting) return;
+                        if (prompt.trim() && prompt.trim() !== chip.prompt.trim()) {
+                          setPendingChip(chip);
+                        } else {
+                          applySuggestion(chip);
+                        }
+                      }}
+                      className="min-h-[34px] px-3.5 py-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent-border)] hover:bg-[var(--surface-2)] text-[12.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer inline-flex items-center gap-1.5 shadow-[var(--shadow-xs)]"
+                    >
+                      <ChipIcon className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} aria-hidden="true" />
+                      <span>{chip.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {error && (
@@ -498,18 +510,19 @@ export function HomeView({
             {/* Primary 2-Column Lower Grid: Proyek Terakhir + Status Studio & Aktivitas */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {/* Left Card: Proyek Terakhir */}
-              <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col">
+              <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-sm)] flex flex-col">
                 <div className="flex items-center justify-between gap-2 mb-4">
                   <div className="flex items-center gap-2 min-w-0">
+                    <FolderOpen className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.7} aria-hidden="true" />
                     <h2 className="text-[15px] font-semibold text-[var(--text)] truncate">{t.recentProjects}</h2>
-                    <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2 py-0.5 text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
-                      {activeProjects.length}
+                    <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-0.5 text-[11px] font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap shrink-0">
+                      {activeProjects.length} {locale === 'id' ? 'Proyek' : activeProjects.length === 1 ? 'Project' : 'Projects'}
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={onOpenProjects}
-                    className="h-8 px-2.5 rounded-[var(--radius-sm)] text-[12px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                    className="h-8 px-2.5 rounded-[var(--radius-sm)] text-[12px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer shrink-0"
                   >
                     {t.viewAll}
                   </button>
@@ -540,11 +553,11 @@ export function HomeView({
                     </button>
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--border)] rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)]/40">
+                  <div className="divide-y divide-[var(--border)] flex-1">
                     {recentProjects.map((proj) => (
                       <div
                         key={proj.id}
-                        className="px-3.5 py-3 flex items-center justify-between gap-3 hover:bg-[var(--surface-2)] transition-colors"
+                        className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
                           <button
@@ -555,10 +568,11 @@ export function HomeView({
                             <span className="truncate">{proj.name}</span>
                           </button>
                           <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
-                            <span className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-[10.5px]">
-                              <Globe className="w-3 h-3" strokeWidth={1.6} />
-                              <span className="truncate max-w-[160px]">{proj.stack || t.web}</span>
+                            <span className="inline-flex items-center gap-1 truncate max-w-[220px]">
+                              <Globe className="w-3 h-3 shrink-0" strokeWidth={1.6} />
+                              <span className="truncate">{proj.stack || t.web}</span>
                             </span>
+                            <span aria-hidden="true">·</span>
                             <span className="font-mono tabular-nums">
                               {proj.fileCount} {t.colFile.toLowerCase()}
                             </span>
@@ -567,7 +581,7 @@ export function HomeView({
                         <button
                           type="button"
                           onClick={() => onOpenProject(proj.id)}
-                          className="h-8 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--accent-border)] text-[12px] font-medium text-[var(--text)] shrink-0 cursor-pointer"
+                          className="h-8 px-3.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--accent-border)] text-[12px] font-medium text-[var(--text)] shrink-0 cursor-pointer"
                         >
                           {t.open}
                         </button>
@@ -578,43 +592,44 @@ export function HomeView({
               </section>
 
               {/* Right Card: Status Studio & Aktivitas (strictly real API state, zero skill counts) */}
-              <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-5 flex flex-col gap-4">
+              <section className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-sm)] flex flex-col gap-4">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-[15px] font-semibold text-[var(--text)] flex items-center gap-2 min-w-0">
-                    <Activity className="w-4 h-4 text-[var(--accent-text)] shrink-0" strokeWidth={1.7} />
+                    <Zap className="w-4 h-4 text-[var(--accent-text)] shrink-0" strokeWidth={1.7} aria-hidden="true" />
                     <span className="truncate">{t.homeStudioStatusTitle}</span>
                   </h2>
-                  <span className="inline-flex items-center rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-mono font-medium text-[var(--accent-text)] whitespace-nowrap shrink-0">
-                    {runtimeLabel}
-                  </span>
                 </div>
 
-                {/* 3 Real Summary Tiles (no built-in skill numbers leaked) */}
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
-                    <div className="text-[18px] font-semibold font-mono tabular-nums text-[var(--text)]">
-                      {keys.length}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                      {t.homeConnectedProviders}
-                    </div>
-                  </div>
-                  <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
-                    <div className="text-[18px] font-semibold font-mono tabular-nums text-[var(--text)]">
-                      {models.length}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                      {t.homeAvailableModels}
-                    </div>
-                  </div>
-                  <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
-                    <div className="text-[18px] font-semibold font-mono tabular-nums text-[var(--text)]">
-                      {activeProjects.length}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                      {t.homeActiveProjects}
-                    </div>
-                  </div>
+                {/* Real Status Pill Bar (zero fake counts, zero skill numbers leaked) */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
+                      hasValidKey
+                        ? 'border-[var(--success)]/35 bg-[var(--success-soft)] text-[var(--success-text)]'
+                        : 'border-[var(--warning)]/35 bg-[var(--warning-soft)] text-[var(--warning-text)]'
+                    }`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${hasValidKey ? 'bg-[var(--success)]' : 'bg-[var(--warning)]'}`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {hasValidKey
+                        ? locale === 'id'
+                          ? `${keys.length} Provider Aktif`
+                          : `${keys.length} Active Provider`
+                        : t.noProviderCompact}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--success)]/30 bg-[var(--success-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--success-text)] whitespace-nowrap">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--success)]" aria-hidden="true" />
+                    <span>{runtimeLabel}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] px-2.5 py-1 text-[11px] font-mono tabular-nums text-[var(--text-muted)] whitespace-nowrap">
+                    <span>
+                      {models.length} {t.homeAvailableModels}
+                    </span>
+                  </span>
                 </div>
 
                 {/* Real Recent Activity Feed */}

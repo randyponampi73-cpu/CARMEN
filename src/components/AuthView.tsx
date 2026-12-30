@@ -10,9 +10,12 @@ import {
   Globe,
   KeyRound,
   Loader2,
+  Lock,
   LogOut,
+  Mail,
   ShieldCheck,
-  Terminal,
+  Sparkles,
+  User,
 } from 'lucide-react';
 import { useId, useState } from 'react';
 import {
@@ -265,54 +268,27 @@ export function AuthView({
   return (
     <div className="min-h-dvh w-full carmen-canvas-bg text-[var(--text)] flex flex-col pt-safe pb-safe">
       {/* Top header with brand mark & language switch */}
-      <header className="w-full max-w-[1080px] mx-auto px-4 sm:px-6 pt-5 flex items-center justify-between gap-3">
-        <div className="flex items-center">
-          <CarmenLogo size="md" />
+      <header className="w-full border-b border-[var(--border)] bg-[var(--bg)] shrink-0">
+        <div className="h-14 max-w-[1280px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center">
+            <CarmenLogo size="md" />
+          </div>
+          <button
+            type="button"
+            onClick={onToggleLocale}
+            aria-label={t.switchLangLabel}
+            className="h-9 sm:h-8 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] text-[12px] font-mono font-medium text-[var(--text)] flex items-center gap-1.5 cursor-pointer"
+          >
+            <Globe className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+            <span>{locale.toUpperCase()}</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onToggleLocale}
-          aria-label={t.switchLangLabel}
-          className="h-9 sm:h-8 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] text-[12px] font-mono font-medium text-[var(--text)] flex items-center gap-1.5 cursor-pointer"
-        >
-          <Globe className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
-          <span>{locale.toUpperCase()}</span>
-        </button>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-8">
-        <div className="w-full max-w-[1040px] grid grid-cols-1 lg:grid-cols-[minmax(0,430px)_minmax(0,1fr)] gap-8 lg:gap-12 items-center">
-          {/* Left column: Solid Obsidian Auth Card */}
-          <div className="w-full max-w-[430px] mx-auto lg:mx-0 rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-6 sm:p-7 shadow-[var(--shadow-md)]">
-            {effectiveMode !== 'forgot' && (
-              <div
-                role="tablist"
-                aria-label={t.authModeTabsAria}
-                className={`grid ${emailEnabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 p-1 rounded-[var(--radius-md)] bg-[var(--bg)] border border-[var(--border)] mb-6`}
-              >
-                {availableTabs.map((item, idx) => (
-                  <button
-                    key={item.id}
-                    id={`${tabBaseId}-tab-${item.id}`}
-                    role="tab"
-                    type="button"
-                    aria-selected={effectiveMode === item.id}
-                    aria-controls={`${tabBaseId}-panel`}
-                    tabIndex={effectiveMode === item.id ? 0 : -1}
-                    onClick={() => switchAuthMode(item.id)}
-                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                    className={`h-9 sm:h-8 rounded-[var(--radius-sm)] text-[12.5px] font-medium cursor-pointer border ${
-                      effectiveMode === item.id
-                        ? 'bg-[var(--surface-2)] text-[var(--text)] border-[var(--border-strong)]'
-                        : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
+      <main className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-10 sm:py-12">
+        {/* Single Centered Solid Obsidian Auth Card */}
+        <div className="w-full max-w-[420px] rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] carmen-card-hairline p-6 sm:p-7 shadow-[var(--shadow-float)]">
+          <div className="text-center mb-5">
             <h1 className="text-[22px] font-semibold tracking-tight leading-tight text-[var(--text)] mb-1.5">
               {effectiveMode === 'login'
                 ? t.authLoginTitle
@@ -324,61 +300,100 @@ export function AuthView({
                       : 'Reset Password'
                     : t.authMagicTitle}
             </h1>
-            <p className="text-[13px] text-[var(--text-muted)] mb-5">
+            <p className="text-[13px] text-[var(--text-muted)]">
               {effectiveMode === 'forgot'
                 ? locale === 'id'
                   ? 'Masukkan email akun Anda untuk menerima token reset sekali pakai.'
                   : 'Enter your account email to receive a one-time password reset token.'
                 : t.authSubtitle}
             </p>
+          </div>
 
+          {effectiveMode !== 'forgot' && (
             <div
-              id={`${tabBaseId}-panel`}
-              role={effectiveMode === 'forgot' ? undefined : 'tabpanel'}
-              aria-labelledby={effectiveMode === 'forgot' ? undefined : `${tabBaseId}-tab-${effectiveMode}`}
+              role="tablist"
+              aria-label={t.authModeTabsAria}
+              className={`grid ${emailEnabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1 p-1 rounded-[8px] bg-[var(--bg)] border border-[var(--border)] mb-5`}
             >
-              {error && (
-                <div
-                  role="alert"
-                  className="mb-4 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--error)] bg-[var(--error-soft)] px-3 py-2.5 text-[13px] text-[var(--error-text)]"
+              {availableTabs.map((item, idx) => (
+                <button
+                  key={item.id}
+                  id={`${tabBaseId}-tab-${item.id}`}
+                  role="tab"
+                  type="button"
+                  aria-selected={effectiveMode === item.id}
+                  aria-controls={`${tabBaseId}-panel`}
+                  tabIndex={effectiveMode === item.id ? 0 : -1}
+                  onClick={() => switchAuthMode(item.id)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className={`h-9 sm:h-8 rounded-[var(--radius-sm)] text-[12.5px] font-medium cursor-pointer border ${
+                    effectiveMode === item.id
+                      ? 'bg-[var(--surface-2)] text-[var(--text)] border-[var(--border-strong)]'
+                      : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
                 >
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div>{error}</div>
-                    {registeredEmailConflict && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          switchAuthMode('login', t.authRegisteredLoginHint);
-                          requestAnimationFrame(() => {
-                            document.getElementById('auth-password')?.focus();
-                          });
-                        }}
-                        className="inline-flex items-center text-[12px] font-semibold underline text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
-                      >
-                        {t.authSwitchToLoginWithEmail}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
 
-              {magicNotice && (
-                <div
-                  role="status"
-                  className="mb-4 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--success)] bg-[var(--success-soft)] px-3 py-2.5 text-[13px] text-[var(--success-text)]"
-                >
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
-                  <span>{magicNotice}</span>
+          <div
+            id={`${tabBaseId}-panel`}
+            role={effectiveMode === 'forgot' ? undefined : 'tabpanel'}
+            aria-labelledby={effectiveMode === 'forgot' ? undefined : `${tabBaseId}-tab-${effectiveMode}`}
+          >
+            {error && (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--error)] bg-[var(--error-soft)] px-3 py-2.5 text-[13px] text-[var(--error-text)]"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div>{error}</div>
+                  {registeredEmailConflict && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        switchAuthMode('login', t.authRegisteredLoginHint);
+                        requestAnimationFrame(() => {
+                          document.getElementById('auth-password')?.focus();
+                        });
+                      }}
+                      className="inline-flex items-center text-[12px] font-semibold underline text-[var(--text)] hover:text-[var(--accent-text)] cursor-pointer"
+                    >
+                      {t.authSwitchToLoginWithEmail}
+                    </button>
+                  )}
                 </div>
-              )}
+              </div>
+            )}
 
-              <form onSubmit={handleSubmit} className="space-y-3.5">
-                {effectiveMode === 'register' && (
-                  <div>
-                    <label htmlFor="auth-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
-                      {t.authNameLabel}
-                    </label>
+            {magicNotice && (
+              <div
+                role="status"
+                className="mb-4 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--success)] bg-[var(--success-soft)] px-3 py-2.5 text-[13px] text-[var(--success-text)]"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
+                <span>{magicNotice}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-3.5">
+              {effectiveMode === 'register' && (
+                <div>
+                  <label
+                    htmlFor="auth-name"
+                    className="block text-[11px] font-semibold tracking-[0.06em] uppercase text-[var(--text-muted)] mb-1.5"
+                  >
+                    {t.authNameLabel}
+                  </label>
+                  <div className="relative">
+                    <User
+                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      strokeWidth={1.6}
+                      aria-hidden="true"
+                    />
                     <input
                       id="auth-name"
                       name="name"
@@ -388,22 +403,34 @@ export function AuthView({
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder={t.authNamePlaceholder}
-                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] pl-9 pr-3 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
                     />
                   </div>
-                )}
+                </div>
+              )}
 
-                {(effectiveMode !== 'forgot' || resetStep === 'request') && (
-                  <div>
-                    <label htmlFor="auth-email" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
-                      {t.authEmailLabel}
-                    </label>
+              {(effectiveMode !== 'forgot' || resetStep === 'request') && (
+                <div>
+                  <label
+                    htmlFor="auth-email"
+                    className="block text-[11px] font-semibold tracking-[0.06em] uppercase text-[var(--text-muted)] mb-1.5"
+                  >
+                    {t.authEmailLabel}
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      strokeWidth={1.6}
+                      aria-hidden="true"
+                    />
                     <input
                       id="auth-email"
                       name="email"
                       type="email"
                       required
                       autoComplete="username"
+                      autoCorrect="off"
+                      autoCapitalize="none"
                       spellCheck={false}
                       enterKeyHint={effectiveMode === 'magic' || effectiveMode === 'forgot' ? 'done' : 'next'}
                       value={email}
@@ -412,47 +439,63 @@ export function AuthView({
                         if (registeredEmailConflict) setRegisteredEmailConflict(false);
                       }}
                       placeholder={t.authEmailPlaceholder}
-                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] pl-9 pr-3 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
                     />
                   </div>
-                )}
+                </div>
+              )}
 
-                {effectiveMode === 'forgot' && resetStep === 'confirm' && (
-                  <>
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label htmlFor="auth-reset-token" className="block text-[12px] font-medium text-[var(--text-muted)]">
-                          {locale === 'id' ? 'Token Reset Kata Sandi' : 'Password Reset Token'}
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setResetStep('request');
-                            setResetToken('');
-                            setMagicNotice(null);
-                            setError(null);
-                          }}
-                          className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
-                        >
-                          {locale === 'id' ? 'Kirim ulang token' : 'Request new token'}
-                        </button>
-                      </div>
-                      <input
-                        id="auth-reset-token"
-                        type="text"
-                        required
-                        autoComplete="one-time-code"
-                        enterKeyHint="next"
-                        value={resetToken}
-                        onChange={(e) => setResetToken(e.target.value)}
-                        placeholder={locale === 'id' ? 'Tempel token dari email' : 'Paste token from email'}
-                        className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="auth-reset-password" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
-                        {locale === 'id' ? 'Kata Sandi Baru (min. 8 karakter)' : 'New Password (min. 8 characters)'}
+              {effectiveMode === 'forgot' && resetStep === 'confirm' && (
+                <>
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label
+                        htmlFor="auth-reset-token"
+                        className="block text-[11px] font-semibold tracking-[0.06em] uppercase text-[var(--text-muted)]"
+                      >
+                        {locale === 'id' ? 'Token Reset Kata Sandi' : 'Password Reset Token'}
                       </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetStep('request');
+                          setResetToken('');
+                          setMagicNotice(null);
+                          setError(null);
+                        }}
+                        className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
+                      >
+                        {locale === 'id' ? 'Kirim ulang token' : 'Request new token'}
+                      </button>
+                    </div>
+                    <input
+                      id="auth-reset-token"
+                      type="text"
+                      required
+                      autoComplete="one-time-code"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      enterKeyHint="next"
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                      placeholder={locale === 'id' ? 'Tempel token dari email' : 'Paste token from email'}
+                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="auth-reset-password"
+                      className="block text-[11px] font-semibold tracking-[0.06em] uppercase text-[var(--text-muted)] mb-1.5"
+                    >
+                      {locale === 'id' ? 'Kata Sandi Baru (min. 8 karakter)' : 'New Password (min. 8 characters)'}
+                    </label>
+                    <div className="relative">
+                      <Lock
+                        className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                        strokeWidth={1.6}
+                        aria-hidden="true"
+                      />
                       <input
                         id="auth-reset-password"
                         type="password"
@@ -464,232 +507,203 @@ export function AuthView({
                         value={resetNewPassword}
                         onChange={(e) => setResetNewPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                        className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] pl-9 pr-3 text-[16px] sm:text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
                       />
                     </div>
-                  </>
-                )}
-
-                {effectiveMode === 'magic' && magicAwaitingCode && (
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label htmlFor="auth-magic-token" className="block text-[12px] font-medium text-[var(--text-muted)]">
-                        {t.authMagicTokenLabel}
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMagicAwaitingCode(false);
-                          setMagicToken('');
-                          setMagicNotice(null);
-                          setError(null);
-                        }}
-                        className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
-                      >
-                        {locale === 'id' ? 'Ganti email / kirim ulang' : 'Change email / resend'}
-                      </button>
-                    </div>
-                    <input
-                      id="auth-magic-token"
-                      type="text"
-                      required
-                      autoComplete="one-time-code"
-                      enterKeyHint="done"
-                      value={magicToken}
-                      onChange={(e) => setMagicToken(e.target.value)}
-                      placeholder={t.authMagicTokenPlaceholder}
-                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
-                    />
                   </div>
-                )}
+                </>
+              )}
 
-                {effectiveMode !== 'magic' && effectiveMode !== 'forgot' && (
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label htmlFor="auth-password" className="block text-[12px] font-medium text-[var(--text-muted)]">
-                        {t.authPasswordLabel}
-                      </label>
-                      {effectiveMode === 'login' && passwordResetEmailEnabled && (
-                        <button
-                          type="button"
-                          onClick={() => switchAuthMode('forgot')}
-                          className="text-[11.5px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
-                        >
-                          {locale === 'id' ? 'Lupa kata sandi?' : 'Forgot password?'}
-                        </button>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <input
-                        id="auth-password"
-                        name="password"
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        minLength={effectiveMode === 'register' ? 8 : 1}
-                        maxLength={256}
-                        autoComplete={effectiveMode === 'register' ? 'new-password' : 'current-password'}
-                        enterKeyHint="done"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••"
-                        className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] pl-3 pr-10 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? t.authHidePassword : t.authShowPassword}
-                        aria-pressed={showPassword}
-                        className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="w-4 h-4" strokeWidth={1.6} />
-                        ) : (
-                          <Eye className="w-4 h-4" strokeWidth={1.6} />
-                        )}
-                      </button>
-                    </div>
-                    {effectiveMode === 'login' && !passwordResetEmailEnabled && (
-                      <p className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">
-                        {locale === 'id'
-                          ? 'Lupa kata sandi? Hubungi administrator untuk mengatur ulang kata sandi akun Anda.'
-                          : 'Forgot your password? Contact your administrator to reset your account password.'}
-                      </p>
-                    )}
+              {effectiveMode === 'magic' && magicAwaitingCode && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="auth-magic-token"
+                      className="block text-[11px] font-semibold tracking-[0.06em] uppercase text-[var(--text-muted)]"
+                    >
+                      {t.authMagicTokenLabel}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMagicAwaitingCode(false);
+                        setMagicToken('');
+                        setMagicNotice(null);
+                        setError(null);
+                      }}
+                      className="text-[11px] text-[var(--accent-text)] hover:underline cursor-pointer"
+                    >
+                      {locale === 'id' ? 'Ganti email / kirim ulang' : 'Change email / resend'}
+                    </button>
                   </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="w-full h-11 sm:h-10 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer mt-1"
-                >
-                  {loading && <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.8} />}
-                  <span>
-                    {effectiveMode === 'login'
-                      ? t.authSubmitLogin
-                      : effectiveMode === 'register'
-                        ? t.authSubmitRegister
-                        : effectiveMode === 'forgot'
-                          ? resetStep === 'request'
-                            ? locale === 'id'
-                              ? 'Kirim Token Reset'
-                              : 'Send Reset Token'
-                            : locale === 'id'
-                              ? 'Simpan Kata Sandi Baru'
-                              : 'Save New Password'
-                          : magicAwaitingCode
-                            ? t.authVerifyToken
-                            : t.authSendMagicLink}
-                  </span>
-                </button>
-              </form>
-
-              {effectiveMode === 'forgot' ? (
-                <div className="mt-4 text-center text-[12.5px] text-[var(--text-muted)]">
-                  <button
-                    type="button"
-                    onClick={() => switchAuthMode('login')}
-                    className="font-semibold text-[var(--text)] hover:text-[var(--accent-text)] underline cursor-pointer"
-                  >
-                    {locale === 'id' ? 'Kembali ke halaman Masuk' : 'Back to Sign In'}
-                  </button>
-                </div>
-              ) : effectiveMode !== 'magic' ? (
-                <div className="mt-4 text-center text-[12.5px] text-[var(--text-muted)]">
-                  <span>{effectiveMode === 'register' ? t.authPromptHaveAccount : t.authPromptNeedAccount} </span>
-                  <button
-                    type="button"
-                    onClick={() => switchAuthMode(effectiveMode === 'register' ? 'login' : 'register')}
-                    className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
-                  >
-                    {effectiveMode === 'register' ? t.authTabLogin : t.authTabRegister}
-                  </button>
-                </div>
-              ) : null}
-
-              {demoEnabled && (
-                <div className="mt-5 pt-4 border-t border-[var(--border)]">
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => void handleDemoLogin()}
-                    className="w-full h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 cursor-pointer"
-                  >
-                    {t.authDemoButton}
-                  </button>
-                  <p className="mt-2 text-[12px] text-[var(--text-muted)]">{t.authDemoDesc}</p>
+                  <input
+                    id="auth-magic-token"
+                    type="text"
+                    required
+                    autoComplete="one-time-code"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="done"
+                    value={magicToken}
+                    onChange={(e) => setMagicToken(e.target.value)}
+                    placeholder={t.authMagicTokenPlaceholder}
+                    className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-3 text-[16px] sm:text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                  />
                 </div>
               )}
-            </div>
-          </div>
 
-          {/* Right column: Solid Obsidian Carmen Platform Overview Card */}
-          <aside className="hidden lg:block rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-7 space-y-6">
-            <div className="space-y-3">
-              <h2 className="text-[24px] font-semibold tracking-tight leading-snug text-[var(--text)]">
-                {t.authShowcaseTitle}
-              </h2>
-              <p className="text-[13.5px] leading-relaxed text-[var(--text-muted)]">
-                {t.authShowcaseSubtitle}
-              </p>
-            </div>
-
-            <div className="grid gap-3">
-              <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3.5 flex items-start gap-3">
-                <div className="h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
-                  <Database className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.7} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[13px] font-semibold text-[var(--text)]">{t.authFeatureDbTitle}</div>
-                  <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">{t.authFeatureDbDesc}</p>
-                </div>
-              </div>
-
-              <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3.5 flex items-start gap-3">
-                <div className="h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.7} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[13px] font-semibold text-[var(--text)]">{t.authFeatureSandboxTitle}</div>
-                  <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">{t.authFeatureSandboxDesc}</p>
-                </div>
-              </div>
-
-              <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface-2)] p-3.5 flex items-start gap-3">
-                <div className="h-8 w-8 rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] flex items-center justify-center shrink-0">
-                  <KeyRound className="w-4 h-4 text-[var(--accent-text)]" strokeWidth={1.7} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[13px] font-semibold text-[var(--text)]">{t.authFeatureByokTitle}</div>
-                  <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">{t.authFeatureByokDesc}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Clean static architectural diagram */}
-            <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] p-4">
-              <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-center gap-2 text-center">
-                <div className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-2.5">
-                  <div className="text-[11.5px] font-semibold text-[var(--text)]">React + Node</div>
-                  <div className="text-[10.5px] font-mono text-[var(--text-muted)] mt-0.5">Full-stack App</div>
-                </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.8} />
-                <div className="rounded-[var(--radius-sm)] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-2.5">
-                  <div className="text-[11.5px] font-semibold text-[var(--text)]">PostgreSQL 16</div>
-                  <div className="text-[10.5px] font-mono text-[var(--accent-text)] mt-0.5">Tenant Schema</div>
-                </div>
-                <ArrowRight className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.8} />
-                <div className="rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-2.5">
-                  <div className="text-[11.5px] font-semibold text-[var(--text)] flex items-center justify-center gap-1">
-                    <Terminal className="w-3 h-3 text-[var(--text-muted)]" strokeWidth={1.6} />
-                    <span>Sandbox</span>
+              {effectiveMode !== 'magic' && effectiveMode !== 'forgot' && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="auth-password"
+                      className="block text-[11px] font-semibold tracking-[0.06em] uppercase text-[var(--text-muted)]"
+                    >
+                      {t.authPasswordLabel}
+                    </label>
+                    {effectiveMode === 'login' && passwordResetEmailEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => switchAuthMode('forgot')}
+                        className="text-[11.5px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                      >
+                        {locale === 'id' ? 'Lupa kata sandi?' : 'Forgot password?'}
+                      </button>
+                    )}
                   </div>
-                  <div className="text-[10.5px] font-mono text-[var(--text-muted)] mt-0.5">Live Preview</div>
+                  <div className="relative">
+                    <Lock
+                      className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      strokeWidth={1.6}
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="auth-password"
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={effectiveMode === 'register' ? 8 : 1}
+                      maxLength={256}
+                      autoComplete={effectiveMode === 'register' ? 'new-password' : 'current-password'}
+                      enterKeyHint="done"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full h-11 sm:h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] pl-9 pr-10 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? t.authHidePassword : t.authShowPassword}
+                      aria-pressed={showPassword}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" strokeWidth={1.6} />
+                      ) : (
+                        <Eye className="w-4 h-4" strokeWidth={1.6} />
+                      )}
+                    </button>
+                  </div>
+                  {effectiveMode === 'login' && !passwordResetEmailEnabled && (
+                    <p className="mt-1.5 text-[11.5px] text-[var(--text-muted)]">
+                      {locale === 'id'
+                        ? 'Lupa kata sandi? Hubungi administrator untuk mengatur ulang kata sandi akun Anda.'
+                        : 'Forgot your password? Contact your administrator to reset your account password.'}
+                    </p>
+                  )}
                 </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full h-11 sm:h-10 rounded-[8px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer mt-2"
+              >
+                {loading && <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.8} />}
+                <span>
+                  {effectiveMode === 'login'
+                    ? t.authSubmitLogin
+                    : effectiveMode === 'register'
+                      ? t.authSubmitRegister
+                      : effectiveMode === 'forgot'
+                        ? resetStep === 'request'
+                          ? locale === 'id'
+                            ? 'Kirim Token Reset'
+                            : 'Send Reset Token'
+                          : locale === 'id'
+                            ? 'Simpan Kata Sandi Baru'
+                            : 'Save New Password'
+                        : magicAwaitingCode
+                          ? t.authVerifyToken
+                          : t.authSendMagicLink}
+                </span>
+                {!loading && <ArrowRight className="w-4 h-4" strokeWidth={1.8} aria-hidden="true" />}
+              </button>
+            </form>
+
+            {effectiveMode === 'forgot' ? (
+              <div className="mt-4 text-center text-[12.5px] text-[var(--text-muted)]">
+                <button
+                  type="button"
+                  onClick={() => switchAuthMode('login')}
+                  className="font-semibold text-[var(--text)] hover:text-[var(--accent-text)] underline cursor-pointer"
+                >
+                  {locale === 'id' ? 'Kembali ke halaman Masuk' : 'Back to Sign In'}
+                </button>
               </div>
-            </div>
-          </aside>
+            ) : effectiveMode !== 'magic' ? (
+              <div className="mt-4 text-center text-[12.5px] text-[var(--text-muted)]">
+                <span>{effectiveMode === 'register' ? t.authPromptHaveAccount : t.authPromptNeedAccount} </span>
+                <button
+                  type="button"
+                  onClick={() => switchAuthMode(effectiveMode === 'register' ? 'login' : 'register')}
+                  className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                >
+                  {effectiveMode === 'register' ? t.authTabLogin : t.authTabRegister}
+                </button>
+              </div>
+            ) : null}
+
+            {demoEnabled && (
+              <div className="mt-5 pt-4 border-t border-[var(--border)]">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void handleDemoLogin()}
+                  className="w-full h-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--surface-2)] hover:border-[var(--text-muted)] text-[13px] font-medium text-[var(--text)] disabled:opacity-50 cursor-pointer"
+                >
+                  {t.authDemoButton}
+                </button>
+                <p className="mt-2 text-[12px] text-[var(--text-muted)] text-center">{t.authDemoDesc}</p>
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* 4 Identical Trust Pills beneath centered card */}
+        <ul
+          aria-label={locale === 'id' ? 'Jaminan platform Carmen' : 'Carmen platform guarantees'}
+          className="mt-6 flex flex-wrap items-center justify-center gap-2 max-w-[760px]"
+        >
+          <li className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+            <Database className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            <span>{locale === 'id' ? 'PostgreSQL 16 Terisolasi' : 'Isolated PostgreSQL 16'}</span>
+          </li>
+          <li className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+            <ShieldCheck className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            <span>OS Sandbox</span>
+          </li>
+          <li className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+            <KeyRound className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            <span>BYOK AES-256-GCM</span>
+          </li>
+          <li className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--text-muted)]">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            <span>12+ Provider &amp; Ollama</span>
+          </li>
+        </ul>
       </main>
     </div>
   );
@@ -964,16 +978,16 @@ export function OnboardingConnectView({
   return (
     <div className="min-h-dvh w-full carmen-canvas-bg text-[var(--text)] flex flex-col pt-safe pb-safe">
       {/* Uniform onboarding top bar */}
-      <header className="h-14 border-b border-[var(--border)] bg-[var(--surface)] shrink-0">
-        <div className="h-full max-w-[1040px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
+      <header className="h-14 border-b border-[var(--border)] bg-[var(--bg)] shrink-0">
+        <div className="h-full max-w-[1280px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center">
             <CarmenLogo size="sm" />
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={onSkip}
-              className="h-9 sm:h-8 px-2.5 rounded-[var(--radius-sm)] text-[13px] font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
+              className="h-9 sm:h-8 px-3 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] text-[12.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <span>{t.onboardingSkip}</span>
               <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.7} />
@@ -982,7 +996,7 @@ export function OnboardingConnectView({
               type="button"
               onClick={() => void onLogout()}
               aria-label={t.logout}
-              className="h-9 sm:h-8 px-2 rounded-[var(--radius-sm)] text-[13px] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
+              className="h-9 sm:h-8 px-2 rounded-[var(--radius-sm)] text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" strokeWidth={1.6} />
               <span className="hidden sm:inline">{t.logout}</span>
@@ -1006,7 +1020,7 @@ export function OnboardingConnectView({
         <div
           role="radiogroup"
           aria-label={t.onboardingProviderLabel}
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 mb-5"
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 mb-6"
         >
           {ONBOARDING_PROVIDERS.map((tile) => {
             const active = tile.optionId === activeTile.optionId;
@@ -1017,7 +1031,7 @@ export function OnboardingConnectView({
                 role="radio"
                 aria-checked={active}
                 onClick={() => handleSelectTile(tile)}
-                className={`relative min-h-[60px] px-3.5 py-3 rounded-[var(--radius-md)] border text-left transition-colors flex items-center gap-3 cursor-pointer ${
+                className={`relative min-h-[64px] px-3.5 py-3 rounded-[10px] border text-left transition-colors flex items-center gap-3 cursor-pointer ${
                   active
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                     : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)]'
@@ -1027,13 +1041,13 @@ export function OnboardingConnectView({
                   src={tile.logo}
                   alt=""
                   aria-hidden="true"
-                  className={`w-[22px] h-[22px] object-contain shrink-0 bg-transparent ${tile.monochrome ? 'dark:invert' : ''}`}
+                  className={`w-6 h-6 object-contain shrink-0 bg-transparent ${tile.monochrome ? 'dark:invert' : ''}`}
                 />
-                <div className="min-w-0 flex-1 pr-4">
+                <div className="min-w-0 flex-1 pr-4 space-y-1">
                   <div className="text-[13px] font-semibold text-[var(--text)] truncate leading-snug">{tile.name}</div>
-                  <div className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5 truncate">
+                  <span className="inline-flex items-center rounded-[4px] border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--text-muted)] leading-none">
                     {categoryLabel(tile.category)}
-                  </div>
+                  </span>
                 </div>
                 {active && (
                   <span
@@ -1051,7 +1065,7 @@ export function OnboardingConnectView({
         {/* Solid #13151C Configuration Panel */}
         <form
           onSubmit={handleSave}
-          className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] p-5 sm:p-6 space-y-4 shadow-[var(--shadow-sm)]"
+          className="max-w-[560px] mx-auto rounded-[12px] border border-[var(--border-strong)] bg-[var(--surface)] carmen-card-hairline p-5 sm:p-6 space-y-4 shadow-[var(--shadow-float)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1155,7 +1169,10 @@ export function OnboardingConnectView({
 
           <div className={showsTierSelect ? 'grid grid-cols-1 sm:grid-cols-[1fr_200px] gap-4' : ''}>
             <div>
-              <label htmlFor="onboarding-api-key" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1.5">
+              <label
+                htmlFor="onboarding-api-key"
+                className="block text-[11px] font-semibold tracking-[0.06em] uppercase text-[var(--text-muted)] mb-1.5"
+              >
                 {isLocal ? t.localApiKeyOptionalLabel : t.onboardingApiKeyLabel}
               </label>
               <div className="relative">
@@ -1164,6 +1181,8 @@ export function OnboardingConnectView({
                   type={showKey ? 'text' : 'password'}
                   required={!isLocal}
                   autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
                   spellCheck={false}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
@@ -1241,12 +1260,9 @@ export function OnboardingConnectView({
               disabled={(!apiKey.trim() && !isLocal) || saving}
               className="h-10 px-5 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13.5px] font-semibold disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
             >
-              {saving ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.8} />
-              ) : (
-                <ArrowRight className="w-4 h-4" strokeWidth={1.8} />
-              )}
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.8} />}
               <span>{t.onboardingSaveContinue}</span>
+              {!saving && <ArrowRight className="w-4 h-4" strokeWidth={1.8} />}
             </button>
           </div>
         </form>
