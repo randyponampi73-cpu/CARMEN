@@ -1,7 +1,6 @@
 import {
   AlertCircle,
   ArrowLeft,
-  CheckCircle2,
   ChevronDown,
   Circle,
   Cpu,
@@ -19,7 +18,7 @@ import {
 import type { MutableRefObject, RefObject } from 'react';
 import { COPY, formatDateTime } from '../../i18n';
 import type { Locale, ProjectVersion } from '../../types';
-import { CarmenBrandMark } from '../AppHeader';
+import { CarmenLogo } from '../CarmenLogo';
 
 export type WorkspaceModalKind = 'none' | 'env' | 'rules' | 'deploy' | 'git' | 'workflow' | 'mcp';
 
@@ -90,8 +89,8 @@ export function WorkspaceHeader({
   const effectiveNetworkEnabled = !freeSandboxOfflineOnly && freeSandboxNetworkEnabled;
 
   return (
-    <header className="relative z-30 min-h-12 pt-safe px-2.5 sm:px-3.5 border-b border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+    <header className="relative z-30 min-h-12 pt-safe px-2.5 sm:px-3.5 py-1.5 border-b border-[var(--border)] bg-[var(--bg)] flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
         <button
           type="button"
           onClick={onBackClick}
@@ -101,8 +100,8 @@ export function WorkspaceHeader({
           <ArrowLeft className="w-4 h-4" strokeWidth={1.6} />
         </button>
 
-        <span className="hidden sm:inline-flex items-center shrink-0" aria-hidden="true">
-          <CarmenBrandMark size="sm" />
+        <span className="hidden sm:inline-flex items-center shrink-0">
+          <CarmenLogo size="sm" />
         </span>
         <span className="hidden sm:inline text-[var(--text-muted)]/60 text-[13px] select-none" aria-hidden="true">
           /
@@ -164,7 +163,7 @@ export function WorkspaceHeader({
           ) : effectiveStatus === 'empty' ? (
             <Circle className="w-2.5 h-2.5" strokeWidth={1.8} />
           ) : (
-            <CheckCircle2 className="w-3 h-3" strokeWidth={1.8} />
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--success)] shrink-0" aria-hidden="true" />
           )}
           <span className="whitespace-nowrap">{runtimeLabel}</span>
         </div>
@@ -246,20 +245,20 @@ export function WorkspaceHeader({
           onClick={onOpenCommandPalette}
           title={locale === 'id' ? 'Palet Perintah (Ctrl+K / ⌘K)' : 'Command Palette (Ctrl+K / ⌘K)'}
           aria-label={locale === 'id' ? 'Buka palet perintah' : 'Open command palette'}
-          className="hidden md:flex flex-1 max-w-[300px] h-8 px-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] items-center justify-between gap-2 whitespace-nowrap cursor-pointer"
+          className="hidden md:flex flex-1 max-w-[300px] h-8 px-3 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] text-[12px] text-[var(--text-muted)] hover:text-[var(--text)] items-center justify-between gap-2 whitespace-nowrap cursor-pointer"
         >
           <span className="inline-flex items-center gap-2 truncate">
             <Search className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
             <span className="truncate">{locale === 'id' ? 'Cari file atau perintah...' : 'Search files or commands...'}</span>
           </span>
-          <kbd className="font-mono text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] shrink-0">
+          <kbd className="font-mono text-[10.5px] px-1.5 py-0.5 rounded-[var(--radius-xs)] border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] shrink-0">
             ⌘K
           </kbd>
         </button>
       )}
 
       {/* Right Actions */}
-      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+      <div className="flex flex-wrap items-center gap-1 sm:gap-1.5 shrink-0">
         {!isMobile && (
           <button
             type="button"

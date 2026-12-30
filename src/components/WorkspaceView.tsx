@@ -1255,7 +1255,7 @@ export function WorkspaceView({
 
       {/* BODY: render strictly ONE viewport layout (Desktop/Tablet OR Mobile) */}
       {!isMobile ? (
-        <div className="flex-1 flex min-h-0 relative overflow-hidden">
+        <div className="flex-1 flex min-h-0 relative overflow-hidden lg:p-2.5">
           {isDraggingSplitter && (
             <div className="fixed inset-0 z-20 cursor-col-resize select-none" aria-hidden="true" />
           )}
@@ -1263,13 +1263,13 @@ export function WorkspaceView({
           {desktopChatOpen && (
             <>
               <div
-                className="hidden lg:block h-full shrink-0 border-r border-[var(--border)]"
+                className="hidden lg:block h-full shrink-0 rounded-[12px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-[var(--shadow-sm)]"
                 style={{ width: `${chatWidthPct}%` }}
               >
                 {chatPanelElement}
               </div>
 
-              {/* 12px accessible splitter target over 1px visual divider */}
+              {/* 10px accessible splitter target with rounded handle */}
               <div
                 role="separator"
                 tabIndex={0}
@@ -1293,9 +1293,9 @@ export function WorkspaceView({
                     setChatWidthPct((w) => Math.min(48, w + 2));
                   }
                 }}
-                className="hidden lg:flex items-center justify-center w-3 -ml-1.5 cursor-col-resize group z-10 shrink-0 focus:outline-none focus-visible:bg-[var(--accent)]/20"
+                className="hidden lg:flex items-center justify-center w-2.5 cursor-col-resize group z-10 shrink-0 focus:outline-none focus-visible:bg-[var(--accent)]/20"
               >
-                <div className="w-px h-full bg-[var(--border)] group-hover:w-0.5 group-hover:bg-[var(--accent)] transition-colors" />
+                <div className="w-0.5 h-12 rounded-full bg-[var(--border)] group-hover:h-20 group-hover:bg-[var(--accent)] transition-all" />
               </div>
             </>
           )}
@@ -1306,11 +1306,11 @@ export function WorkspaceView({
             </div>
           )}
 
-          <div className="flex-1 flex flex-col min-w-0 min-h-0">
+          <div className="flex-1 flex flex-col min-w-0 min-h-0 lg:rounded-[12px] lg:border lg:border-[var(--border)] bg-[var(--surface)] overflow-hidden lg:shadow-[var(--shadow-sm)]">
             <div
               role="tablist"
               aria-label={t.workspaceTabsAria}
-              className="h-10 px-3 border-b border-[var(--border)] bg-[var(--surface)] flex items-center gap-1 shrink-0"
+              className="h-10 px-3 border-b border-[var(--border)] bg-[var(--surface)] flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar"
             >
               {(
                 [

@@ -130,7 +130,7 @@ export function ModalShell({
 
   const overlay = (
     <div
-      className={`fixed inset-0 z-50 bg-black/70 flex justify-center overflow-y-auto pb-safe ${
+      className={`fixed inset-0 z-50 bg-black/75 overscroll-contain flex justify-center overflow-y-auto pb-safe ${
         position === 'top'
           ? 'items-start pt-[10vh] sm:pt-[12vh] px-3 sm:px-4 pb-4'
           : 'items-center p-3 sm:p-4'
@@ -148,7 +148,7 @@ export function ModalShell({
         aria-labelledby={ariaLabelledBy}
         aria-label={ariaLabel}
         tabIndex={-1}
-        className={`w-full ${maxWidthClass} max-h-[90dvh] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] outline-none ${
+        className={`w-full ${maxWidthClass} max-h-[90dvh] overflow-y-auto overscroll-contain carmen-top-hairline rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] outline-none ${
           position === 'center' ? 'my-auto' : ''
         } ${className}`}
         style={{ boxShadow: 'var(--shadow-float)' }}

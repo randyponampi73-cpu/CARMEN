@@ -240,7 +240,7 @@ export function TerminalPane({
                 key={sess.id}
                 className={`min-h-[32px] pl-2.5 pr-1 rounded-[var(--radius-sm)] text-[12px] font-mono flex items-center gap-1 border ${
                   isActive
-                    ? 'bg-[var(--surface-2)] text-[var(--text)] border-[var(--border-strong)] font-medium'
+                    ? 'bg-[var(--accent-soft)] text-[var(--text)] border-[var(--accent-border)] font-medium'
                     : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >

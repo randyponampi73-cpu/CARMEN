@@ -67,7 +67,7 @@ export function PreviewToolbar({
   return (
     <div
       data-preview-viewport={viewport}
-      className="h-11 px-2.5 sm:px-3 border-b border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-2 shrink-0"
+      className="min-h-11 px-2.5 sm:px-3 py-1.5 border-b border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 shrink-0"
     >
       <div className="flex items-center gap-1.5 min-w-0">
         <button
@@ -181,13 +181,14 @@ export function PreviewToolbar({
               title={label}
               aria-pressed={viewport === id}
               onClick={() => onViewportChange(id)}
-              className={`h-8 w-8 rounded-[var(--radius-xs)] flex items-center justify-center cursor-pointer transition-colors ${
+              className={`h-8 w-8 xl:w-auto xl:px-2.5 gap-1.5 rounded-[var(--radius-xs)] flex items-center justify-center cursor-pointer transition-colors ${
                 viewport === id
                   ? 'bg-[var(--accent)] text-white border border-[var(--accent)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] border border-transparent'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+              <span className="hidden xl:inline text-[11.5px] font-medium">{label}</span>
             </button>
           ))}
         </div>

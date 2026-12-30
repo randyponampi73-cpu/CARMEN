@@ -25,7 +25,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { COPY, formatActionVerb } from '../../i18n';
 import {
   getAgentToolCategory,
@@ -320,6 +320,7 @@ function SafeMarkdownContent({ content, locale }: { content: string; locale: Loc
 }
 
 function CarmenArcLoader({ label }: { label?: string }) {
+  const gradId = `carmen-c-grad-${useId().replace(/:/g, '')}`;
   return (
     <span
       className="carmen-c-loader"
@@ -334,39 +335,46 @@ function CarmenArcLoader({ label }: { label?: string }) {
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
       >
+        <defs>
+          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#8F1D36" />
+            <stop offset="52%" stopColor="#D9233A" />
+            <stop offset="100%" stopColor="#F86E51" />
+          </linearGradient>
+        </defs>
         <path
           className="carmen-c-arc carmen-c-arc-1"
           d="M 12.36 4.52 A 5.2 5.2 0 0 0 8.68 2.80"
-          stroke="currentColor"
-          strokeWidth="1.9"
+          stroke={`url(#${gradId})`}
+          strokeWidth="2.1"
           strokeLinecap="round"
         />
         <path
           className="carmen-c-arc carmen-c-arc-2"
           d="M 7.60 2.88 A 5.2 5.2 0 0 0 4.19 5.09"
-          stroke="currentColor"
-          strokeWidth="1.9"
+          stroke={`url(#${gradId})`}
+          strokeWidth="2.1"
           strokeLinecap="round"
         />
         <path
           className="carmen-c-arc carmen-c-arc-3"
           d="M 3.71 5.97 A 5.2 5.2 0 0 0 3.71 10.03"
-          stroke="currentColor"
-          strokeWidth="1.9"
+          stroke={`url(#${gradId})`}
+          strokeWidth="2.1"
           strokeLinecap="round"
         />
         <path
           className="carmen-c-arc carmen-c-arc-4"
           d="M 4.19 10.91 A 5.2 5.2 0 0 0 7.60 13.12"
-          stroke="currentColor"
-          strokeWidth="1.9"
+          stroke={`url(#${gradId})`}
+          strokeWidth="2.1"
           strokeLinecap="round"
         />
         <path
           className="carmen-c-arc carmen-c-arc-5"
           d="M 8.68 13.20 A 5.2 5.2 0 0 0 12.36 11.48"
-          stroke="currentColor"
-          strokeWidth="1.9"
+          stroke={`url(#${gradId})`}
+          strokeWidth="2.1"
           strokeLinecap="round"
         />
       </svg>
@@ -974,16 +982,16 @@ export function ChatPanel({
           <div
             role="group"
             aria-label={t.agentModeAria}
-            className="inline-flex items-center gap-0.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] p-0.5 shrink-0"
+            className="inline-flex items-center gap-0.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] p-0.5 shrink-0"
           >
             <button
               type="button"
               onClick={() => onModeChange('build')}
               aria-pressed={mode === 'build'}
-              className={`h-8 px-2 rounded-[5px] text-[11.5px] font-medium cursor-pointer whitespace-nowrap ${
+              className={`h-8 px-2.5 rounded-[5px] text-[11.5px] cursor-pointer whitespace-nowrap ${
                 mode === 'build'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
+                  ? 'bg-[var(--accent-soft)] text-[var(--text)] border border-[var(--accent-border)] font-semibold'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)] font-medium border border-transparent'
               }`}
             >
               {t.modeBuild}
@@ -992,10 +1000,10 @@ export function ChatPanel({
               type="button"
               onClick={() => onModeChange('discuss')}
               aria-pressed={mode === 'discuss'}
-              className={`h-8 px-2 rounded-[5px] text-[11.5px] font-medium cursor-pointer whitespace-nowrap ${
+              className={`h-8 px-2.5 rounded-[5px] text-[11.5px] cursor-pointer whitespace-nowrap ${
                 mode === 'discuss'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
+                  ? 'bg-[var(--accent-soft)] text-[var(--text)] border border-[var(--accent-border)] font-semibold'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)] font-medium border border-transparent'
               }`}
             >
               {t.modeDiscuss}

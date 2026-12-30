@@ -514,7 +514,7 @@ export function DatabasePane({ projectId, locale, reloadKey }: DatabasePaneProps
                   aria-current={isSelected ? 'true' : undefined}
                   className={`w-full min-h-[36px] px-3 border-l-2 flex items-center justify-between gap-2 text-[12px] font-mono cursor-pointer transition-colors ${
                     isSelected
-                      ? 'border-l-[var(--accent)] bg-[var(--surface-2)] text-[var(--text)] font-medium'
+                      ? 'border-l-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)] font-medium'
                       : 'border-l-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)]'
                   }`}
                 >
@@ -546,7 +546,7 @@ export function DatabasePane({ projectId, locale, reloadKey }: DatabasePaneProps
           <div className="flex items-center gap-2 min-w-0">
             <span
               title={isolation?.note || t.dbIsolatedSchema}
-              className="inline-flex items-center gap-2 px-2.5 h-8 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] text-[12px] font-mono text-[var(--text)] min-w-0"
+              className="inline-flex items-center gap-2 px-2.5 h-8 rounded-[6px] border border-[var(--success)]/40 bg-[var(--success-soft)] text-[12px] font-mono text-[var(--success-text)] min-w-0"
             >
               <Database className="w-3.5 h-3.5 text-[var(--success-text)] shrink-0" strokeWidth={1.6} />
               <span className="truncate">

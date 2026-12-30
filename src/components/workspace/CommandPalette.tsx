@@ -307,7 +307,7 @@ function CommandPaletteDialog({
       ariaLabel={isId ? 'Palet Perintah Workspace' : 'Workspace Command Palette'}
       maxWidthClass="max-w-[560px]"
       position="top"
-      className="!p-0 !overflow-hidden !bg-[var(--surface)] !border-[var(--border)] flex flex-col !max-h-[72vh]"
+      className="!p-0 !overflow-hidden !bg-[var(--surface)] !border-[var(--border-strong)] carmen-card-hairline flex flex-col !max-h-[72vh]"
     >
       <div className="px-4 h-12 border-b border-[var(--border)] flex items-center gap-2.5 shrink-0">
         <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} />
@@ -342,13 +342,13 @@ function CommandPaletteDialog({
           }}
           placeholder={isId ? 'Ketik perintah atau cari file...' : 'Type a command or search files...'}
           aria-label={isId ? 'Cari perintah atau file' : 'Search commands or files'}
-          className="flex-1 bg-transparent text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          className="flex-1 bg-transparent text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
         <button
           type="button"
           onClick={onClose}
           aria-label={isId ? 'Tutup palet perintah' : 'Close command palette'}
-          className="h-8 px-2.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg)] text-[11px] font-mono text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[var(--border-strong)] flex items-center justify-center cursor-pointer"
+          className="h-8 px-2.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] text-[11px] font-mono text-[var(--text)] hover:border-[var(--accent-border)] flex items-center justify-center cursor-pointer"
         >
           ESC
         </button>
@@ -392,7 +392,7 @@ function CommandPaletteDialog({
                   className={`w-full min-h-[36px] px-2.5 py-2 rounded-[6px] border flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
                     isSelected
                       ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text)]'
-                      : 'border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]'
+                      : 'border-transparent text-[var(--text)] hover:bg-[var(--surface-2)]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
@@ -414,7 +414,13 @@ function CommandPaletteDialog({
                     </span>
                   </span>
                   {item.shortcut ? (
-                    <kbd className="text-[11px] font-mono px-1.5 py-0.5 rounded-[4px] border border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text-muted)] shrink-0">
+                    <kbd
+                      className={`text-[11px] font-mono px-1.5 py-0.5 rounded-[4px] border shrink-0 ${
+                        isSelected
+                          ? 'border-[var(--accent-border)] bg-[var(--bg)] text-[var(--text)]'
+                          : 'border-[var(--border-strong)] bg-[var(--bg)] text-[var(--text-muted)]'
+                      }`}
+                    >
                       {item.shortcut}
                     </kbd>
                   ) : item.group === 'file' ? (

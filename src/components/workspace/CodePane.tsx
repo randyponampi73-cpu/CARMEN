@@ -858,7 +858,7 @@ export function CodePane({
           style={{ paddingLeft: `${paddingLeft + 16}px` }}
           className={`group w-full min-h-[36px] sm:min-h-0 sm:h-7 pr-1.5 border-l-2 flex items-center justify-between gap-1 text-[13px] select-none ${
             active
-              ? 'border-l-[var(--accent)] bg-[var(--surface-2)] text-[var(--text)] font-medium'
+              ? 'border-l-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)] font-medium'
               : 'border-l-transparent text-[var(--text)] hover:bg-[var(--surface-2)]'
           }`}
         >
@@ -1317,7 +1317,7 @@ export function CodePane({
       >
         <div className="flex items-center gap-3 min-w-0 truncate">
           <span className="truncate font-mono text-[12px] text-[var(--text)]">
-            {copiedNotice || currentFile?.path || 'CARMEN'}
+            {copiedNotice || currentFile?.path || 'Carmen'}
           </span>
         </div>
         <div className="flex items-center gap-4 shrink-0 text-[12px] font-mono tabular-nums">

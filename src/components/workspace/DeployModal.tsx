@@ -13,7 +13,6 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { COPY, formatDateTime } from '../../i18n';
 import { api } from '../../lib/api';
 import type { DeploymentRecord, DeploymentTarget, DeployTokenStatus, Locale } from '../../types';
-import { CarmenBrandMark } from '../AppHeader';
 import { ModalShell } from '../ConfirmDialog';
 
 interface DeployModalProps {
@@ -107,7 +106,7 @@ const TARGET_OPTIONS: Array<{
   },
   {
     id: 'self-hosted',
-    label: 'Self-Hosted',
+    label: 'Self-Hosted Docker',
     subtitleId: 'Dockerfile + ZIP',
     subtitleEn: 'Dockerfile + ZIP',
   },
@@ -264,15 +263,19 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
       onClose={onClose}
       busy={submitting}
       ariaLabelledBy={titleId}
-      maxWidthClass="max-w-[660px]"
-      className="max-h-[88vh] flex flex-col overflow-hidden !bg-[var(--surface)] !border-[var(--border)] !p-0"
+      maxWidthClass="max-w-[680px]"
+      className="max-h-[88vh] flex flex-col overflow-hidden !bg-[var(--surface)] !border-[var(--border-strong)] carmen-card-hairline !p-0"
     >
-      <div className="h-12 px-5 border-b border-[var(--border)] flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <CarmenBrandMark size="sm" />
-          <h2 id={titleId} className="text-[14px] font-semibold text-[var(--text)] truncate">
+      <div className="min-h-14 px-5 py-3 border-b border-[var(--border)] flex items-start justify-between gap-3 shrink-0">
+        <div className="min-w-0 space-y-0.5">
+          <h2 id={titleId} className="text-[15.5px] font-semibold text-[var(--text)] truncate">
             {isId ? `Deploy Proyek · ${projectName}` : `Deploy Project · ${projectName}`}
           </h2>
+          <p className="text-[12px] text-[var(--text-muted)]">
+            {isId
+              ? 'Publikasikan aplikasi full-stack kamu ke penyedia cloud'
+              : 'Publish your full-stack app to a cloud provider'}
+          </p>
         </div>
         <button
           type="button"
@@ -290,7 +293,7 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
           <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
             {isId ? 'TARGET DEPLOYMENT' : 'DEPLOYMENT TARGET'}
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label={t.deployTargetAria}>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5" role="radiogroup" aria-label={t.deployTargetAria}>
             {TARGET_OPTIONS.map((opt) => {
               const selected = target === opt.id;
               return (
@@ -303,20 +306,18 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
                     setTarget(opt.id);
                     setErrorMsg(null);
                   }}
-                  className={`relative min-h-[58px] px-3 py-2.5 rounded-[8px] border text-left transition-colors cursor-pointer flex items-center gap-2.5 ${
+                  title={isId ? opt.subtitleId : opt.subtitleEn}
+                  className={`relative px-2 py-3 rounded-[10px] border text-center transition-colors cursor-pointer flex flex-col items-center justify-center gap-1.5 min-h-[82px] ${
                     selected
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
                       : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
                   }`}
                 >
                   <span className="shrink-0 flex items-center justify-center w-6 h-6">
-                    <DeployBrandLogo target={opt.id} className="w-5 h-5" />
+                    <DeployBrandLogo target={opt.id} className="w-6 h-6" />
                   </span>
-                  <span className="min-w-0 pr-4">
-                    <span className="block text-[12px] font-semibold text-[var(--text)] truncate">{opt.label}</span>
-                    <span className="block text-[11px] text-[var(--text-muted)] truncate">
-                      {isId ? opt.subtitleId : opt.subtitleEn}
-                    </span>
+                  <span className="block text-[11.5px] font-semibold text-[var(--text)] leading-tight">
+                    {opt.label}
                   </span>
                   {selected && (
                     <span
@@ -342,13 +343,28 @@ export function DeployModal({ projectId, projectName, locale, onClose }: DeployM
           <div className="space-y-3">
             <label className="block space-y-1.5">
               <span className="text-[12px] font-medium text-[var(--text)]">{t.deployNameLabel}</span>
-              <input
-                type="text"
-                value={deployName}
-                onChange={(e) => setDeployName(e.target.value)}
-                placeholder="my-carmen-app"
-                className="w-full h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
-              />
+              {target === 'vercel' ? (
+                <div className="flex items-stretch">
+                  <input
+                    type="text"
+                    value={deployName}
+                    onChange={(e) => setDeployName(e.target.value)}
+                    placeholder="my-carmen-app"
+                    className="flex-1 min-w-0 h-9 px-3 rounded-l-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
+                  />
+                  <span className="h-9 px-2.5 rounded-r-[6px] border border-l-0 border-[var(--border-strong)] bg-[var(--surface-2)] text-[12px] font-mono text-[var(--text-muted)] flex items-center shrink-0 select-none">
+                    .vercel.app
+                  </span>
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  value={deployName}
+                  onChange={(e) => setDeployName(e.target.value)}
+                  placeholder="my-carmen-app"
+                  className="w-full h-9 px-3 rounded-[6px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
+                />
+              )}
             </label>
 
             {target !== 'self-hosted' && (
