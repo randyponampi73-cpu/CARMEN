@@ -255,35 +255,67 @@ export function HomeView({
   return (
     <main className="flex-1 overflow-y-auto px-4 sm:px-8 pt-6 pb-24 sm:py-10">
       <div className="mx-auto max-w-[1040px] carmen-fade-in">
-        {/* Subtle centered view tabs */}
-        <div className="flex justify-center mb-5 sm:mb-7">
-          <div
-            role="tablist"
-            aria-label={t.homeTabsAria}
-            className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1"
-          >
-            {(
-              [
-                ['overview', t.homeTabOverview],
-                ['activity-log', t.homeTabActivityLog],
-              ] as const
-            ).map(([tabId, label]) => (
-              <button
-                key={tabId}
-                role="tab"
-                type="button"
-                aria-selected={homeTab === tabId}
-                onClick={() => setHomeTab(tabId)}
-                className={`h-8 px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap cursor-pointer border ${
-                  homeTab === tabId
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent-border)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text)] border-transparent'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+        {/* Subtle centered view tabs + compact top-right provider warning pill */}
+        <div
+          className={`mb-5 sm:mb-7 flex flex-col items-center gap-2.5 ${
+            !hasValidKey
+              ? 'md:flex-row md:justify-between lg:grid lg:grid-cols-[1fr_auto_1fr]'
+              : 'justify-center'
+          }`}
+        >
+          {!hasValidKey && <div className="hidden lg:block" aria-hidden="true" />}
+          <div className={!hasValidKey ? 'lg:justify-self-center' : ''}>
+            <div
+              role="tablist"
+              aria-label={t.homeTabsAria}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] p-1"
+            >
+              {(
+                [
+                  ['overview', t.homeTabOverview],
+                  ['activity-log', t.homeTabActivityLog],
+                ] as const
+              ).map(([tabId, label]) => (
+                <button
+                  key={tabId}
+                  role="tab"
+                  type="button"
+                  aria-selected={homeTab === tabId}
+                  onClick={() => setHomeTab(tabId)}
+                  className={`h-8 px-3.5 rounded-full text-[12px] font-medium whitespace-nowrap cursor-pointer border ${
+                    homeTab === tabId
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent-border)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)] border-transparent'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
+          {!hasValidKey && (
+            <div
+              role="status"
+              title={t.noKeyBanner}
+              className="lg:justify-self-end inline-flex items-center gap-2 rounded-full border border-[var(--warning)]/35 bg-[var(--warning-soft)] pl-3 pr-1 py-0.5 text-[12px] max-w-full"
+            >
+              <Lock
+                className="w-3.5 h-3.5 text-[var(--warning-text)] shrink-0"
+                strokeWidth={1.7}
+                aria-hidden="true"
+              />
+              <span className="text-[var(--warning-text)] font-medium truncate">
+                {t.noProviderCompact}
+              </span>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="min-h-[32px] h-8 px-2.5 rounded-full bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border-strong)] hover:border-[var(--accent-border)] text-[var(--text)] text-[11.5px] font-medium whitespace-nowrap cursor-pointer shrink-0"
+              >
+                {t.connectCompact}
+              </button>
+            </div>
+          )}
         </div>
 
         {homeTab === 'overview' ? (
@@ -459,25 +491,6 @@ export function HomeView({
                       {t.yes}
                     </button>
                   </div>
-                </div>
-              )}
-
-              {!hasValidKey && (
-                <div
-                  role="status"
-                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-4 py-3 text-[13px]"
-                >
-                  <div className="flex items-center gap-2 text-[var(--text)] min-w-0">
-                    <Lock className="w-4 h-4 text-[var(--warning-text)] shrink-0" strokeWidth={1.6} />
-                    <span>{t.noKeyBanner}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="h-8 px-3.5 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium whitespace-nowrap cursor-pointer"
-                  >
-                    {t.connectProvider}
-                  </button>
                 </div>
               )}
             </section>

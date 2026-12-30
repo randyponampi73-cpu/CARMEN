@@ -1,5 +1,6 @@
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { COPY } from '../i18n';
 import type { Locale } from '../types';
 
@@ -14,6 +15,7 @@ interface ModalShellProps {
   ariaLabelledBy?: string;
   ariaLabel?: string;
   maxWidthClass?: string;
+  position?: 'center' | 'top';
   className?: string;
   children: React.ReactNode;
 }
@@ -28,6 +30,7 @@ export function ModalShell({
   ariaLabelledBy,
   ariaLabel,
   maxWidthClass = 'max-w-[440px]',
+  position = 'center',
   className = '',
   children,
 }: ModalShellProps) {
@@ -125,9 +128,13 @@ export function ModalShell({
 
   if (!open) return null;
 
-  return (
+  const overlay = (
     <div
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-4 pb-safe overflow-y-auto"
+      className={`fixed inset-0 z-50 bg-black/70 flex justify-center overflow-y-auto pb-safe ${
+        position === 'top'
+          ? 'items-start pt-[10vh] sm:pt-[12vh] px-3 sm:px-4 pb-4'
+          : 'items-center p-3 sm:p-4'
+      }`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) {
           onClose();
@@ -141,13 +148,17 @@ export function ModalShell({
         aria-labelledby={ariaLabelledBy}
         aria-label={ariaLabel}
         tabIndex={-1}
-        className={`w-full ${maxWidthClass} max-h-[90dvh] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] my-auto outline-none ${className}`}
+        className={`w-full ${maxWidthClass} max-h-[90dvh] overflow-y-auto rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text)] outline-none ${
+          position === 'center' ? 'my-auto' : ''
+        } ${className}`}
         style={{ boxShadow: 'var(--shadow-float)' }}
       >
         {children}
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(overlay, document.body) : overlay;
 }
 
 interface ConfirmDialogProps {

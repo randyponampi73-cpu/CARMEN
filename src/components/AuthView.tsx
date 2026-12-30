@@ -1013,7 +1013,7 @@ export function OnboardingConnectView({
         <div
           role="radiogroup"
           aria-label={t.onboardingProviderLabel}
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 mb-6"
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 mb-5"
         >
           {ONBOARDING_PROVIDERS.map((tile) => {
             const active = tile.optionId === activeTile.optionId;
@@ -1024,31 +1024,32 @@ export function OnboardingConnectView({
                 role="radio"
                 aria-checked={active}
                 onClick={() => handleSelectTile(tile)}
-                className={`relative min-h-[86px] p-3.5 rounded-[var(--radius-md)] border text-left transition-colors flex flex-col justify-between gap-2 cursor-pointer ${
+                className={`relative min-h-[60px] px-3.5 py-3 rounded-[var(--radius-md)] border text-left transition-colors flex items-center gap-3 cursor-pointer ${
                   active
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                     : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)]'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <img
-                    src={tile.logo}
-                    alt=""
-                    aria-hidden="true"
-                    className={`w-5 h-5 object-contain shrink-0 ${tile.monochrome ? 'dark:invert' : ''}`}
-                  />
-                  {active && (
-                    <span className="h-5 w-5 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
-                      <Check className="w-3 h-3" strokeWidth={2.4} />
-                    </span>
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[13px] font-semibold text-[var(--text)] truncate">{tile.name}</div>
-                  <div className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5">
+                <img
+                  src={tile.logo}
+                  alt=""
+                  aria-hidden="true"
+                  className={`w-[22px] h-[22px] object-contain shrink-0 bg-transparent ${tile.monochrome ? 'dark:invert' : ''}`}
+                />
+                <div className="min-w-0 flex-1 pr-4">
+                  <div className="text-[13px] font-semibold text-[var(--text)] truncate leading-snug">{tile.name}</div>
+                  <div className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5 truncate">
                     {categoryLabel(tile.category)}
                   </div>
                 </div>
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-2 right-2 h-4 w-4 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shrink-0"
+                  >
+                    <Check className="w-2.5 h-2.5" strokeWidth={2.6} />
+                  </span>
+                )}
               </button>
             );
           })}

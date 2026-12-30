@@ -67,12 +67,12 @@ CARMEN menggunakan sistem visual **Obsidian & Crimson Studio** dengan aturan ber
 
 ## 3. Latar Belakang Kanvas (`.carmen-canvas-bg`)
 
-Tekstur latar diimplementasikan murni dengan CSS (tanpa aset gambar) pada kelas `.carmen-canvas-bg` dan pseudo-element `::before`:
+Tekstur latar diimplementasikan murni dengan CSS (tanpa aset gambar) di dalam `@layer components` agar utility Tailwind v4 (`fixed`, `inset-0`, `z-50`) pada overlay/modal selalu menang:
 
-- **Pendaran ambient maroon:** `radial-gradient(ellipse 68% 42% at 50% 0%, rgba(143, 29, 54, 0.12), transparent 72%)`.
-- **Micro-dot matrix:** `radial-gradient(rgba(255, 255, 255, 0.036) 1px, transparent 1px)` dengan `background-size: 24px 24px`.
-- **Grid arsitektural (`::before`):** garis vertikal/horizontal `rgba(255, 255, 255, 0.022)` berukuran `96px × 96px`, `position: fixed`, `pointer-events: none`, `z-index: 0`, dimasker dengan `radial-gradient(ellipse 80% 68% at 50% 14%, #000 18%, transparent 78%)`.
-- Seluruh panel kerja (editor, terminal, chat, kartu, modal) tetap solid opaque (`#13151C` / `#1A1E28`) di atas `z-index: 1`.
+- **Pendaran ambient maroon:** `radial-gradient(ellipse 68% 42% at 50% 0%, rgba(143, 29, 54, 0.18), transparent 72%)`.
+- **Micro-dot matrix:** `radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px)` dengan `background-size: 24px 24px`.
+- **Grid arsitektural (`::before`):** garis vertikal/horizontal `rgba(255, 255, 255, 0.028)` berukuran `96px × 96px`, `position: fixed`, `pointer-events: none`, `z-index: 0`, dimasker dengan `radial-gradient(ellipse 80% 68% at 50% 14%, #000 18%, transparent 78%)`.
+- **Pengecualian overlay:** selektor `.carmen-canvas-bg > :not(.fixed):not([role="dialog"])` menjaga konten reguler di atas `z-index: 1` tanpa pernah memaksa overlay `fixed` atau dialog turun ke aliran dokumen.
 
 ---
 
@@ -99,16 +99,18 @@ Logo provider pada `ProviderBadge.tsx`, `ModelIdentityBadge.tsx`, `OnboardingCon
 - **`tablet` (iPadOS):** bezel `10px solid #1A1E28`, outline `1px solid var(--border-strong)`, radius `26px`, kamera atas `18px`, dan indikator home bawah `14px`.
 - **`mobile` (iOS):** bezel `10px solid #1A1E28`, outline `1px solid var(--border-strong)`, radius `40px`, area notch/Dynamic Island atas `26px`, dan indikator home bawah `18px`.
 
-Area luar frame memakai kanvas micro-dot (`22px × 22px`, `rgba(255, 255, 255, 0.04)`) dan pendaran maroon `14%`.
+Area luar frame memakai kanvas micro-dot (`22px × 22px`, `rgba(255, 255, 255, 0.045)`) dan pendaran maroon `18%`.
 
 ---
 
 ## 6. Tata Letak & Navigasi Halaman
 
 - **Navigasi atas seragam (`AppHeader.tsx`):** logo `Carmen` di kiri, pill tengah (`Beranda`, `Proyek`, `Skill`, `Pengaturan`, serta `Admin` khusus admin), pemilih bahasa (`ID`/`EN`) dan avatar inisial di kanan.
+- **Indikator status provider kompak (`HomeView.tsx`):** saat `!hasValidKey`, peringatan tidak lagi memakai banner lebar di bawah prompt composer, melainkan pil status kompak di pojok kanan atas area konten Beranda (`role="status"`, `--warning-soft` + `--warning-text`, ikon kunci, teks singkat `Provider belum aktif` / `No active provider`, dan tombol `Hubungkan` / `Connect` menuju `onOpenSettings`, `min-h-[32px]`). Pada layar `lg+`, baris atas memakai grid 3 kolom (`lg:grid-cols-[1fr_auto_1fr]`) agar tab `Ringkasan`/`Log Aktivitas` tetap terpusat; pada mobile (`375px`) pil tersusun vertikal tanpa overflow.
+- **Kartu onboarding horizontal (`AuthView.tsx`):** grid 4×3 (`min-h-[60px]`) dengan logo transparan `22px` di kiri, nama provider + kategori mono di kanan, dan centang maroon kecil di pojok kanan atas saat aktif.
 - **Sub-menu kiri:** hanya digunakan di `SettingsView.tsx` untuk 4 tab (`Provider`, `Model`, `Tampilan`, `Akun`).
 - **Grid 4 kolom ringkas:** dipakai pada `ProjectsView.tsx` (dengan menu `⋯`: `Ubah Nama`, `Duplikat`, `Hapus`) dan `SkillsView.tsx` (`Terpasang`, `Marketplace`).
-- **Workspace:** header panel chat tidak menampilkan label teks `AI CHAT`; `CodePane.tsx` memakai ikon file berwarna gaya VS Code tanpa terminal docked (terminal tetap di tab `Terminal`).
+- **Workspace:** header panel chat tidak menampilkan label teks `AI CHAT`; bar kontrol atas (`Bangun`/`Diskusi`, `Minta persetujuan rencana`, `Mode Skill`) memakai `flex-wrap` agar tidak terpotong di lebar panel default; `CodePane.tsx` memakai ikon file berwarna gaya VS Code tanpa terminal docked (terminal tetap di tab `Terminal`).
 
 ---
 
@@ -123,7 +125,7 @@ Area luar frame memakai kanvas micro-dot (`22px × 22px`, `rgba(255, 255, 255, 0
 | `EmptyState` | `src/components/ui/EmptyState.tsx` | Hierarki kondisi data kosong |
 | `Skeleton` | `src/components/ui/Skeleton.tsx` | `aria-hidden="true"`, mematuhi `prefers-reduced-motion` |
 | `OfflineBanner` | `src/components/ui/OfflineBanner.tsx` | `role="status"` + `aria-live="polite"` |
-| `ModalShell` & `ConfirmDialog` | `src/components/ConfirmDialog.tsx` | Scroll lock, focus trap, tutup dengan `Escape`, pemulihan fokus |
+| `ModalShell` & `ConfirmDialog` | `src/components/ConfirmDialog.tsx` | Portal `createPortal(..., document.body)` (`fixed inset-0 z-50 bg-black/70`), opsi `position="center" \| "top"` (`CommandPalette` memakai `"top"`), scroll lock, focus trap, tutup dengan `Escape`, pemulihan fokus |
 
 ---
 

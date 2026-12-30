@@ -195,33 +195,35 @@
 }
 
 /* Pure-CSS lightweight canvas texture: micro-dot matrix, fading grid, and ambient maroon glow */
-.carmen-canvas-bg {
-  position: relative;
-  isolation: isolate;
-  background-color: var(--bg);
-  background-image:
-    radial-gradient(ellipse 68% 42% at 50% 0%, rgba(143, 29, 54, 0.12), transparent 72%),
-    radial-gradient(rgba(255, 255, 255, 0.036) 1px, transparent 1px);
-  background-size: 100% 100%, 24px 24px;
-}
+@layer components {
+  .carmen-canvas-bg {
+    position: relative;
+    isolation: isolate;
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(ellipse 68% 42% at 50% 0%, rgba(143, 29, 54, 0.18), transparent 72%),
+      radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+    background-size: 100% 100%, 24px 24px;
+  }
 
-.carmen-canvas-bg::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.022) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
-  background-size: 96px 96px;
-  -webkit-mask-image: radial-gradient(ellipse 80% 68% at 50% 14%, #000 18%, transparent 78%);
-  mask-image: radial-gradient(ellipse 80% 68% at 50% 14%, #000 18%, transparent 78%);
-}
+  .carmen-canvas-bg::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+    background-size: 96px 96px;
+    -webkit-mask-image: radial-gradient(ellipse 80% 68% at 50% 14%, #000 18%, transparent 78%);
+    mask-image: radial-gradient(ellipse 80% 68% at 50% 14%, #000 18%, transparent 78%);
+  }
 
-.carmen-canvas-bg > * {
-  position: relative;
-  z-index: 1;
+  .carmen-canvas-bg > :not(.fixed):not([role="dialog"]) {
+    position: relative;
+    z-index: 1;
+  }
 }
 
 /* Bento dashboard layout — single column on mobile, asymmetric multi-span Bento on tablet & desktop */
@@ -354,8 +356,8 @@
 .carmen-preview-host [data-preview-state] > div:last-child {
   background-color: var(--bg);
   background-image:
-    radial-gradient(ellipse 64% 40% at 50% 0%, rgba(143, 29, 54, 0.14), transparent 72%),
-    radial-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+    radial-gradient(ellipse 64% 40% at 50% 0%, rgba(143, 29, 54, 0.18), transparent 72%),
+    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
   background-size: 100% 100%, 22px 22px;
 }
 

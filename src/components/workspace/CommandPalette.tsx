@@ -306,7 +306,8 @@ function CommandPaletteDialog({
       onClose={onClose}
       ariaLabel={isId ? 'Palet Perintah Workspace' : 'Workspace Command Palette'}
       maxWidthClass="max-w-[560px]"
-      className="!p-0 !overflow-hidden !bg-[var(--surface)] !border-[var(--border)] flex flex-col max-h-[72vh]"
+      position="top"
+      className="!p-0 !overflow-hidden !bg-[var(--surface)] !border-[var(--border)] flex flex-col !max-h-[72vh]"
     >
       <div className="px-4 h-12 border-b border-[var(--border)] flex items-center gap-2.5 shrink-0">
         <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.6} />

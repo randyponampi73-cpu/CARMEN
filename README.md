@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="public/carmen-logo.png" alt="Carmen" width="72" height="72" />
-
-# Carmen
+<img src="docs/assets/onboarding-providers.png" alt="Hubungkan Provider AI Kamu di Carmen — 12 pilihan provider cloud dan lokal dalam grid 4x3" width="100%" />
 
 Self-hosted AI web app builder berbasis PostgreSQL 16+ dengan isolasi sandbox tingkat OS. Kode proyek, riwayat percakapan, dan API key LLM tetap berada di mesin atau server Anda sendiri.
 
@@ -15,7 +13,11 @@ Self-hosted AI web app builder berbasis PostgreSQL 16+ dengan isolasi sandbox ti
 
 <br />
 
-<img src="docs/assets/dashboard-home.png" alt="Tampilan beranda Carmen (Obsidian & Crimson Studio) dengan latar mikro-dot, prompt composer, Proyek Terakhir, dan Status Studio & Aktivitas" width="100%" />
+<img src="docs/assets/dashboard-home.png" alt="Beranda Carmen dengan provider Anthropic aktif (Claude Opus 5.6), prompt composer, Proyek Terakhir, dan Status Studio & Aktivitas" width="100%" />
+
+<br />
+
+<img src="docs/assets/login-view.png" alt="Halaman Login Carmen 2 kolom dengan autentikasi email dan kata sandi" width="100%" />
 
 <p>
   <a href="#memulai-cepat">Memulai Cepat</a> ·
@@ -151,10 +153,6 @@ Seluruh tangkapan layar diambil langsung melalui Playwright + Chromium (`1440×9
 
 <img src="docs/assets/projects-grid.png" alt="Halaman Proyek Carmen dalam tata letak grid 4 kolom dengan menu aksi titik tiga" width="100%" />
 
-### Onboarding 12 Provider
-
-<img src="docs/assets/onboarding-providers.png" alt="Halaman onboarding Carmen menampilkan 12 pilihan provider LLM dalam grid 4x3" width="100%" />
-
 ---
 
 ## Arsitektur dan Keamanan
@@ -182,16 +180,17 @@ Stack terpisah ini memisahkan web app dari Docker daemon dengan `remote-runner` 
 
 Pipeline GitHub Actions menjalankan `typecheck`, `lint`, `build`, tes keamanan/RBAC, skills, runtime, concurrency, integration, PostgreSQL 16, Playwright E2E, smoke test Docker, dan matriks installer (`ubuntu-24.04`, `macos-15`, `macos-15-intel`, `windows-latest`). Clone publik tanpa koneksi ke `CARMEN-skills` tetap bisa menguji seluruh logika skill memakai fixture sintetis non-rahasia ([`server/testing/builtinSkillsFixture.ts`](server/testing/builtinSkillsFixture.ts)). Pemindaian CodeQL dan Trivy ikut berjalan pada alur keamanan repositori.
 
-Hasil verifikasi penuh terbaru pasca-redesign Obsidian & Crimson Studio (Fase 1–3) pada devbox Linux (`2` putaran berturut-turut tanpa perubahan kode di antaranya):
+Hasil verifikasi penuh terbaru pasca-audit 23 layar & pembaruan indikator Beranda pada devbox Linux:
 
-| Pemeriksaan | Run 1 | Run 2 | Gagal / Dilewati / Batal |
-| --- | :---: | :---: | :---: |
-| `npm run typecheck` | Lulus | Lulus | 0 |
-| `npm run lint` | Lulus | Lulus | 0 |
-| `npm run build` | Lulus | Lulus | 0 |
-| `npm run build:desktop-server` | Lulus | Lulus | 0 |
-| `npm run test:all` (incl. `test:unit` 370, `test:skills` 25, `test:runtime` 34, `test:security` 34, `test:integration` 48, PG16 26, Playwright E2E 8) | 593/593 | 593/593 | 0 / 0 / 0 |
-| `desktop/` (`tsc --noEmit && tsc && tsx --test`, dijalankan pada rangkaian desktop sebelumnya) | 10/10 | 10/10 | 0 / 0 / 0 |
+| Pemeriksaan | Hasil | Gagal / Dilewati / Batal |
+| --- | :---: | :---: |
+| `npm run typecheck` | Lulus | 0 |
+| `npm run lint` | Lulus | 0 |
+| `npm run build` | Lulus (`10.33s`) | 0 |
+| `npm run build:desktop-server` | Lulus | 0 |
+| `npm run test:all` (`test:unit` 370, `test:skills` 25, `test:runtime` 34, `test:security` 34, `test:git` 10, `test:benchmark` 5, `test:competitive` 21, `test:reliability` 3, `test:concurrency` 7, `test:integration` 48, `test:acceptance` 2, PG16 26, Playwright E2E 8) | 593/593 | 0 / 0 / 0 |
+| `desktop/` (`tsc -p desktop/tsconfig.json --noEmit && tsx --test desktop/tests/desktop.test.ts`) | 10/10 | 0 / 0 / 0 |
+| **Total gabungan** | **603/603** | **0 / 0 / 0** |
 
 Catatan teknis: packaging installer native Carmen Desktop (`.exe`, `.dmg`, `.AppImage`, `.deb`) dijalankan terpisah melalui runner OS native di `.github/workflows/desktop-release.yml`. Suite backend `server.cjs` mandiri (`ELECTRON_RUN_AS_NODE=1`) sudah diverifikasi lulus smoke test lokal (`GET /api/health` dan `GET /` HTTP `200`).
 

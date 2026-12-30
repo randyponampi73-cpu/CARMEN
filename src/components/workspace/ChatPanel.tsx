@@ -969,18 +969,18 @@ export function ChatPanel({
   return (
     <section aria-label={t.chatPanelAria} className="h-full flex flex-col bg-[var(--surface)] min-w-0 relative">
       {/* Mode bar (Build vs Discuss — WS-10) + Skill Mode */}
-      <div className="h-10 px-3 border-b border-[var(--border)] bg-[var(--surface)] flex items-center justify-between gap-2 shrink-0 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="min-h-[42px] px-2.5 py-1.5 border-b border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <div
             role="group"
             aria-label={t.agentModeAria}
-            className="inline-flex items-center gap-1 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] p-0.5"
+            className="inline-flex items-center gap-0.5 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface-2)] p-0.5 shrink-0"
           >
             <button
               type="button"
               onClick={() => onModeChange('build')}
               aria-pressed={mode === 'build'}
-              className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+              className={`h-8 px-2 rounded-[5px] text-[11.5px] font-medium cursor-pointer whitespace-nowrap ${
                 mode === 'build'
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
@@ -992,7 +992,7 @@ export function ChatPanel({
               type="button"
               onClick={() => onModeChange('discuss')}
               aria-pressed={mode === 'discuss'}
-              className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+              className={`h-8 px-2 rounded-[5px] text-[11.5px] font-medium cursor-pointer whitespace-nowrap ${
                 mode === 'discuss'
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent-border)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)] border border-transparent'
@@ -1028,7 +1028,7 @@ export function ChatPanel({
                 const v = e.target.value;
                 onSkillModeOptionChange(v === 'manual' ? 'manual' : v === 'builtin' ? 'builtin' : 'auto');
               }}
-              className="h-8 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[12px] text-[var(--text)] cursor-pointer"
+              className="h-8 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] text-[11.5px] text-[var(--text)] cursor-pointer max-w-full"
             >
               <option value="auto">{t.skillsModeLabel}: {t.skillsModeAuto}</option>
               <option value="manual">{t.skillsModeLabel}: {t.skillsModeManual}</option>
@@ -1039,7 +1039,7 @@ export function ChatPanel({
         {sessionTokens > 0 && (
           <span
             title={t.estimateNote}
-            className="text-[12px] font-mono text-[var(--text-muted)] tabular-nums truncate"
+            className="text-[11.5px] font-mono text-[var(--text-muted)] tabular-nums truncate"
           >
             ~{sessionTokens.toLocaleString(locale === 'id' ? 'id-ID' : 'en-US')} tok
           </span>
