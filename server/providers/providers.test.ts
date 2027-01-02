@@ -2190,4 +2190,29 @@ test('maxTokens helper and OpenAI-compatible/Coarena single retry fallback to 81
   assert.match(caUnrelatedErr.message, /tools are not supported on this endpoint/i);
 });
 
+test('P0-6 & P2-19: TTFT timeout defaults to 180s with override support, and known model metadata resolves context/pricing cleanly', async () => {
+  const { DEFAULT_STREAM_CONNECT_TIMEOUT_MS, resolveStreamConnectTimeoutMs } = await import('./types');
+  const { resolveKnownModelMetadata } = await import('./catalog');
+
+  assert.equal(DEFAULT_STREAM_CONNECT_TIMEOUT_MS, 180_000);
+  const prevEnv = process.env.CARMEN_STREAM_CONNECT_TIMEOUT_MS;
+  try {
+    delete process.env.CARMEN_STREAM_CONNECT_TIMEOUT_MS;
+    assert.equal(resolveStreamConnectTimeoutMs(), 180_000);
+    assert.equal(resolveStreamConnectTimeoutMs(180_000, 240_000), 240_000);
+    process.env.CARMEN_STREAM_CONNECT_TIMEOUT_MS = '90000';
+    assert.equal(resolveStreamConnectTimeoutMs(), 90_000);
+    assert.equal(resolveStreamConnectTimeoutMs(180_000, 120_000), 120_000);
+  } finally {
+    if (prevEnv === undefined) delete process.env.CARMEN_STREAM_CONNECT_TIMEOUT_MS;
+    else process.env.CARMEN_STREAM_CONNECT_TIMEOUT_MS = prevEnv;
+  }
+
+  const deepseek = resolveKnownModelMetadata('openrouter', 'deepseek-v4.1-flash');
+  assert.ok(deepseek && typeof deepseek.maxContext === 'number' && deepseek.maxContext > 0);
+
+  const qwen = resolveKnownModelMetadata('custom', 'qwen4:35b-a3b');
+  assert.ok(qwen && typeof qwen.maxContext === 'number' && qwen.maxContext > 0);
+});
+
 

@@ -11,30 +11,41 @@ permissions:
 
 jobs:
   build-desktop:
-    name: Build Installer (${{ matrix.os }})
+    name: Build Installer (${{ matrix.platform_id }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
+            platform_id: linux-x64
+            ext: tar.xz
             script: dist:linux
             artifact_name: carmen-desktop-linux
           - os: windows-latest
+            platform_id: win-x64
+            ext: zip
             script: dist:win
             artifact_name: carmen-desktop-windows
           - os: macos-15
-            script: dist:mac
-            artifact_name: carmen-desktop-macos
+            platform_id: darwin-arm64
+            ext: tar.gz
+            script: dist:mac -- --arm64
+            artifact_name: carmen-desktop-macos-arm64
+          - os: macos-15
+            platform_id: darwin-x64
+            ext: tar.gz
+            script: dist:mac -- --x64
+            artifact_name: carmen-desktop-macos-x64
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 26
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '26'
           cache: 'npm'
 
       - name: Install root web/server dependencies
@@ -55,6 +66,46 @@ jobs:
         run: |
           npm run typecheck
           npm test
+
+      - name: Download portable Node.js 26 LTS runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf desktop/bundled-node
+          mkdir -p desktop/bundled-node
+          PLATFORM_ID="${{ matrix.platform_id }}"
+          EXT="${{ matrix.ext }}"
+          BASE_URL="https://nodejs.org/dist/latest-v26.x"
+          curl -fsSL "$BASE_URL/SHASUMS256.txt" -o /tmp/node-shasums.txt
+          FILE_NAME="$(awk "/node-v26\\.[0-9]+\\.[0-9]+-${PLATFORM_ID}\\.${EXT}\$/ {print \$2; exit}" /tmp/node-shasums.txt)"
+          EXPECTED_SHA="$(awk -v f="$FILE_NAME" '$2 == f {print $1; exit}' /tmp/node-shasums.txt)"
+          if [ -z "$FILE_NAME" ] || [ -z "$EXPECTED_SHA" ]; then
+            echo "Could not resolve portable Node.js 26 archive for $PLATFORM_ID" >&2
+            exit 1
+          fi
+          echo "Downloading $FILE_NAME..."
+          curl -fsSL "$BASE_URL/$FILE_NAME" -o "/tmp/$FILE_NAME"
+          if command -v sha256sum >/dev/null 2>&1; then
+            ACTUAL_SHA="$(sha256sum "/tmp/$FILE_NAME" | awk '{print $1}')"
+          else
+            ACTUAL_SHA="$(shasum -a 256 "/tmp/$FILE_NAME" | awk '{print $1}')"
+          fi
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "SHA256 mismatch for $FILE_NAME" >&2
+            exit 1
+          fi
+          if [ "$EXT" = "zip" ]; then
+            mkdir -p /tmp/node-extract
+            unzip -q "/tmp/$FILE_NAME" -d /tmp/node-extract
+            INNER="$(find /tmp/node-extract -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+            cp -R "$INNER"/* desktop/bundled-node/
+            rm -rf /tmp/node-extract
+            test -s desktop/bundled-node/node.exe
+          else
+            tar -xf "/tmp/$FILE_NAME" -C desktop/bundled-node --strip-components=1
+            test -s desktop/bundled-node/bin/node
+          fi
+          rm -f "/tmp/$FILE_NAME" /tmp/node-shasums.txt
 
       - name: Bundle public CARMEN-skills for offline desktop installer
         shell: bash

@@ -612,6 +612,7 @@ export interface PinnedRequestContext {
   headers: Record<string, string>;
   body: Buffer | null;
   signal: AbortSignal;
+  tcpConnectTimeoutMs?: number;
 }
 
 export type PinnedTransportFn = (ctx: PinnedRequestContext) => Promise<Response>;
@@ -842,16 +843,43 @@ async function defaultPinnedTransport(ctx: PinnedRequestContext): Promise<Respon
       }
     });
 
+    let tcpTimer: NodeJS.Timeout | null = null;
+    const clearTcpTimer = () => {
+      if (tcpTimer) {
+        clearTimeout(tcpTimer);
+        tcpTimer = null;
+      }
+    };
+    const tcpTimeoutMs =
+      typeof ctx.tcpConnectTimeoutMs === 'number' && Number.isFinite(ctx.tcpConnectTimeoutMs) && ctx.tcpConnectTimeoutMs > 0
+        ? Math.floor(ctx.tcpConnectTimeoutMs)
+        : 0;
+    if (tcpTimeoutMs > 0) {
+      req.on('socket', (socket) => {
+        if (!socket.connecting) return;
+        tcpTimer = setTimeout(() => {
+          req.destroy(new Error('Gagal terhubung ke server endpoint (TCP connect timeout).'));
+        }, tcpTimeoutMs);
+        tcpTimer.unref?.();
+        socket.once('connect', clearTcpTimer);
+        socket.once('error', clearTcpTimer);
+        socket.once('close', clearTcpTimer);
+      });
+    }
+
     const onAbort = () => {
+      clearTcpTimer();
       req.destroy(ctx.signal.reason instanceof Error ? ctx.signal.reason : new Error('Permintaan dibatalkan atau melebihi batas waktu.'));
     };
     ctx.signal.addEventListener('abort', onAbort, { once: true });
 
     req.on('error', (err) => {
+      clearTcpTimer();
       ctx.signal.removeEventListener('abort', onAbort);
       reject(err);
     });
     req.on('close', () => {
+      clearTcpTimer();
       ctx.signal.removeEventListener('abort', onAbort);
     });
 
@@ -864,6 +892,7 @@ async function defaultPinnedTransport(ctx: PinnedRequestContext): Promise<Respon
 
 export interface SafeFetchOptions {
   timeoutMs?: number;
+  tcpConnectTimeoutMs?: number;
   streamIdleTimeoutMs?: number;
   maxRedirects?: number;
   enforceCustomUrlPolicy?: boolean;
@@ -978,6 +1007,7 @@ export async function safeOutboundFetch(
 ): Promise<Response> {
   const {
     timeoutMs = 30_000,
+    tcpConnectTimeoutMs,
     streamIdleTimeoutMs,
     maxRedirects = 3,
     urlPolicy = 'custom_provider',
@@ -1007,7 +1037,9 @@ export async function safeOutboundFetch(
   const connectAbortController = hasConnectTimeout && hasStreamIdleTimeout ? new AbortController() : null;
   const connectTimer = connectAbortController
     ? setTimeout(() => {
-        connectAbortController.abort(new Error('Batas waktu koneksi awal ke endpoint tercapai.'));
+        connectAbortController.abort(
+          new Error(`Batas waktu menunggu respons awal (TTFT) ke endpoint tercapai (${Math.round(timeoutMs / 1000)} detik).`)
+        );
       }, timeoutMs)
     : null;
   const timeoutSignal = connectAbortController
@@ -1019,6 +1051,13 @@ export async function safeOutboundFetch(
     init.signal && timeoutSignal
       ? AbortSignal.any([init.signal, timeoutSignal])
       : init.signal ?? timeoutSignal ?? new AbortController().signal;
+
+  const effectiveTcpTimeoutMs =
+    typeof tcpConnectTimeoutMs === 'number' && tcpConnectTimeoutMs > 0
+      ? tcpConnectTimeoutMs
+      : hasConnectTimeout
+        ? Math.min(15_000, timeoutMs)
+        : 0;
 
   try {
     for (let hop = 0; hop <= effectiveMaxRedirects; hop += 1) {
@@ -1037,6 +1076,7 @@ export async function safeOutboundFetch(
         headers: currentHeaders,
         body: currentBody,
         signal: combinedSignal,
+        tcpConnectTimeoutMs: effectiveTcpTimeoutMs > 0 ? effectiveTcpTimeoutMs : undefined,
       });
 
       if (res.status >= 300 && res.status < 400) {

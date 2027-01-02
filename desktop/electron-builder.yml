@@ -38,6 +38,10 @@ extraResources:
       - "**/*"
       - "!**/.git/**"
       - "!**/.git"
+  - from: bundled-node
+    to: bundled-node
+    filter:
+      - "**/*"
 win:
   target:
     - target: nsis

@@ -34,11 +34,26 @@ declare module 'electron' {
     decryptString(encrypted: Buffer): string;
   }
 
+  export interface WebRequest {
+    onBeforeSendHeaders(
+      filter: { urls: string[] },
+      listener: (
+        details: { requestHeaders: Record<string, string> },
+        callback: (res: { requestHeaders?: Record<string, string> }) => void
+      ) => void
+    ): void;
+  }
+
+  export interface ElectronSession {
+    webRequest: WebRequest;
+  }
+
   export interface WebContents {
     setWindowOpenHandler(
       handler: (details: { url: string }) => { action: 'allow' | 'deny' }
     ): void;
     on(event: string, listener: (...args: unknown[]) => void): void;
+    readonly session: ElectronSession;
   }
 
   export class BrowserWindow {
@@ -57,6 +72,7 @@ declare module 'electron' {
     whenReady(): Promise<void>;
     on(event: string, listener: (...args: unknown[]) => void): this;
     quit(): void;
+    exit(exitCode?: number): void;
     requestSingleInstanceLock(): boolean;
     isPackaged: boolean;
   }

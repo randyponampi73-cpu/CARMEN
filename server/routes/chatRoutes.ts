@@ -1,11 +1,22 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Express } from 'express';
 import type { ModelTier, ProviderType } from '../../src/types';
+import {
+  formatAttachmentSize,
+  MAX_CHAT_ATTACHMENTS_PER_MESSAGE,
+  MAX_CHAT_ATTACHMENT_BYTES,
+  sanitizeAttachmentFilename,
+  validateChatAttachmentMeta,
+} from '../../shared/chatAttachments';
+import { compactProjectMessagesHistoryAsync } from '../agent/contextCompaction';
 import {
   getActiveSessionCount,
   hasActiveSession,
   runAgentTurn,
   stopAgentSession,
 } from '../agent/orchestrator';
+import { extractPdfText } from '../agent/pdfTextExtract';
 import {
   listPendingInteractionsForProject,
   resolveCheckpointExtension,
@@ -21,6 +32,8 @@ import { normalizeServerLocale, tServer } from '../i18n';
 import type { AuthMiddleware, AuthedRequest } from '../middleware/auth';
 import { asyncHandler, chatJsonParser, normalizeJsonBody } from '../middleware/httpHelpers';
 import { chatRateLimiter } from '../middleware/rateLimiter';
+import { getWorkspacePaths } from '../runtime/sandbox';
+import { validateTenantWorkspacePath } from '../security';
 import {
   buildPlatformFallbackAdapterConfig,
   canUserAccessProvider,
@@ -121,6 +134,8 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       maxSteps?: unknown;
       maxTurnCostUsd?: unknown;
       resumeCheckpointId?: unknown;
+      recoveryMode?: unknown;
+      attachments?: unknown;
       localProviderConfig?: {
         provider: ProviderType;
         label: string;
@@ -129,6 +144,8 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         baseUrl?: string;
         authHeader?: string;
         chatPath?: string;
+        streamConnectTimeoutMs?: number | null;
+        contextWindow?: number | null;
         ollamaOptions?: unknown;
       };
     };
@@ -144,8 +161,81 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       : undefined;
     const disableAllSkills = Boolean(rawDisableAllSkills);
 
+    const rawAttachments = Array.isArray((req.body as { attachments?: unknown }).attachments)
+      ? ((req.body as { attachments: Array<Record<string, unknown>> }).attachments)
+      : [];
+    if (rawAttachments.length > MAX_CHAT_ATTACHMENTS_PER_MESSAGE) {
+      return res.status(400).json({
+        error: `Maksimal ${MAX_CHAT_ATTACHMENTS_PER_MESSAGE} lampiran per pesan.`,
+      });
+    }
+
+    const validatedImages: Array<{ base64: string; mimeType: string; name?: string }> = [];
+    const savedFileAttachments: Array<{
+      name: string;
+      mimeType: string;
+      sizeBytes: number;
+      workspacePath: string;
+      extractedPath?: string;
+    }> = [];
+
+    for (const att of rawAttachments) {
+      const attName = typeof att?.name === 'string' && att.name.trim() ? att.name.trim() : 'lampiran';
+      const attMime = typeof att?.mimeType === 'string' ? att.mimeType.trim().toLowerCase() : 'application/octet-stream';
+      const attBase64Raw = typeof att?.base64 === 'string' ? att.base64.trim() : '';
+      const attBase64 = attBase64Raw.replace(/^data:[^;]+;base64,/i, '');
+      if (!attBase64) {
+        return res.status(400).json({ error: `Lampiran "${attName}" tidak berisi data base64 yang valid.` });
+      }
+      if (attBase64.length > Math.ceil((MAX_CHAT_ATTACHMENT_BYTES * 4) / 3) + 64) {
+        return res.status(400).json({
+          error: `Lampiran "${attName}" melebihi batas maksimal 5 MB.`,
+        });
+      }
+      const decodedBuf = Buffer.from(attBase64, 'base64');
+      const metaCheck = validateChatAttachmentMeta(attName, attMime, decodedBuf.byteLength);
+      if (!metaCheck.ok) {
+        return res.status(400).json({ error: metaCheck.error || `Lampiran "${attName}" ditolak.` });
+      }
+      if (metaCheck.kind === 'image') {
+        validatedImages.push({ base64: attBase64, mimeType: attMime, name: attName });
+      } else {
+        const { workspaceDir } = getWorkspacePaths(req.params.id);
+        const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
+        const safeFile = `${stamp}_${sanitizeAttachmentFilename(attName)}`;
+        const relPath = `.carmen_attachments/${safeFile}`;
+        const pathCheck = validateTenantWorkspacePath(workspaceDir, relPath);
+        if (!pathCheck.valid || !pathCheck.resolvedPath) {
+          return res.status(400).json({ error: pathCheck.reason || 'Path lampiran tidak valid.' });
+        }
+        fs.mkdirSync(path.dirname(pathCheck.resolvedPath), { recursive: true });
+        fs.writeFileSync(pathCheck.resolvedPath, decodedBuf);
+
+        let extractedRel: string | undefined;
+        if (attName.toLowerCase().endsWith('.pdf') || attMime === 'application/pdf') {
+          const pdf = extractPdfText(decodedBuf, 12_000);
+          extractedRel = `${relPath}.extracted.txt`;
+          const pdfTextContent = pdf.isLikelyScanned
+            ? `[PDF ${attName}: ${pdf.pageCountEstimate} halaman — kemungkinan hasil scan/gambar tanpa lapisan teks.]`
+            : `[Ekstrak PDF ${attName} (${pdf.pageCountEstimate} halaman)]\n\n${pdf.text}`;
+          fs.writeFileSync(`${pathCheck.resolvedPath}.extracted.txt`, pdfTextContent, 'utf8');
+        }
+        savedFileAttachments.push({
+          name: attName,
+          mimeType: attMime,
+          sizeBytes: decodedBuf.byteLength,
+          workspacePath: relPath,
+          ...(extractedRel ? { extractedPath: extractedRel } : {}),
+        });
+      }
+    }
+
     // Strict input validation on prompt and optional image attachment
-    if (typeof prompt !== 'string' || !prompt.trim()) {
+    const hasAnyAttachment =
+      validatedImages.length > 0 ||
+      savedFileAttachments.length > 0 ||
+      (typeof imageBase64 === 'string' && imageBase64.length > 0);
+    if (typeof prompt !== 'string' || (!prompt.trim() && !hasAnyAttachment)) {
       return res.status(400).json({ error: tServer(reqLocale, 'errInvalidPrompt') });
     }
     const maxPromptCharsInitial =
@@ -167,20 +257,45 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
       if (typeof imageBase64 !== 'string') {
         return res.status(400).json({ error: tServer(reqLocale, 'errImageMustBeBase64') });
       }
-      if (imageBase64.length > 14_000_000) {
-        return res.status(400).json({ error: tServer(reqLocale, 'errImageTooLarge') });
+      const cleanRaw = imageBase64.replace(/^data:[^;]+;base64,/i, '');
+      if (cleanRaw.length > Math.ceil((MAX_CHAT_ATTACHMENT_BYTES * 4) / 3) + 64) {
+        return res.status(400).json({
+          error: 'Gambar melebihi batas maksimal 5 MB.',
+        });
+      }
+      const decodedBytes = Buffer.from(cleanRaw, 'base64').byteLength;
+      if (decodedBytes > MAX_CHAT_ATTACHMENT_BYTES) {
+        return res.status(400).json({
+          error: `Gambar melebihi batas maksimal 5 MB (${formatAttachmentSize(decodedBytes)}).`,
+        });
       }
       const cleanMime = typeof imageMimeType === 'string' ? imageMimeType.trim().toLowerCase() : 'image/png';
       if (!ALLOWED_IMAGE_MIME.has(cleanMime)) {
         return res.status(400).json({ error: tServer(reqLocale, 'errUnsupportedImage') });
       }
-      validatedImageBase64 = imageBase64;
+      validatedImageBase64 = cleanRaw;
       validatedImageMimeType = cleanMime;
+      if (validatedImages.length === 0) {
+        validatedImages.push({ base64: cleanRaw, mimeType: cleanMime });
+      }
+    } else if (validatedImages.length > 0) {
+      validatedImageBase64 = validatedImages[0].base64;
+      validatedImageMimeType = validatedImages[0].mimeType;
     }
 
     const isAdmin = isAdminUser(req.user);
 
-    let effectivePrompt = prompt.trim();
+    let effectivePrompt = prompt.trim() || (reqLocale === 'en' ? 'Please review the attached file(s).' : 'Mohon periksa lampiran berikut.');
+    if (savedFileAttachments.length > 0) {
+      const manifestLines = ['\n\n[Lampiran File di Workspace]'];
+      for (const f of savedFileAttachments) {
+        const readTarget = f.extractedPath || f.workspacePath;
+        manifestLines.push(
+          `- ${f.name} (${formatAttachmentSize(f.sizeBytes)}, tersimpan di \`${f.workspacePath}\`) — gunakan \`read_file("${readTarget}")\` untuk membaca isinya.`
+        );
+      }
+      effectivePrompt = `${effectivePrompt}${manifestLines.join('\n')}`;
+    }
     let effectiveMode: 'build' | 'discuss' = mode === 'discuss' ? 'discuss' : 'build';
 
     if (effectivePrompt.startsWith('/')) {
@@ -575,6 +690,26 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         typeof rawResumeCheckpointId === 'string' && rawResumeCheckpointId.trim()
           ? rawResumeCheckpointId.trim()
           : undefined;
+      const persistedAttachments = [
+        ...validatedImages.map((img, i) => ({
+          kind: 'image' as const,
+          name: img.name || `gambar-${i + 1}.${img.mimeType.split('/')[1] || 'png'}`,
+          mimeType: img.mimeType,
+          sizeBytes: Buffer.from(img.base64, 'base64').byteLength,
+          ...(img.base64.length <= 280_000
+            ? { previewUrl: `data:${img.mimeType};base64,${img.base64}` }
+            : {}),
+        })),
+        ...savedFileAttachments.map((f) => ({
+          kind: 'file' as const,
+          name: f.name,
+          mimeType: f.mimeType,
+          sizeBytes: f.sizeBytes,
+          workspacePath: f.workspacePath,
+        })),
+      ];
+      const attachmentsJson =
+        persistedAttachments.length > 0 ? JSON.stringify(persistedAttachments) : null;
       const savedMsg = await runAgentTurn({
         projectId: req.params.id,
         userId: req.user!.id,
@@ -583,6 +718,8 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         mode: effectiveMode,
         imageBase64: validatedImageBase64,
         imageMimeType: validatedImageMimeType,
+        ...(validatedImages.length > 0 ? { images: validatedImages } : {}),
+        ...(attachmentsJson ? { attachmentsJson } : {}),
         adapterConfig,
         modelId: chosenModel,
         fallbackCandidates,
@@ -595,6 +732,7 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
         ...(parsedMaxSteps !== undefined ? { maxSteps: parsedMaxSteps } : {}),
         ...(parsedMaxTurnCostUsd !== undefined ? { maxTurnCostUsd: parsedMaxTurnCostUsd } : {}),
         ...(resumeCheckpointId ? { resumeCheckpointId } : {}),
+        recoveryMode: Boolean((req.body as { recoveryMode?: unknown }).recoveryMode),
         interactive: true,
         emit,
       });
@@ -671,6 +809,11 @@ export function registerChatRoutes(app: Express, deps: ChatRoutesDeps): void {
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 10;
     const checkpoints = await listResumableTurnCheckpointsAsync(req.params.id, req.user!.id, limit);
     return res.json({ checkpoints });
+  }));
+
+  app.post('/api/projects/:id/chat/compact', requireAuth, requireProjectOwner, asyncHandler(async (req: AuthedRequest, res) => {
+    const result = await compactProjectMessagesHistoryAsync(req.params.id);
+    return res.json({ ok: true, ...result });
   }));
 
   app.post('/api/projects/:id/chat/plan-decision', requireAuth, requireProjectOwner, (req: AuthedRequest, res) => {

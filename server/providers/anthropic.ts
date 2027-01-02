@@ -1,11 +1,14 @@
 import type { ProviderModel } from '../../src/types';
 import { readResponseTextWithLimit, safeOutboundFetch, scrubSecrets } from '../security';
 import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
-import { findCatalogEntry, isNonChatModel, resolveModelTier } from './catalog';
+import { findCatalogEntry, isNonChatModel, resolveKnownModelMetadata, resolveModelTier } from './catalog';
 import {
   getSecretsToScrub,
   normalizeProviderError,
   parseRetryAfterMs,
+  DEFAULT_STREAM_CONNECT_TIMEOUT_MS,
+  DEFAULT_TCP_CONNECT_TIMEOUT_MS,
+  resolveStreamConnectTimeoutMs,
   resolveStreamIdleTimeoutMs,
   type ChatStreamRequest,
   type ModelCapabilities,
@@ -18,14 +21,14 @@ import {
 const ANTHROPIC_BASE = 'https://api.anthropic.com/v1';
 const ANTHROPIC_VERSION = '2023-06-01';
 const METADATA_TIMEOUT_MS = 20_000;
-const STREAM_CONNECT_TIMEOUT_MS = 30_000;
+const STREAM_CONNECT_TIMEOUT_MS = DEFAULT_STREAM_CONNECT_TIMEOUT_MS;
 const STREAM_IDLE_TIMEOUT_MS = 90_000;
 const DEFAULT_ANTHROPIC_MAX_TOKENS = 64_000;
 
 export type AnthropicFetchFn = (
   url: string,
   init: RequestInit,
-  options: { timeoutMs: number; streamIdleTimeoutMs?: number; maxRedirects: number }
+  options: { timeoutMs: number; tcpConnectTimeoutMs?: number; streamIdleTimeoutMs?: number; maxRedirects: number }
 ) => Promise<Response>;
 
 function toAnthropicContentBlocks(content: unknown): Array<Record<string, unknown>> {
@@ -88,13 +91,17 @@ export function buildAnthropicMessages(
     }
 
     const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user';
-    if (m.imageBase64 && m.imageMimeType) {
-      const blocks: Array<Record<string, unknown>> = [
-        {
-          type: 'image',
-          source: { type: 'base64', media_type: m.imageMimeType, data: m.imageBase64 },
-        },
-      ];
+    const msgImages =
+      Array.isArray(m.images) && m.images.length > 0
+        ? m.images
+        : m.imageBase64 && m.imageMimeType
+          ? [{ base64: m.imageBase64, mimeType: m.imageMimeType }]
+          : [];
+    if (msgImages.length > 0) {
+      const blocks: Array<Record<string, unknown>> = msgImages.map((img) => ({
+        type: 'image',
+        source: { type: 'base64', media_type: img.mimeType, data: img.base64 },
+      }));
       if (m.content && m.content.trim()) {
         blocks.push({ type: 'text', text: m.content });
       }
@@ -137,30 +144,35 @@ export class AnthropicAdapter implements ProviderAdapter {
     this.fetchFn = fetchFn ?? ((url, init, options) => safeOutboundFetch(url, init, options));
   }
 
-  capabilities(modelId: string): ModelCapabilities {
+  capabilities(modelId: string, config?: ProviderAdapterConfig): ModelCapabilities {
     const cached = this.discoveredCapabilities.get(modelId);
     const entry = findCatalogEntry('anthropic', modelId);
+    const knownMeta = resolveKnownModelMetadata('anthropic', modelId);
+    const configuredCtx =
+      typeof config?.contextWindow === 'number' && config.contextWindow > 0
+        ? config.contextWindow
+        : undefined;
     if (cached) {
       return {
         toolCalling: cached.toolCalling,
         vision: cached.vision,
-        maxContext: cached.maxContext !== 'unknown' ? cached.maxContext : entry?.maxContext ?? 'unknown',
-        maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : entry?.maxOutput ?? 'unknown',
+        maxContext: configuredCtx ?? (cached.maxContext !== 'unknown' ? cached.maxContext : entry?.maxContext ?? knownMeta?.maxContext ?? 'unknown'),
+        maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : entry?.maxOutput ?? knownMeta?.maxOutput ?? 'unknown',
       };
     }
     if (!entry) {
-      const isKnownClaude = /^claude-(?:3|4|sonnet|opus|haiku)/i.test(modelId.trim());
+      const isKnownClaude = /^claude-(?:3|4|5|sonnet|opus|haiku)/i.test(modelId.trim());
       return {
         toolCalling: isKnownClaude ? 'yes' : 'unknown',
         vision: isKnownClaude ? 'yes' : 'unknown',
-        maxContext: 'unknown',
-        maxOutput: 'unknown',
+        maxContext: configuredCtx ?? knownMeta?.maxContext ?? 'unknown',
+        maxOutput: knownMeta?.maxOutput ?? 'unknown',
       };
     }
     return {
       toolCalling: entry.toolCalling,
       vision: entry.vision,
-      maxContext: entry.maxContext,
+      maxContext: configuredCtx ?? entry.maxContext,
       maxOutput: entry.maxOutput,
     };
   }
@@ -193,16 +205,21 @@ export class AnthropicAdapter implements ProviderAdapter {
       if (!item.id || seen.has(item.id)) continue;
       seen.add(item.id);
       const entry = findCatalogEntry('anthropic', item.id);
+      const knownMeta = resolveKnownModelMetadata('anthropic', item.id);
+      const configuredCtx =
+        typeof config.contextWindow === 'number' && config.contextWindow > 0
+          ? config.contextWindow
+          : undefined;
       const { tier, tierNote } = resolveModelTier({
         provider: 'anthropic',
         tierDeclared: config.tierDeclared,
         catalogEntry: entry,
       });
-      const isKnownClaude = /^claude-(?:3|4|sonnet|opus|haiku)/i.test(item.id.trim());
+      const isKnownClaude = /^claude-(?:3|4|5|sonnet|opus|haiku)/i.test(item.id.trim());
       const toolCalling = entry?.toolCalling ?? (isKnownClaude ? 'yes' : 'unknown');
       const vision = entry?.vision ?? (isKnownClaude ? 'yes' : 'unknown');
-      const maxContext = entry?.maxContext ?? 'unknown';
-      const maxOutput = entry?.maxOutput ?? 'unknown';
+      const maxContext = configuredCtx ?? entry?.maxContext ?? knownMeta?.maxContext ?? 'unknown';
+      const maxOutput = entry?.maxOutput ?? knownMeta?.maxOutput ?? 'unknown';
       if (this.discoveredCapabilities.size >= 500 && !this.discoveredCapabilities.has(item.id)) {
         const oldest = this.discoveredCapabilities.keys().next().value;
         if (oldest !== undefined) this.discoveredCapabilities.delete(oldest);
@@ -304,7 +321,12 @@ export class AnthropicAdapter implements ProviderAdapter {
             body: JSON.stringify(payload),
             signal,
           },
-          { timeoutMs: STREAM_CONNECT_TIMEOUT_MS, streamIdleTimeoutMs: resolveStreamIdleTimeoutMs(STREAM_IDLE_TIMEOUT_MS), maxRedirects: 3 }
+          {
+            timeoutMs: resolveStreamConnectTimeoutMs(STREAM_CONNECT_TIMEOUT_MS, config.streamConnectTimeoutMs),
+            tcpConnectTimeoutMs: DEFAULT_TCP_CONNECT_TIMEOUT_MS,
+            streamIdleTimeoutMs: resolveStreamIdleTimeoutMs(STREAM_IDLE_TIMEOUT_MS),
+            maxRedirects: 3,
+          }
         );
       } catch (err) {
         if (signal?.aborted) {

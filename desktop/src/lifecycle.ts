@@ -1,15 +1,54 @@
-import { spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
+import { spawn as defaultSpawn, spawnSync as defaultSpawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildDesktopBackendEnv, buildLoopbackUrl, type DesktopConfig } from './config.js';
+import {
+  buildDesktopBackendEnv,
+  buildLoopbackUrl,
+  resolveDesktopBundledNodeDir,
+  type DesktopConfig,
+} from './config.js';
 import type { EmbeddedPostgresManager } from './embeddedPostgres.js';
 
 export interface LifecycleDeps {
   spawnFn?: typeof defaultSpawn;
+  spawnSyncFn?: typeof defaultSpawnSync;
   healthCheckFn?: (url: string) => Promise<boolean>;
   startupTimeoutMs?: number;
   serverEntry?: string;
   baseEnv?: NodeJS.ProcessEnv;
+}
+
+export function killProcessTreeSync(
+  pid: number,
+  platform: NodeJS.Platform = process.platform,
+  spawnSyncFn: typeof defaultSpawnSync = defaultSpawnSync
+): void {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (platform === 'win32') {
+    try {
+      spawnSyncFn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 5000,
+      });
+    } catch {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Already exited
+      }
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Already exited
+    }
+  }
 }
 
 async function defaultHealthCheck(url: string): Promise<boolean> {
@@ -33,8 +72,9 @@ export function resolveDefaultServerEntry(appRootDir: string): string {
 
 export class DesktopLifecycleManager {
   private readonly cfg: DesktopConfig;
-  private readonly pgManager: Pick<EmbeddedPostgresManager, 'start' | 'stop'>;
+  private readonly pgManager: Pick<EmbeddedPostgresManager, 'start' | 'stop'> & { forceStopSync?: () => void };
   private readonly spawnFn: typeof defaultSpawn;
+  private readonly spawnSyncFn: typeof defaultSpawnSync;
   private readonly healthCheckFn: (url: string) => Promise<boolean>;
   private readonly startupTimeoutMs: number;
   private readonly serverEntry: string;
@@ -46,12 +86,13 @@ export class DesktopLifecycleManager {
 
   constructor(
     cfg: DesktopConfig,
-    pgManager: Pick<EmbeddedPostgresManager, 'start' | 'stop'>,
+    pgManager: Pick<EmbeddedPostgresManager, 'start' | 'stop'> & { forceStopSync?: () => void },
     deps: LifecycleDeps = {}
   ) {
     this.cfg = cfg;
     this.pgManager = pgManager;
     this.spawnFn = deps.spawnFn ?? defaultSpawn;
+    this.spawnSyncFn = deps.spawnSyncFn ?? defaultSpawnSync;
     this.healthCheckFn = deps.healthCheckFn ?? defaultHealthCheck;
     this.startupTimeoutMs = deps.startupTimeoutMs ?? 30_000;
     this.serverEntry = deps.serverEntry ?? resolveDefaultServerEntry(cfg.appRootDir);
@@ -68,6 +109,13 @@ export class DesktopLifecycleManager {
 
   private resolveBackendCommand(): { command: string; args: string[]; useElectronAsNode: boolean } {
     if (this.serverEntry.endsWith('.js') || this.serverEntry.endsWith('.mjs') || this.serverEntry.endsWith('.cjs')) {
+      const bundledNodeDir = resolveDesktopBundledNodeDir(this.cfg);
+      if (bundledNodeDir) {
+        const nodeBin = path.join(bundledNodeDir, process.platform === 'win32' ? 'node.exe' : 'node');
+        if (fs.existsSync(nodeBin)) {
+          return { command: nodeBin, args: [this.serverEntry], useElectronAsNode: false };
+        }
+      }
       return { command: process.execPath, args: [this.serverEntry], useElectronAsNode: true };
     }
     const localTsx = path.join(this.cfg.appRootDir, 'node_modules', '.bin', process.platform === 'win32' ? 'tsx.cmd' : 'tsx');
@@ -97,6 +145,8 @@ export class DesktopLifecycleManager {
         cwd: this.cfg.appRootDir,
         env: childEnv,
         stdio: 'pipe',
+        windowsHide: true,
+        detached: process.platform !== 'win32',
       });
       this.backendChild = child;
 
@@ -140,31 +190,60 @@ export class DesktopLifecycleManager {
     }
   }
 
-  async stop(): Promise<void> {
-    this.shuttingDown = true;
+  forceCleanupSync(): void {
     const child = this.backendChild;
     this.backendChild = null;
     this.appUrl = null;
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      killProcessTreeSync(child.pid, process.platform, this.spawnSyncFn);
+    }
+    this.pgManager.forceStopSync?.();
+  }
+
+  async stop(): Promise<void> {
+    this.shuttingDown = true;
+    const child = this.backendChild;
+    const activeUrl = this.appUrl;
+    this.backendChild = null;
+    this.appUrl = null;
+
+    if (activeUrl && child && child.exitCode === null && child.signalCode === null) {
+      try {
+        await fetch(`${activeUrl}/api/system/desktop-shutdown`, {
+          method: 'POST',
+          headers: { 'X-Carmen-Desktop-Token': this.cfg.desktopAuthToken },
+          signal: AbortSignal.timeout(2500),
+        });
+      } catch {
+        // Best effort graceful signal before tree termination
+      }
+    }
 
     if (child && child.exitCode === null && child.signalCode === null) {
       await new Promise<void>((resolve) => {
         const timer = setTimeout(() => {
-          try {
-            child.kill('SIGKILL');
-          } catch {
-            // Already gone
+          if (child.pid) {
+            killProcessTreeSync(child.pid, process.platform, this.spawnSyncFn);
+          } else {
+            try {
+              child.kill('SIGKILL');
+            } catch {
+              // Already gone
+            }
           }
           resolve();
-        }, 4_000);
+        }, process.platform === 'win32' ? 2_500 : 4_000);
         child.once('exit', () => {
           clearTimeout(timer);
           resolve();
         });
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          clearTimeout(timer);
-          resolve();
+        if (process.platform !== 'win32') {
+          try {
+            child.kill('SIGTERM');
+          } catch {
+            clearTimeout(timer);
+            resolve();
+          }
         }
       });
     }

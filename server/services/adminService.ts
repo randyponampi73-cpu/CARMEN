@@ -329,6 +329,96 @@ export async function setPublicRegistrationEnabledAsync(params: {
   return { publicRegistrationEnabled: Boolean(params.enabled) };
 }
 
+const SETTING_DESKTOP_COMMAND_POLICY = 'desktop_command_policy';
+export const DESKTOP_LOCAL_ADMIN_ID = 'usr_desktop_admin';
+export const DESKTOP_LOCAL_ADMIN_EMAIL = 'admin@local.carmen';
+
+export async function getDesktopCommandPolicyAsync(): Promise<'smart' | 'ask-all'> {
+  const row = await asyncDb.get<{ value_json: string }>(
+    'SELECT value_json FROM platform_settings WHERE key = ?',
+    SETTING_DESKTOP_COMMAND_POLICY
+  );
+  if (!row) return 'smart';
+  try {
+    const parsed = JSON.parse(row.value_json);
+    return parsed === 'ask-all' ? 'ask-all' : 'smart';
+  } catch {
+    return 'smart';
+  }
+}
+
+export async function setDesktopCommandPolicyAsync(params: {
+  policy: 'smart' | 'ask-all';
+  actorUserId: string;
+}): Promise<'smart' | 'ask-all'> {
+  const value: 'smart' | 'ask-all' = params.policy === 'ask-all' ? 'ask-all' : 'smart';
+  const nowIso = new Date().toISOString();
+  await asyncDb.run(
+    `INSERT INTO platform_settings (key, value_json, updated_by, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT (key) DO UPDATE SET
+       value_json = EXCLUDED.value_json,
+       updated_by = EXCLUDED.updated_by,
+       updated_at = EXCLUDED.updated_at`,
+    SETTING_DESKTOP_COMMAND_POLICY,
+    JSON.stringify(value),
+    params.actorUserId,
+    nowIso
+  );
+  return value;
+}
+
+export async function ensureDesktopLocalAdminAsync(): Promise<{
+  id: string;
+  email: string;
+  name: string;
+  role: 'admin';
+  locale: 'id' | 'en';
+  theme: 'dark';
+}> {
+  const existingAdmin = await asyncDb.get<{
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+    locale: string;
+    theme: string;
+  }>("SELECT id, email, name, role, locale, theme FROM users WHERE role = 'admin' AND is_active = 1 ORDER BY created_at ASC LIMIT 1");
+  if (existingAdmin) {
+    return {
+      id: existingAdmin.id,
+      email: existingAdmin.email,
+      name: existingAdmin.name,
+      role: 'admin',
+      locale: existingAdmin.locale === 'en' ? 'en' : 'id',
+      theme: 'dark',
+    };
+  }
+
+  const randomPassword = crypto.randomBytes(32).toString('hex');
+  const passwordHash = await hashPasswordAsync(randomPassword);
+  const nowIso = new Date().toISOString();
+  await asyncDb.run(
+    `INSERT INTO users (id, email, email_canonical, password_hash, name, role, is_active, locale, theme, created_at)
+     VALUES (?, ?, ?, ?, ?, 'admin', 1, 'id', 'dark', ?)
+     ON CONFLICT (id) DO UPDATE SET role = 'admin', is_active = 1`,
+    DESKTOP_LOCAL_ADMIN_ID,
+    DESKTOP_LOCAL_ADMIN_EMAIL,
+    DESKTOP_LOCAL_ADMIN_EMAIL,
+    passwordHash,
+    'Carmen Desktop Admin',
+    nowIso
+  );
+  return {
+    id: DESKTOP_LOCAL_ADMIN_ID,
+    email: DESKTOP_LOCAL_ADMIN_EMAIL,
+    name: 'Carmen Desktop Admin',
+    role: 'admin',
+    locale: 'id',
+    theme: 'dark',
+  };
+}
+
 export async function listAdminUsersAsync(): Promise<AdminUserSummary[]> {
   const rows = await asyncDb.all<Record<string, unknown>>(
     `SELECT u.id, u.email, u.name, u.role, u.is_active, u.created_at,

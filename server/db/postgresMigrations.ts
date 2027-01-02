@@ -710,6 +710,20 @@ export const POSTGRES_MIGRATIONS: DbMigration[] = [
       ALTER TABLE projects DROP COLUMN IF EXISTS local_folder_path;
     `,
   },
+  {
+    version: '026_provider_timeout_context_and_attachments',
+    name: 'provider_timeout_context_and_attachments',
+    upSql: `
+      ALTER TABLE provider_keys ADD COLUMN IF NOT EXISTS stream_connect_timeout_ms INTEGER NULL;
+      ALTER TABLE provider_keys ADD COLUMN IF NOT EXISTS context_window INTEGER NULL;
+      ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachments_json TEXT NULL;
+    `,
+    downSql: `
+      ALTER TABLE messages DROP COLUMN IF EXISTS attachments_json;
+      ALTER TABLE provider_keys DROP COLUMN IF EXISTS context_window;
+      ALTER TABLE provider_keys DROP COLUMN IF EXISTS stream_connect_timeout_ms;
+    `,
+  },
 ];
 
 export async function runPostgresMigrations(

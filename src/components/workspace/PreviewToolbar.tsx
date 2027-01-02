@@ -64,30 +64,47 @@ export function PreviewToolbar({
 }: PreviewToolbarProps) {
   const t = COPY[locale];
 
+  const statusDotClass =
+    stage === 'ready'
+      ? 'bg-[var(--success)]'
+      : stage === 'error'
+        ? 'bg-[var(--error)]'
+        : stage === 'installing' || stage === 'loading_html' || stage === 'mounting_iframe'
+          ? 'bg-[var(--warning)]'
+          : 'bg-[var(--text-muted)]';
+
   return (
     <div
       data-preview-viewport={viewport}
       className="min-h-11 px-2.5 sm:px-3 py-1.5 border-b border-[var(--border)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 shrink-0"
     >
-      <div className="flex items-center gap-1.5 min-w-0">
-        <button
-          type="button"
-          onClick={onRefresh}
-          aria-label={t.refreshPreviewAria}
-          title={t.refreshPreviewTitle}
-          className="h-8 w-8 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} />
-        </button>
+      {/* Left: window chrome dots */}
+      <div className="hidden sm:flex items-center gap-1.5 shrink-0 pl-0.5" aria-hidden="true">
+        <span className="w-2.5 h-2.5 rounded-full bg-[#FF5F56]" />
+        <span className="w-2.5 h-2.5 rounded-full bg-[#FFBD2E]" />
+        <span className="w-2.5 h-2.5 rounded-full bg-[#27C93F]" />
+      </div>
+
+      {/* Center: unified browser address pill */}
+      <div className="flex-1 flex items-center justify-start sm:justify-center gap-1.5 min-w-0">
         <div
           title={t.previewIsolationTooltip}
-          className="h-8 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--bg)] text-[12px] font-mono text-[var(--text-muted)] flex items-center gap-1.5 truncate max-w-[200px] sm:max-w-[320px]"
+          className="h-8 pl-1 pr-2.5 rounded-full border border-[var(--border)] bg-[var(--bg)] text-[12px] font-mono text-[var(--text-muted)] flex items-center gap-1.5 truncate max-w-[260px] sm:max-w-[380px]"
         >
-          <ShieldCheck className="w-3.5 h-3.5 text-[var(--success-text)] shrink-0" strokeWidth={1.6} />
+          <button
+            type="button"
+            onClick={onRefresh}
+            aria-label={t.refreshPreviewAria}
+            title={t.refreshPreviewTitle}
+            className="h-6 w-6 rounded-full text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <RefreshCw className="w-3 h-3" strokeWidth={1.6} />
+          </button>
+          <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} aria-hidden="true" />
           <span className="truncate">/preview/{projectId}/</span>
         </div>
         {lifecycleState === 'sleeping' && (
-          <span className="hidden md:inline-flex h-8 px-2.5 items-center rounded-[var(--radius-xs)] border border-[var(--border)] bg-[var(--surface-2)] text-[11px] text-[var(--text-muted)]">
+          <span className="hidden md:inline-flex h-7 px-2 items-center rounded-full border border-[var(--border)] bg-[var(--surface-2)] text-[11px] text-[var(--text-muted)]">
             {t.previewSleepingBadge}
           </span>
         )}

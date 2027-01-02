@@ -195,10 +195,72 @@ export function loadPluginFilesFromFolder(
   return files;
 }
 
-export async function loadPluginFilesFromGitUrl(gitUrl: string): Promise<Record<string, string>> {
-  const clean = String(gitUrl || '').trim();
+export function normalizeGitSubpath(raw?: string | null): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const trimmed = String(raw).trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('-') || /[\0\r\n]/.test(trimmed)) {
+    throw new Error('Subdirektori Git tidak valid.');
+  }
+  const parts = trimmed.split('/');
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..' || part.includes(':')) {
+      throw new Error('Subdirektori Git tidak boleh mengandung path traversal (..).');
+    }
+  }
+  return parts.join('/');
+}
+
+export function parseGitMonorepoUrl(
+  rawUrl: string,
+  explicitSubpath?: string | null
+): { repoUrl: string; subpath?: string; branch?: string } {
+  const clean = String(rawUrl || '').trim();
+  const normExplicit = normalizeGitSubpath(explicitSubpath);
+  let parsed: URL;
+  try {
+    parsed = new URL(clean);
+  } catch {
+    return { repoUrl: clean, ...(normExplicit ? { subpath: normExplicit } : {}) };
+  }
+  // Support GitHub: https://github.com/owner/repo/tree/<branch>/<subpath...>
+  const ghMatch = /^\/([^/]+)\/([^/]+)\/tree\/([^/]+)\/(.+?)\/?$/.exec(parsed.pathname);
+  if (ghMatch && /(^|\.)github\.com$/i.test(parsed.hostname)) {
+    const [, owner, repo, branch, subpath] = ghMatch;
+    const repoUrl = `${parsed.origin}/${owner}/${repo.replace(/\.git$/i, '')}.git`;
+    return {
+      repoUrl,
+      branch: decodeURIComponent(branch),
+      subpath: normExplicit || normalizeGitSubpath(decodeURIComponent(subpath)),
+    };
+  }
+  // Support GitLab: https://gitlab.com/owner/repo/-/tree/<branch>/<subpath...>
+  const glMatch = /^\/([^/]+)\/([^/]+)\/-\/tree\/([^/]+)\/(.+?)\/?$/.exec(parsed.pathname);
+  if (glMatch && /(^|\.)gitlab\.com$/i.test(parsed.hostname)) {
+    const [, owner, repo, branch, subpath] = glMatch;
+    const repoUrl = `${parsed.origin}/${owner}/${repo.replace(/\.git$/i, '')}.git`;
+    return {
+      repoUrl,
+      branch: decodeURIComponent(branch),
+      subpath: normExplicit || normalizeGitSubpath(decodeURIComponent(subpath)),
+    };
+  }
+  return { repoUrl: clean, ...(normExplicit ? { subpath: normExplicit } : {}) };
+}
+
+export async function loadPluginFilesFromGitUrl(
+  gitUrl: string,
+  opts?: { subpath?: string; branch?: string }
+): Promise<Record<string, string>> {
+  const monorepo = parseGitMonorepoUrl(gitUrl, opts?.subpath);
+  const clean = monorepo.repoUrl;
+  const branch = String(opts?.branch || monorepo.branch || '').trim();
+  const subpath = monorepo.subpath;
   if (!clean || clean.startsWith('-') || /[\s\r\n\0]/.test(clean)) {
     throw new Error('URL repositori Git tidak valid.');
+  }
+  if (branch && (branch.startsWith('-') || /[\s\r\n\0]/.test(branch))) {
+    throw new Error('Nama branch Git tidak valid.');
   }
   let parsed: URL;
   try {
@@ -214,25 +276,56 @@ export async function loadPluginFilesFromGitUrl(gitUrl: string): Promise<Record<
     throw new Error(`URL Git ditolak oleh kebijakan keamanan: ${ssrfCheck.error || 'host tidak diizinkan'}`);
   }
 
+  const gitEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_ALLOW_PROTOCOL: 'https',
+  };
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-plugin-git-'));
   try {
-    await execFileAsync(
-      'git',
-      ['clone', '--depth', '1', '--single-branch', '--no-tags', '--', clean, tmpDir],
-      {
-        timeout: 20_000,
-        maxBuffer: 2 * 1024 * 1024,
-        env: {
-          ...process.env,
-          GIT_TERMINAL_PROMPT: '0',
-          GIT_ALLOW_PROTOCOL: 'https',
-        },
+    if (subpath) {
+      const cloneArgs = ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', '--single-branch', '--no-tags'];
+      if (branch) cloneArgs.push('--branch', branch);
+      cloneArgs.push('--', clean, tmpDir);
+      await execFileAsync('git', cloneArgs, { timeout: 25_000, maxBuffer: 2 * 1024 * 1024, env: gitEnv });
+      await execFileAsync('git', ['-C', tmpDir, 'sparse-checkout', 'init', '--cone'], {
+        timeout: 10_000,
+        env: gitEnv,
+      });
+      await execFileAsync('git', ['-C', tmpDir, 'sparse-checkout', 'set', '--', subpath], {
+        timeout: 10_000,
+        env: gitEnv,
+      });
+      await execFileAsync('git', ['-C', tmpDir, 'checkout'], { timeout: 20_000, env: gitEnv });
+
+      const realRoot = fs.realpathSync(tmpDir);
+      const targetDir = path.resolve(realRoot, subpath);
+      if (!fs.existsSync(targetDir)) {
+        throw new Error(`Subdirektori "${subpath}" tidak ditemukan di repositori.`);
       }
-    );
+      const realTarget = fs.realpathSync(targetDir);
+      if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${path.sep}`)) {
+        throw new Error('Subdirektori plugin keluar dari batas repositori.');
+      }
+      return loadPluginFilesFromFolder(realTarget, { isAdmin: false });
+    }
+
+    const cloneArgs = ['clone', '--depth', '1', '--single-branch', '--no-tags'];
+    if (branch) cloneArgs.push('--branch', branch);
+    cloneArgs.push('--', clean, tmpDir);
+    await execFileAsync('git', cloneArgs, {
+      timeout: 20_000,
+      maxBuffer: 2 * 1024 * 1024,
+      env: gitEnv,
+    });
     return loadPluginFilesFromFolder(tmpDir, { isAdmin: false });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Gagal mengunduh repositori Git plugin: ${msg}`, { cause: err });
+    const hint =
+      !subpath && /batas|terlalu banyak|MAX_PLUGIN_FILES|200/i.test(msg)
+        ? ' Repositori monorepo terlalu besar; isi field Subdirektori / Path (mis. src/filesystem) untuk memasang satu plugin.'
+        : '';
+    throw new Error(`Gagal mengunduh repositori Git plugin: ${msg}${hint}`, { cause: err });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

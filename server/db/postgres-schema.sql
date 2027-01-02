@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS provider_keys (
   ollama_options_json TEXT,
   supports_tools TEXT NOT NULL DEFAULT 'unknown',
   supports_vision TEXT NOT NULL DEFAULT 'unknown',
+  stream_connect_timeout_ms INTEGER NULL,
+  context_window INTEGER NULL,
   is_server_env BOOLEAN NOT NULL DEFAULT FALSE,
   is_disabled BOOLEAN NOT NULL DEFAULT FALSE,
   disabled_at TIMESTAMPTZ,
@@ -118,6 +120,7 @@ CREATE TABLE IF NOT EXISTS messages (
   tokens_out INTEGER,
   estimated_cost_usd DOUBLE PRECISION,
   version_id TEXT,
+  attachments_json TEXT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -537,7 +540,9 @@ VALUES
   ('021_admin_only_coarena_and_builtin_skills', 'Disable pre-existing non-admin Coarena provider keys and remove non-admin built-in skill preferences'),
   ('022_fase2_agent_core', 'Add project budgets/hooks columns, agent_turn_checkpoints, project_todos, and project_requirement_checklists tables'),
   ('023_dark_only_theme_migration', 'Migrate all users to dark-only theme'),
-  ('024_unified_plugins_and_mcp_oauth', 'Add installed_plugins table and MCP OAuth metadata columns')
+  ('024_unified_plugins_and_mcp_oauth', 'Add installed_plugins table and MCP OAuth metadata columns'),
+  ('025_desktop_local_folder', 'desktop_local_folder'),
+  ('026_provider_timeout_context_and_attachments', 'provider_timeout_context_and_attachments')
 ON CONFLICT (version) DO NOTHING;
 
 -- Core platform tables remain strictly in the platform schema (`users`, `sessions`, `projects`, `provider_keys`).

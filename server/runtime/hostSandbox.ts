@@ -1,8 +1,9 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { asyncDb, DATA_DIR } from '../db';
 import { scrubSecrets } from '../security';
+import { isLoopbackBindHost, scrubDesktopNativeChildEnv, terminateProcessTree } from './isolation';
 import { PersistentBashSession } from './persistentShell';
 
 export const HOST_SANDBOX_ACK_VALUE = 'yes-single-user-only';
@@ -56,13 +57,15 @@ export function isBashAvailable(): boolean {
 
 export function isDesktopMode(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = String(env.CARMEN_DESKTOP_MODE || '').trim().toLowerCase();
-  return raw === '1' || raw === 'true';
+  if (raw !== '1' && raw !== 'true') return false;
+  return isLoopbackBindHost(env.HOST);
 }
 
 export interface HostSandboxStaticCheckResult {
   requested: boolean;
   eligible: boolean;
   reason: string | null;
+  nativeShellFallback?: boolean;
 }
 
 export function evaluateHostSandboxStaticConfig(
@@ -106,6 +109,9 @@ export function evaluateHostSandboxStaticConfig(
 
   const bashOk = bashAvailableOverride !== undefined ? bashAvailableOverride : isBashAvailable();
   if (!bashOk) {
+    if (desktopMode) {
+      return { requested: true, eligible: true, reason: null, nativeShellFallback: true };
+    }
     return {
       requested: true,
       eligible: false,
@@ -114,7 +120,7 @@ export function evaluateHostSandboxStaticConfig(
     };
   }
 
-  return { requested: true, eligible: true, reason: null };
+  return { requested: true, eligible: true, reason: null, nativeShellFallback: false };
 }
 
 export function resolveHostAuditLogPath(env: NodeJS.ProcessEnv = process.env): string {
@@ -433,7 +439,7 @@ export class HostSandboxManager {
       mode: 'host',
       projectId,
       workspaceDir,
-      env,
+      env: scrubDesktopNativeChildEnv(env),
     });
     this.sessions.set(projectId, session);
     this.ensureIdleSweeper();
@@ -500,6 +506,125 @@ export class HostSandboxManager {
         durationMs: Date.now() - start,
         timedOut: false,
         killed: true,
+      };
+    }
+
+    const useNativeFallback =
+      isDesktopMode(opts.envOverride ?? process.env) &&
+      (opts.bashAvailableOverride !== undefined ? !opts.bashAvailableOverride : !isBashAvailable());
+
+    if (useNativeFallback) {
+      const resolvedWorkspace = path.resolve(opts.workspaceDir);
+      const isWin = process.platform === 'win32';
+      const shellBin = isWin ? 'cmd.exe' : '/bin/sh';
+      const shellArgs = isWin ? ['/d', '/s', '/c', opts.cmd] : ['-c', opts.cmd];
+      const scrubbed = scrubDesktopNativeChildEnv(opts.env);
+      const runResult = await new Promise<{
+        ok: boolean;
+        stdout: string;
+        stderr: string;
+        exitCode: number;
+        timedOut: boolean;
+        killed: boolean;
+        outputTruncated: boolean;
+      }>((resolve) => {
+        const MAX_OUT = 256 * 1024;
+        let stdout = '';
+        let stderr = '';
+        let outputTruncated = false;
+        let timedOut = false;
+        let killed = false;
+        let settled = false;
+
+        const child = spawn(shellBin, shellArgs, {
+          cwd: resolvedWorkspace,
+          env: scrubbed,
+          shell: false,
+          windowsHide: true,
+          detached: !isWin,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        opts.beforeRun?.();
+
+        const onAbort = () => {
+          killed = true;
+          terminateProcessTree(child, { driver: 'restricted-host', graceMs: 800 });
+        };
+        opts.signal?.addEventListener('abort', onAbort, { once: true });
+
+        const timer = opts.timeoutMs > 0
+          ? setTimeout(() => {
+              timedOut = true;
+              terminateProcessTree(child, { driver: 'restricted-host', graceMs: 800 });
+            }, opts.timeoutMs)
+          : null;
+        timer?.unref?.();
+
+        const pushChunk = (stream: 'stdout' | 'stderr', buf: Buffer) => {
+          const text = scrubSecrets(buf.toString('utf8'), opts.secretValues);
+          if (stream === 'stdout') {
+            if (stdout.length + text.length <= MAX_OUT) stdout += text;
+            else {
+              stdout += text.slice(0, Math.max(0, MAX_OUT - stdout.length));
+              outputTruncated = true;
+            }
+          } else {
+            if (stderr.length + text.length <= MAX_OUT) stderr += text;
+            else {
+              stderr += text.slice(0, Math.max(0, MAX_OUT - stderr.length));
+              outputTruncated = true;
+            }
+          }
+          opts.onChunk?.(stream, text);
+        };
+
+        child.stdout?.on('data', (d: Buffer) => pushChunk('stdout', d));
+        child.stderr?.on('data', (d: Buffer) => pushChunk('stderr', d));
+
+        const finish = (code: number) => {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          opts.signal?.removeEventListener('abort', onAbort);
+          resolve({
+            ok: !timedOut && !killed && code === 0,
+            stdout,
+            stderr,
+            exitCode: timedOut ? 124 : killed ? 130 : code,
+            timedOut,
+            killed,
+            outputTruncated,
+          });
+        };
+        child.once('error', (err) => {
+          stderr += `${stderr ? '\n' : ''}${err.message}`;
+          finish(127);
+        });
+        child.once('close', (code) => finish(typeof code === 'number' ? code : 1));
+      });
+
+      let cleanStderr = runResult.stderr;
+      if (runResult.outputTruncated) {
+        cleanStderr += `${cleanStderr ? '\n' : ''}[Output dipotong karena melebihi batas 256 KB]`;
+      }
+      if (runResult.timedOut) {
+        cleanStderr += `${cleanStderr ? '\n' : ''}[Timeout: perintah dihentikan setelah ${opts.timeoutMs}ms]`;
+      } else if (runResult.killed) {
+        cleanStderr += `${cleanStderr ? '\n' : ''}[Proses dihentikan]`;
+      }
+      const cleanStdout = runResult.stdout.trimEnd();
+      const trimmedStderr = cleanStderr.trimEnd();
+      const combined = [cleanStdout, trimmedStderr].filter(Boolean).join(cleanStdout && trimmedStderr ? '\n' : '');
+      return {
+        rejectedByGate: false,
+        ok: runResult.ok,
+        output: combined,
+        stdout: cleanStdout,
+        stderr: trimmedStderr,
+        exitCode: runResult.exitCode,
+        durationMs: Date.now() - start,
+        timedOut: runResult.timedOut,
+        killed: runResult.killed,
       };
     }
 

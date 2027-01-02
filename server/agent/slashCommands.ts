@@ -201,12 +201,23 @@ export async function dispatchSlashCommandAsync(params: {
   }
 
   if (cmd === 'compact') {
+    const { compactProjectMessagesHistoryAsync } = await import('./contextCompaction');
+    const res = await compactProjectMessagesHistoryAsync(params.projectId);
+    if (!res.compacted) {
+      return {
+        kind: 'instant',
+        text:
+          locale === 'en'
+            ? `Context is already compact (~${res.beforeTokens.toLocaleString('en-US')} tok). Automatic compaction remains active on long turns.`
+            : `Konteks sudah ringkas (~${res.beforeTokens.toLocaleString('id-ID')} tok). Pemadatan otomatis tetap aktif pada giliran panjang.`,
+      };
+    }
     return {
       kind: 'instant',
       text:
         locale === 'en'
-          ? 'Context compaction is active automatically on long turns and checkpoints are saved every 5 steps.'
-          : 'Pemadatan konteks otomatis aktif pada giliran panjang dan checkpoint disimpan setiap 5 langkah.',
+          ? `Compacted ${res.removedCount} older messages (~${res.beforeTokens.toLocaleString('en-US')} → ~${res.afterTokens.toLocaleString('en-US')} tok).`
+          : `Berhasil meringkas ${res.removedCount} pesan lama (~${res.beforeTokens.toLocaleString('id-ID')} → ~${res.afterTokens.toLocaleString('id-ID')} tok).`,
     };
   }
 

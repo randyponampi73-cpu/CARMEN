@@ -27,7 +27,7 @@ export function resolveTrustProxySetting(env: NodeJS.ProcessEnv = process.env): 
 // Strict 1mb default JSON limit without global rawBody buffering.
 // Large-payload routes parse their body ONLY AFTER requireAuth using route-scoped parsers.
 export const defaultJsonParser = express.json({ limit: '1mb' });
-export const chatJsonParser = express.json({ limit: '15mb' });
+export const chatJsonParser = express.json({ limit: '40mb' });
 export const skillImportJsonParser = express.json({ limit: '4mb' });
 export const importZipJsonParser = express.json({ limit: '75mb' });
 

@@ -1,13 +1,14 @@
 import { GoogleGenAI, Type, type FunctionDeclaration } from '@google/genai';
 import type { ProviderModel } from '../../src/types';
 import { readResponseTextWithLimit, safeOutboundFetch, scrubSecrets } from '../security';
-import { findCatalogEntry, isNonChatModel, loadModelCatalog, resolveModelTier } from './catalog';
+import { findCatalogEntry, isNonChatModel, loadModelCatalog, resolveKnownModelMetadata, resolveModelTier } from './catalog';
 import { resolveMaxOutputTokens } from './maxTokens';
 import { createStreamTextDeltaNormalizer } from './streamDelta';
 import {
   getSecretsToScrub,
   normalizeProviderError,
   parseRetryAfterMs,
+  resolveStreamConnectTimeoutMs,
   resolveStreamIdleTimeoutMs,
   type ChatStreamRequest,
   type ModelCapabilities,
@@ -107,8 +108,14 @@ export function buildGeminiContents(messages: ChatStreamRequest['messages']): Ar
     }
 
     const parts: Array<Record<string, unknown>> = [];
-    if (m.imageBase64 && m.imageMimeType) {
-      parts.push({ inlineData: { mimeType: m.imageMimeType, data: m.imageBase64 } });
+    const msgImages =
+      Array.isArray(m.images) && m.images.length > 0
+        ? m.images
+        : m.imageBase64 && m.imageMimeType
+          ? [{ base64: m.imageBase64, mimeType: m.imageMimeType }]
+          : [];
+    for (const img of msgImages) {
+      parts.push({ inlineData: { mimeType: img.mimeType, data: img.base64 } });
     }
     if (m.content.length > 0 || parts.length === 0) {
       parts.push({ text: m.content });
@@ -147,15 +154,20 @@ export class GeminiAdapter implements ProviderAdapter {
     this.clientFactory = deps?.clientFactory ?? createGeminiClient;
   }
 
-  capabilities(modelId: string): ModelCapabilities {
+  capabilities(modelId: string, config?: ProviderAdapterConfig): ModelCapabilities {
     const cached = this.discoveredCapabilities.get(modelId);
     const entry = findCatalogEntry('gemini', modelId);
+    const knownMeta = resolveKnownModelMetadata('gemini', modelId);
+    const configuredCtx =
+      typeof config?.contextWindow === 'number' && config.contextWindow > 0
+        ? config.contextWindow
+        : undefined;
     if (cached) {
       return {
         toolCalling: cached.toolCalling,
         vision: cached.vision,
-        maxContext: cached.maxContext !== 'unknown' ? cached.maxContext : entry?.maxContext ?? 'unknown',
-        maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : entry?.maxOutput ?? 'unknown',
+        maxContext: configuredCtx ?? (cached.maxContext !== 'unknown' ? cached.maxContext : entry?.maxContext ?? knownMeta?.maxContext ?? 'unknown'),
+        maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : entry?.maxOutput ?? knownMeta?.maxOutput ?? 'unknown',
       };
     }
     if (!entry) {
@@ -163,14 +175,14 @@ export class GeminiAdapter implements ProviderAdapter {
       return {
         toolCalling: isKnownGeminiChat ? 'yes' : 'unknown',
         vision: isKnownGeminiChat ? 'yes' : 'unknown',
-        maxContext: 'unknown',
-        maxOutput: 'unknown',
+        maxContext: configuredCtx ?? knownMeta?.maxContext ?? 'unknown',
+        maxOutput: knownMeta?.maxOutput ?? 'unknown',
       };
     }
     return {
       toolCalling: entry.toolCalling,
       vision: entry.vision,
-      maxContext: entry.maxContext,
+      maxContext: configuredCtx ?? entry.maxContext,
       maxOutput: entry.maxOutput,
     };
   }
@@ -210,6 +222,11 @@ export class GeminiAdapter implements ProviderAdapter {
           if (seen.has(modelId)) continue;
           seen.add(modelId);
           const entry = findCatalogEntry('gemini', modelId);
+          const knownMeta = resolveKnownModelMetadata('gemini', modelId);
+          const configuredCtx =
+            typeof config.contextWindow === 'number' && config.contextWindow > 0
+              ? config.contextWindow
+              : undefined;
           const { tier, tierNote } = resolveModelTier({
             provider: 'gemini',
             tierDeclared: config.tierDeclared,
@@ -220,8 +237,8 @@ export class GeminiAdapter implements ProviderAdapter {
           const isKnownGeminiChat = /^gemini-/i.test(modelId.trim()) && !nonChat;
           const toolCalling = entry?.toolCalling ?? (isKnownGeminiChat ? 'yes' : 'unknown');
           const vision = entry?.vision ?? (isKnownGeminiChat ? 'yes' : 'unknown');
-          const maxContext = item.inputTokenLimit ?? entry?.maxContext ?? 'unknown';
-          const maxOutput = item.outputTokenLimit ?? entry?.maxOutput ?? 'unknown';
+          const maxContext = configuredCtx ?? item.inputTokenLimit ?? entry?.maxContext ?? knownMeta?.maxContext ?? 'unknown';
+          const maxOutput = item.outputTokenLimit ?? entry?.maxOutput ?? knownMeta?.maxOutput ?? 'unknown';
           if (this.discoveredCapabilities.size >= 500 && !this.discoveredCapabilities.has(modelId)) {
             const oldest = this.discoveredCapabilities.keys().next().value;
             if (oldest !== undefined) this.discoveredCapabilities.delete(oldest);
@@ -346,15 +363,16 @@ export class GeminiAdapter implements ProviderAdapter {
         : undefined;
 
     const idleTimeoutMs = getGeminiStreamIdleTimeoutMs();
+    const firstTokenTimeoutMs = resolveStreamConnectTimeoutMs(180_000, config.streamConnectTimeoutMs);
     const streamController = new AbortController();
     let timedOutByIdle = false;
     let idleTimer: NodeJS.Timeout | null = null;
-    const armIdleTimer = () => {
+    const armIdleTimer = (ms = idleTimeoutMs) => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
         timedOutByIdle = true;
-        streamController.abort(new Error(`Gemini stream idle timeout after ${idleTimeoutMs}ms`));
-      }, idleTimeoutMs);
+        streamController.abort(new Error(`Gemini stream idle timeout after ${ms}ms`));
+      }, ms);
     };
     const onCallerAbort = () => {
       streamController.abort(signal?.reason);
@@ -368,7 +386,7 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     try {
-      armIdleTimer();
+      armIdleTimer(firstTokenTimeoutMs);
       const caps = this.capabilities(modelId);
       const stream = await ai.models.generateContentStream({
         model: modelId,

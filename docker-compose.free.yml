@@ -33,10 +33,24 @@ services:
       retries: 10
       start_period: 10s
 
+  docker-certs-init:
+    image: alpine:3.21
+    restart: "no"
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /certs/ca /certs/client /docker-data /app/data && chown -R 1000:1000 /certs/ca /certs/client /docker-data /app/data"]
+    volumes:
+      - docker_tls_ca:/certs/ca
+      - docker_tls_client:/certs/client
+      - docker_rootless_data:/docker-data
+      - carmen_data:/app/data
+
   docker-rootless:
     image: docker:27-dind-rootless
     restart: unless-stopped
     privileged: true
+    depends_on:
+      docker-certs-init:
+        condition: service_completed_successfully
     networks:
       - carmen_runner_net
     environment:
@@ -45,6 +59,7 @@ services:
       - docker_tls_ca:/certs/ca
       - docker_tls_client:/certs/client
       - docker_rootless_data:/home/rootless/.local/share/docker
+      - carmen_data:/app/data
     healthcheck:
       test: ["CMD-SHELL", "DOCKER_HOST=tcp://127.0.0.1:2376 DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH=/certs/client docker info >/dev/null 2>&1"]
       interval: 10s
@@ -84,7 +99,7 @@ services:
       CARMEN_REMOTE_RUNTIME_TOKEN: ${CARMEN_REMOTE_RUNTIME_TOKEN:?Set CARMEN_REMOTE_RUNTIME_TOKEN (32+ random chars)}
       CARMEN_SANDBOX_FREE: "1"
       CARMEN_SANDBOX_DRIVER: docker
-      CARMEN_SANDBOX_IMAGE: ${CARMEN_SANDBOX_IMAGE:-node:22-bookworm-slim}
+      CARMEN_SANDBOX_IMAGE: ${CARMEN_SANDBOX_IMAGE:-node:26-bookworm-slim}
       CARMEN_SANDBOX_CONTAINER_CPU_LIMIT: ${CARMEN_SANDBOX_CONTAINER_CPU_LIMIT:-2}
       CARMEN_SANDBOX_CONTAINER_MEM_LIMIT: ${CARMEN_SANDBOX_CONTAINER_MEM_LIMIT:-2048m}
       CARMEN_SANDBOX_CONTAINER_DISK_LIMIT: ${CARMEN_SANDBOX_CONTAINER_DISK_LIMIT:-5g}
@@ -211,7 +226,6 @@ networks:
     internal: true
   carmen_runner_net:
     driver: bridge
-    internal: true
 
 volumes:
   carmen_data:

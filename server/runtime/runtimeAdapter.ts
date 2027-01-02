@@ -1,6 +1,10 @@
 import type { DatabaseTableInfo, TerminalLogEntry } from '../../src/types';
 import { readResponseTextWithLimit, safeOutboundFetch, scrubSecrets, validateCustomBaseUrl } from '../security';
-import type { SandboxIsolationCapabilities, TrackedProcessInfo } from './isolation';
+import {
+  isDesktopNativeHostRunnerEnabled,
+  type SandboxIsolationCapabilities,
+  type TrackedProcessInfo,
+} from './isolation';
 import {
   projectRuntime,
   type CommandExecutionResult,
@@ -82,20 +86,24 @@ export class IsolatedSandboxRuntimeAdapter implements RuntimeAdapter {
 
   getCapabilities(): RuntimeAdapterCapabilities {
     const iso = this.inner.getIsolationCapabilities();
+    const desktopNative = isDesktopNativeHostRunnerEnabled();
+    const canExecute = iso.osLevelIsolation || desktopNative;
     return {
       id: this.id,
-      displayName: `Isolated Sandbox (${iso.driver})`,
+      displayName: desktopNative && !iso.osLevelIsolation
+        ? 'Desktop Native Runner'
+        : `Isolated Sandbox (${iso.driver})`,
       mode: 'server-isolated',
       license: 'Self-Hosted / Open-Source OS Isolation',
       supportsNode: true,
       supportsNpm: true,
-      supportsTerminal: iso.osLevelIsolation,
+      supportsTerminal: canExecute,
       supportsCustomBackend: true,
       supportsPersistentFs: true,
       supportsBrowserVerify: true,
       requiresServerHost: true,
-      available: iso.osLevelIsolation,
-      reason: iso.osLevelIsolation
+      available: canExecute,
+      reason: canExecute
         ? null
         : 'OS-level sandbox isolation is unavailable on this host; untrusted command execution fails closed.',
     };
@@ -103,12 +111,16 @@ export class IsolatedSandboxRuntimeAdapter implements RuntimeAdapter {
 
   async healthCheck(): Promise<RuntimeAdapterHealth> {
     const iso = this.inner.getIsolationCapabilities();
+    const desktopNative = isDesktopNativeHostRunnerEnabled();
+    const ok = iso.osLevelIsolation || desktopNative;
     return {
-      ok: iso.osLevelIsolation,
+      ok,
       adapterId: this.id,
       detail: iso.osLevelIsolation
         ? `OS-level isolation active via ${iso.driver}`
-        : `Fail-closed: OS-level isolation unavailable (driver=${iso.driver})`,
+        : desktopNative
+          ? 'Desktop native host runner active (workspace guard + env scrubbing)'
+          : `Fail-closed: OS-level isolation unavailable (driver=${iso.driver})`,
     };
   }
 

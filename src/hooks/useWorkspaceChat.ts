@@ -6,6 +6,8 @@ import { createStreamChunkCoalescer } from '../lib/streamThrottle';
 import type {
   AgentPlanSummary,
   AgentTaskState,
+  ChatAttachmentPayload,
+  ChatAttachmentSummary,
   ChecklistComplianceReport,
   CheckpointExtensionRequestEvent,
   EditablePlanStep,
@@ -33,6 +35,14 @@ export interface AttachedChatImage {
   label?: string;
 }
 
+export interface ContextUsageState {
+  estimatedTokens: number;
+  maxContext: number | null;
+  percent: number | null;
+  compacted?: boolean;
+  savedTokens?: number;
+}
+
 export interface UseWorkspaceChatParams {
   projectId: string;
   locale: Locale;
@@ -47,6 +57,8 @@ export interface UseWorkspaceChatParams {
   onConsumedInitialPrompt?: () => void;
   loadWorkspace: () => Promise<void>;
   handleRefreshPreview: () => Promise<void>;
+  onFatalStreamError?: () => void;
+  onDatabaseSynced?: () => void;
 }
 
 /**
@@ -68,6 +80,8 @@ export function useWorkspaceChat({
   onConsumedInitialPrompt,
   loadWorkspace,
   handleRefreshPreview,
+  onFatalStreamError,
+  onDatabaseSynced,
 }: UseWorkspaceChatParams) {
   const t = COPY[locale];
 
@@ -98,6 +112,8 @@ export function useWorkspaceChat({
     tokensOut: number;
     estimatedCostUsd?: number;
   } | null>(null);
+  const [contextUsage, setContextUsage] = useState<ContextUsageState | null>(null);
+  const [compactingContext, setCompactingContext] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState<PermissionRequestEvent[]>([]);
   const [resolvingApprovalIds, setResolvingApprovalIds] = useState<Record<string, boolean>>({});
   const [requirePlanApproval, setRequirePlanApproval] = useState(false);
@@ -184,7 +200,12 @@ export function useWorkspaceChat({
     async (
       promptText: string,
       img?: { base64?: string; mimeType?: string },
-      opts?: { resumeCheckpointId?: string }
+      opts?: {
+        resumeCheckpointId?: string;
+        recoveryMode?: boolean;
+        attachments?: ChatAttachmentPayload[];
+        attachmentSummaries?: ChatAttachmentSummary[];
+      }
     ) => {
       const activeModel =
         models.find((m) => `${m.providerKeyId}::${m.id}` === selectedModelKey) ?? models[0] ?? null;
@@ -257,6 +278,9 @@ export function useWorkspaceChat({
                   content: promptText,
                   mode,
                   toolEvents: [],
+                  ...(opts?.attachmentSummaries && opts.attachmentSummaries.length > 0
+                    ? { attachments: opts.attachmentSummaries }
+                    : {}),
                   createdAt: new Date().toISOString(),
                 },
               ],
@@ -271,6 +295,7 @@ export function useWorkspaceChat({
       userStoppedRef.current = false;
 
       let timedOut = false;
+      let hadFatalError = false;
       let idleTimeoutId: number | null = null;
       let pendingFilesMutated = false;
       const isUnrestrictedLocalOllama = activeModel.provider === 'ollama';
@@ -282,7 +307,7 @@ export function useWorkspaceChat({
           if (getTotalPendingInteractions() > 0) return;
           timedOut = true;
           abortController.abort();
-        }, 120_000);
+        }, 210_000);
       };
 
       const scheduleFilesSync = () => {
@@ -337,6 +362,8 @@ export function useWorkspaceChat({
             locale,
             requirePlanApproval: mode === 'build' ? requirePlanApproval : false,
             ...(opts?.resumeCheckpointId ? { resumeCheckpointId: opts.resumeCheckpointId } : {}),
+            ...(opts?.recoveryMode ? { recoveryMode: true } : {}),
+            ...(opts?.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
             providerKeyId: activeModel.providerKeyId,
             modelId: activeModel.id,
             imageBase64: img?.base64,
@@ -358,6 +385,12 @@ export function useWorkspaceChat({
                     ...(localKey.extraHeaders ? { extraHeaders: localKey.extraHeaders } : {}),
                     supportsTools: localKey.supportsTools,
                     supportsVision: localKey.supportsVision,
+                    ...(typeof localKey.streamConnectTimeoutMs === 'number'
+                      ? { streamConnectTimeoutMs: localKey.streamConnectTimeoutMs }
+                      : {}),
+                    ...(typeof localKey.contextWindow === 'number'
+                      ? { contextWindow: localKey.contextWindow }
+                      : {}),
                     ...(localKey.ollamaOptions ? { ollamaOptions: localKey.ollamaOptions } : {}),
                   },
                 }
@@ -464,6 +497,8 @@ export function useWorkspaceChat({
           if (res.status === 401) {
             notifyUnauthorized(msg || t.sessionMissing);
           }
+          hadFatalError = true;
+          onFatalStreamError?.();
           setStreamError(msg || (locale === 'id' ? 'Permintaan AI gagal.' : 'AI request failed.'));
           return;
         }
@@ -499,6 +534,18 @@ export function useWorkspaceChat({
                 estimatedCostUsd:
                   typeof payload.estimatedCostUsd === 'number' ? payload.estimatedCostUsd : undefined,
               });
+            } else if (eventName === 'context_usage') {
+              const estTokens = Number(payload.estimatedTokens) || 0;
+              const maxCtxRaw = Number(payload.maxContextTokens ?? payload.maxContext);
+              const maxCtx = Number.isFinite(maxCtxRaw) && maxCtxRaw > 0 ? maxCtxRaw : null;
+              const percent = maxCtx ? Math.min(100, Math.round((estTokens / maxCtx) * 100)) : null;
+              setContextUsage({
+                estimatedTokens: estTokens,
+                maxContext: maxCtx,
+                percent,
+                compacted: Boolean(payload.compacted),
+                savedTokens: typeof payload.savedTokens === 'number' ? payload.savedTokens : undefined,
+              });
             } else if (eventName === 'fallback' && payload.toModel) {
               setFallbackNotice(payload as FallbackEvent);
             } else if (eventName === 'tool_event') {
@@ -522,6 +569,15 @@ export function useWorkspaceChat({
                 pendingFilesMutated = true;
                 scheduleFilesSync();
                 schedulePreviewReload();
+              }
+              if (
+                act.status === 'success' &&
+                ((act.tool === 'run_command' &&
+                  /db:sync|schema\.sql|sqlite/i.test(String(act.target || ''))) ||
+                  ((act.tool === 'write_file' || act.tool === 'edit_file') &&
+                    /schema\.sql/i.test(String(act.target || ''))))
+              ) {
+                onDatabaseSynced?.();
               }
             } else if (eventName === 'skill_discovery') {
               if (payload.disabled || payload.selectedCount === 0) {
@@ -784,7 +840,9 @@ export function useWorkspaceChat({
               setLoadedInstructions(rawList.map(String).filter(Boolean));
             } else if (eventName === 'error' && payload.message) {
               streamCoalescer.flushNow();
+              hadFatalError = true;
               setStreamError(payload.message);
+              onFatalStreamError?.();
             } else if (eventName === 'done') {
               streamCoalescer.flushNow();
               if (payload.filesMutated) {
@@ -856,14 +914,17 @@ export function useWorkspaceChat({
       } catch (err) {
         if (!isMountedRef.current || activeStreamIdRef.current !== myStreamId) return;
         if (timedOut) {
+          hadFatalError = true;
           setStreamError(
             locale === 'id'
-              ? 'Tidak ada respons dari model AI selama 120 detik. Coba lagi atau ganti model.'
-              : 'No response from AI model for 120 seconds. Try again or switch models.'
+              ? 'Tidak ada respons dari model AI selama 210 detik. Coba lagi atau ganti model.'
+              : 'No response from AI model for 210 seconds. Try again or switch models.'
           );
+          onFatalStreamError?.();
         } else if (userStoppedRef.current || (err instanceof DOMException && err.name === 'AbortError')) {
           // User explicitly clicked Stop
         } else {
+          hadFatalError = true;
           setStreamError(
             err instanceof Error
               ? err.message
@@ -871,6 +932,7 @@ export function useWorkspaceChat({
                 ? 'Koneksi terputus saat streaming.'
                 : 'Connection dropped while streaming.'
           );
+          onFatalStreamError?.();
         }
       } finally {
         streamCoalescer.cancel();
@@ -908,6 +970,9 @@ export function useWorkspaceChat({
             );
           } else if (!usedBrowserDirectFallback) {
             await loadWorkspace();
+            if (hadFatalError) {
+              onFatalStreamError?.();
+            }
             if (pendingFilesMutated) {
               refreshCommands();
             }
@@ -952,6 +1017,8 @@ export function useWorkspaceChat({
       handleRefreshPreview,
       loadWorkspace,
       refreshCommands,
+      onFatalStreamError,
+      onDatabaseSynced,
     ]
   );
 
@@ -1109,9 +1176,64 @@ export function useWorkspaceChat({
     void handleSendPrompt(
       locale === 'id' ? 'lanjutkan' : 'continue',
       undefined,
-      resumableCheckpointId ? { resumeCheckpointId: resumableCheckpointId } : undefined
+      resumableCheckpointId
+        ? { resumeCheckpointId: resumableCheckpointId, recoveryMode: true }
+        : { recoveryMode: true }
     );
   }, [handleSendPrompt, locale, resumableCheckpointId]);
+
+  const handleCompactContext = useCallback(async () => {
+    if (compactingContext || streaming || !projectId) return;
+    setCompactingContext(true);
+    try {
+      const res = await api.compactChatContext(projectId);
+      if (!isMountedRef.current) return;
+      if (res.compacted) {
+        const activeM =
+          models.find((m) => `${m.providerKeyId}::${m.id}` === selectedModelKey) ?? models[0] ?? null;
+        const maxCtx = activeM && typeof activeM.maxContext === 'number' && activeM.maxContext > 0
+          ? activeM.maxContext
+          : null;
+        setContextUsage({
+          estimatedTokens: res.afterTokens,
+          maxContext: maxCtx,
+          percent: maxCtx ? Math.min(100, Math.round((res.afterTokens / maxCtx) * 100)) : null,
+          compacted: true,
+          savedTokens: Math.max(0, res.beforeTokens - res.afterTokens),
+        });
+        setStreamWarning(
+          `${t.compactContextDone} (${res.beforeTokens.toLocaleString(locale === 'id' ? 'id-ID' : 'en-US')} → ${res.afterTokens.toLocaleString(locale === 'id' ? 'id-ID' : 'en-US')} tok).`
+        );
+      } else {
+        setStreamWarning(t.compactContextNoop);
+      }
+      await loadWorkspace();
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      setStreamError(
+        err instanceof Error
+          ? err.message
+          : locale === 'id'
+            ? 'Gagal meringkas konteks.'
+            : 'Failed to compact context.'
+      );
+    } finally {
+      if (isMountedRef.current) {
+        setCompactingContext(false);
+      }
+    }
+  }, [
+    compactingContext,
+    streaming,
+    projectId,
+    isMountedRef,
+    models,
+    selectedModelKey,
+    locale,
+    t.compactContextDone,
+    t.compactContextNoop,
+    loadWorkspace,
+  ]);
 
   const handleStopStream = useCallback(() => {
     userStoppedRef.current = true;
@@ -1214,6 +1336,9 @@ export function useWorkspaceChat({
     streamingStageTarget,
     lastVerificationGate,
     streamingUsage,
+    contextUsage,
+    compactingContext,
+    handleCompactContext,
     pendingApprovals: showLiveGates ? pendingApprovals : [],
     pendingPlanApprovals: showLiveGates ? pendingPlanApprovals : [],
     pendingQuestions: showLiveGates ? pendingQuestions : [],

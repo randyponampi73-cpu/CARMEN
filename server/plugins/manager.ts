@@ -163,6 +163,8 @@ function toPublicPlugin(row: InstalledPluginRow): PublicInstalledPluginRecord {
 export interface PluginSourceInput {
   sourceType: PluginSourceType;
   gitUrl?: string;
+  gitSubpath?: string;
+  gitBranch?: string;
   zipBase64?: string;
   folderPath?: string;
   mcpJson?: string;
@@ -185,8 +187,11 @@ export async function parsePluginFromSourceAsync(input: PluginSourceInput): Prom
   }
   if (input.sourceType === 'git') {
     const gitUrl = String(input.gitUrl || '').trim();
-    const files = await loadPluginFilesFromGitUrl(gitUrl);
-    return parseUnifiedPluginFromFiles(files, { sourceType: 'git', sourceRef: gitUrl });
+    const gitSubpath = typeof input.gitSubpath === 'string' && input.gitSubpath.trim() ? input.gitSubpath.trim() : undefined;
+    const gitBranch = typeof input.gitBranch === 'string' && input.gitBranch.trim() ? input.gitBranch.trim() : undefined;
+    const files = await loadPluginFilesFromGitUrl(gitUrl, { subpath: gitSubpath, branch: gitBranch });
+    const sourceRef = gitSubpath ? `${gitUrl}#${gitSubpath}` : gitUrl;
+    return parseUnifiedPluginFromFiles(files, { sourceType: 'git', sourceRef });
   }
   if (input.sourceType === 'json') {
     const rawJson = String(input.mcpJson || '').trim();

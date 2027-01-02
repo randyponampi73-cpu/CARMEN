@@ -303,7 +303,8 @@ export async function listResumableTurnCheckpointsAsync(
             '[]' AS checklist_json, '[]' AS todo_json, '[]' AS tool_events_json,
             stop_reason, created_at, updated_at
        FROM agent_turn_checkpoints
-      WHERE project_id = ? AND user_id = ? AND status IN ('paused', 'interrupted', 'active')
+      WHERE project_id = ? AND user_id = ?
+        AND (status IN ('paused', 'interrupted', 'active') OR (status = 'failed' AND step_count > 0))
       ORDER BY updated_at DESC
       LIMIT ?`,
     projectId,

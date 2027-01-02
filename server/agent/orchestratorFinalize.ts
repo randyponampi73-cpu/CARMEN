@@ -507,12 +507,17 @@ export async function finalizeAgentTurnAsync(input: FinalizeAgentTurnInput): Pro
     }
   }
 
+  const canContinue = Boolean(
+    !aborted &&
+      checkpointId &&
+      (incomplete || (Boolean(lastStreamError) && (modelCallCount > 0 || toolCallCount > 0 || filesMutated)))
+  );
   emit('done', {
     message: saved,
     filesMutated,
     usedProviderKeyId: activeRoute.adapterConfig.providerKeyId,
-    incomplete,
-    canContinue: incomplete && !lastStreamError && !aborted,
+    incomplete: incomplete || Boolean(lastStreamError && (modelCallCount > 0 || toolCallCount > 0 || filesMutated)),
+    canContinue,
     ...(checkpointId ? { checkpointId } : {}),
     stopReason: aborted
       ? 'aborted'

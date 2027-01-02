@@ -52,6 +52,7 @@ interface AuthViewProps {
   demoEnabled: boolean;
   emailEnabled: boolean;
   passwordResetEmailEnabled?: boolean;
+  needsAdminSetup?: boolean;
   initialNotice?: string | null;
   onToggleLocale: () => void;
   onAuthenticated: (user: UserProfile, showOnboarding: boolean) => void | Promise<void>;
@@ -84,6 +85,7 @@ export function AuthView({
   demoEnabled,
   emailEnabled,
   passwordResetEmailEnabled = false,
+  needsAdminSetup = false,
   initialNotice,
   onToggleLocale,
   onAuthenticated,
@@ -95,6 +97,7 @@ export function AuthView({
   );
   const [email, setEmail] = useState<string>(readRememberedEmail);
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [name, setName] = useState('');
   const [magicToken, setMagicToken] = useState('');
   const [magicAwaitingCode, setMagicAwaitingCode] = useState(false);
@@ -263,6 +266,165 @@ export function AuthView({
       switchAuthMode(next.id);
       document.getElementById(`${tabBaseId}-tab-${next.id}`)?.focus();
     }
+  }
+
+  async function handleSetupAdminSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (loading) return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail !== email) setEmail(cleanEmail);
+    setError(null);
+    if (password !== confirmPassword) {
+      setError(t.setupAdminPasswordMismatch);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.setupAdmin({
+        email: cleanEmail,
+        password,
+        name: name.trim() || 'Admin',
+      });
+      saveRememberedEmail(res.user.email || cleanEmail);
+      await onAuthenticated(res.user, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.authDemoErrorFallback);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (needsAdminSetup) {
+    return (
+      <div className="min-h-dvh w-full carmen-canvas-bg text-[var(--text)] flex flex-col pt-safe pb-safe">
+        <header className="w-full border-b border-[var(--border)] bg-[var(--bg)] shrink-0">
+          <div className="h-14 max-w-[1280px] mx-auto px-4 sm:px-6 flex items-center justify-between gap-3">
+            <div className="flex items-center">
+              <CarmenLogo size="md" />
+            </div>
+            <button
+              type="button"
+              onClick={onToggleLocale}
+              aria-label={t.switchLangLabel}
+              className="h-9 sm:h-8 px-2.5 rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)] text-[12px] font-mono font-medium text-[var(--text)] flex items-center gap-1.5 cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={1.6} />
+              <span>{locale.toUpperCase()}</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 flex flex-col items-center justify-center px-4 sm:px-6 py-10 sm:py-12">
+          <div className="w-full max-w-[420px] rounded-[14px] border border-[var(--border-strong)] bg-[var(--surface)] carmen-card-hairline p-6 sm:p-7 shadow-[var(--shadow-float)]">
+            <div className="text-center mb-5">
+              <h1 className="text-[22px] font-semibold tracking-tight leading-tight text-[var(--text)] mb-1.5">
+                {t.setupAdminTitle}
+              </h1>
+              <p className="text-[13px] text-[var(--text-muted)]">{t.setupAdminSubtitle}</p>
+            </div>
+            {error && (
+              <div
+                role="alert"
+                className="mb-4 flex items-start gap-2 rounded-[var(--radius-sm)] border border-[var(--error)] bg-[var(--error-soft)] px-3 py-2.5 text-[13px] text-[var(--error-text)]"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
+                <span>{error}</span>
+              </div>
+            )}
+            <form onSubmit={(e) => void handleSetupAdminSubmit(e)} className="space-y-3.5">
+              <div>
+                <label htmlFor="setup-admin-name" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                  {t.authNameLabel}
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.6} />
+                  <input
+                    id="setup-admin-name"
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Admin"
+                    className="w-full h-10 pl-9 pr-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="setup-admin-email" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                  {t.authEmailLabel}
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.6} />
+                  <input
+                    id="setup-admin-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="admin@example.com"
+                    className="w-full h-10 pl-9 pr-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="setup-admin-password" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                  {t.authPasswordLabel}
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.6} />
+                  <input
+                    id="setup-admin-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={10}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full h-10 pl-9 pr-10 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? t.authHidePassword : t.authShowPassword}
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="h-8 w-8 absolute right-1 top-1/2 -translate-y-1/2 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" strokeWidth={1.6} /> : <Eye className="w-4 h-4" strokeWidth={1.6} />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="setup-admin-confirm" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                  {t.setupAdminConfirmPassword}
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.6} />
+                  <input
+                    id="setup-admin-confirm"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={10}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full h-10 pl-9 pr-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full h-10 mt-1 rounded-[var(--radius-sm)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[13px] font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {loading && <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.8} />}
+                <span>{t.setupAdminButton}</span>
+                {!loading && <ArrowRight className="w-4 h-4" strokeWidth={1.8} />}
+              </button>
+            </form>
+          </div>
+        </main>
+      </div>
+    );
   }
 
   return (

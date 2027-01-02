@@ -1,5 +1,5 @@
 import { AlertCircle, Cpu, KeyRound, Monitor, User } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { resolveModelIdentity } from '../../shared/modelIdentity';
 import { COPY } from '../i18n';
 import { api, removeLocalOnlyKey } from '../lib/api';
@@ -77,6 +77,28 @@ export function SettingsView({
   const [showAllCatalogModels, setShowAllCatalogModels] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deletePassword, setDeletePassword] = useState('');
+  const [desktopSettings, setDesktopSettings] = useState<{
+    desktopMode: boolean;
+    commandPolicy: 'smart' | 'ask-all';
+  } | null>(null);
+  const [savingDesktopPolicy, setSavingDesktopPolicy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getDesktopSettings()
+      .then((res) => {
+        if (!cancelled && res.desktopMode) {
+          setDesktopSettings(res);
+        }
+      })
+      .catch(() => {
+        // Non-desktop or offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const { filteredModels, hiddenNonChatCount } = useMemo(() => {
     let hidden = 0;
@@ -225,23 +247,71 @@ export function SettingsView({
 
           <div id={`${tabBaseId}-panel`} role="tabpanel" aria-labelledby={`${tabBaseId}-tab-${tab}`}>
             {tab === 'providers' && (
-              <ProvidersTab
-                user={user}
-                keys={keys}
-                masterKeyConfigured={masterKeyConfigured}
-                decryptionWarning={decryptionWarning}
-                busyKeyId={busyKeyId}
-                onBusyKeyIdChange={setBusyKeyId}
-                onError={setSettingsError}
-                onRefreshKeysAndModels={onRefreshKeysAndModels}
-                onOpenBuiltInModal={(provider) => setModalSpec({ mode: 'builtin', provider })}
-                onOpenCustomModal={(presetId) => setModalSpec({ mode: 'custom', presetId })}
-                onOpenRotateModal={(keyRecord) => setModalSpec({ mode: 'rotate', editingKey: keyRecord })}
-                onRequestDeleteKey={(keyRecord) => {
-                  setDeleteKeyError(null);
-                  setDeleteKeyTarget(keyRecord);
-                }}
-              />
+              <div className="space-y-5">
+                {desktopSettings?.desktopMode && (
+                  <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-3">
+                    <div>
+                      <h2 className="text-[14px] font-semibold text-[var(--text)]">{t.desktopRunnerTitle}</h2>
+                      <p className="text-[12.5px] text-[var(--text-muted)] mt-0.5">{t.desktopRunnerSubtitle}</p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {(
+                        [
+                          ['smart', t.desktopPolicySmart],
+                          ['ask-all', t.desktopPolicyAskAll],
+                        ] as const
+                      ).map(([policy, label]) => {
+                        const selected = desktopSettings.commandPolicy === policy;
+                        return (
+                          <button
+                            key={policy}
+                            type="button"
+                            disabled={savingDesktopPolicy}
+                            aria-pressed={selected}
+                            onClick={async () => {
+                              if (selected) return;
+                              setSettingsError(null);
+                              setSavingDesktopPolicy(true);
+                              try {
+                                const updated = await api.updateDesktopSettings({ commandPolicy: policy });
+                                setDesktopSettings(updated);
+                              } catch (err) {
+                                setSettingsError(err instanceof Error ? err.message : String(err));
+                              } finally {
+                                setSavingDesktopPolicy(false);
+                              }
+                            }}
+                            className={`text-left px-3.5 py-2.5 rounded-[8px] border text-[12.5px] font-medium cursor-pointer transition-colors disabled:opacity-50 ${
+                              selected
+                                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text)]'
+                                : 'border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <ProvidersTab
+                  user={user}
+                  keys={keys}
+                  masterKeyConfigured={masterKeyConfigured}
+                  decryptionWarning={decryptionWarning}
+                  busyKeyId={busyKeyId}
+                  onBusyKeyIdChange={setBusyKeyId}
+                  onError={setSettingsError}
+                  onRefreshKeysAndModels={onRefreshKeysAndModels}
+                  onOpenBuiltInModal={(provider) => setModalSpec({ mode: 'builtin', provider })}
+                  onOpenCustomModal={(presetId) => setModalSpec({ mode: 'custom', presetId })}
+                  onOpenRotateModal={(keyRecord) => setModalSpec({ mode: 'rotate', editingKey: keyRecord })}
+                  onRequestDeleteKey={(keyRecord) => {
+                    setDeleteKeyError(null);
+                    setDeleteKeyTarget(keyRecord);
+                  }}
+                />
+              </div>
             )}
 
             {tab === 'models' && (

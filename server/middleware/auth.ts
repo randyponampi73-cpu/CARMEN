@@ -15,6 +15,55 @@ import { sanitizeUserProviderRefForRole } from '../providers/accessPolicy';
 import { asyncHandler, type ProxyHelpers } from './httpHelpers';
 
 export const SESSION_COOKIE = 'carmen_session';
+export const DESKTOP_TOKEN_COOKIE = 'carmen_desktop_token';
+export const DESKTOP_TOKEN_HEADER = 'x-carmen-desktop-token';
+
+export function isDesktopLoopbackAutoAdminEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const desktopRaw = String(env.CARMEN_DESKTOP_MODE || '').trim().toLowerCase();
+  if (desktopRaw !== '1' && desktopRaw !== 'true') return false;
+  const hostRaw = String(env.HOST || '').trim().toLowerCase();
+  return hostRaw === '127.0.0.1' || hostRaw === 'localhost' || hostRaw === '::1' || hostRaw === '[::1]';
+}
+
+export function isLoopbackRemoteAddress(req: Request): boolean {
+  const raw = String(req.socket?.remoteAddress || req.ip || '').trim().toLowerCase();
+  return raw === '127.0.0.1' || raw === '::1' || raw === '::ffff:127.0.0.1';
+}
+
+export function verifyDesktopBootstrapToken(req: Request, env: NodeJS.ProcessEnv = process.env): boolean {
+  const expected = String(env.CARMEN_DESKTOP_AUTH_TOKEN || '').trim();
+  if (!expected) return false;
+  const headerRaw = req.headers[DESKTOP_TOKEN_HEADER];
+  const headerVal = Array.isArray(headerRaw) ? String(headerRaw[0] || '') : String(headerRaw || '');
+  const cookieVal = String(
+    ((req as Request & { cookies?: Record<string, string> }).cookies || {})[DESKTOP_TOKEN_COOKIE] || ''
+  );
+  const candidate = (headerVal || cookieVal).trim();
+  if (!candidate) return false;
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(candidate, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function desktopLoopbackGuard(req: Request, res: Response, next: NextFunction): void {
+  if (!isDesktopLoopbackAutoAdminEnabled()) {
+    return next();
+  }
+  const reqPath = String(req.path || '');
+  if (reqPath === '/health' || reqPath === '/ready') {
+    return next();
+  }
+  const configuredToken = String(process.env.CARMEN_DESKTOP_AUTH_TOKEN || '').trim();
+  if (!configuredToken || !isLoopbackRemoteAddress(req) || !verifyDesktopBootstrapToken(req)) {
+    res.status(403).json({
+      error: 'Akses loopback desktop memerlukan token sesi aplikasi Electron yang valid.',
+      code: 'DESKTOP_TOKEN_REQUIRED',
+    });
+    return;
+  }
+  return next();
+}
 
 export interface AuthedRequest extends Request<Record<string, string>> {
   user?: UserProfile;

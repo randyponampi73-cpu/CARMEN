@@ -156,6 +156,8 @@ export function registerWorkspaceRoutes(app: Express, deps: WorkspaceRoutesDeps)
       messages: messages.map((m) => {
         const parsedToolEventsRaw = parseJsonColumn<unknown>(m.tool_events_json, []);
         const parsedToolEvents = Array.isArray(parsedToolEventsRaw) ? parsedToolEventsRaw : [];
+        const parsedAttachmentsRaw = parseJsonColumn<unknown>(m.attachments_json, []);
+        const parsedAttachments = Array.isArray(parsedAttachmentsRaw) ? parsedAttachmentsRaw : [];
         return {
           id: String(m.id),
           projectId: String(m.project_id),
@@ -164,6 +166,7 @@ export function registerWorkspaceRoutes(app: Express, deps: WorkspaceRoutesDeps)
           mode: String(m.mode || 'build') as 'build' | 'discuss',
           plan: (m.plan as string | null) ?? null,
           toolEvents: parsedToolEvents,
+          ...(parsedAttachments.length > 0 ? { attachments: parsedAttachments } : {}),
           provider: (m.provider as string | null) ?? null,
           model: (m.model as string | null) ?? null,
           tokensIn: m.tokens_in !== null ? Number(m.tokens_in) : null,

@@ -356,9 +356,12 @@ describe('PostgreSQL Compatibility Layer & Repositories', () => {
     assert.equal(tenantRes.rowCount, 1);
     assert.ok(mock.executedSql.some((s) => s.includes('SET LOCAL search_path TO "tenant_prj_alpha_1"')));
 
+    const localUsersRes = await pgClient.queryTenant('prj_alpha-1', 'SELECT * FROM users');
+    assert.equal(localUsersRes.tenantSchema, 'tenant_prj_alpha_1');
+
     await assert.rejects(
-      () => pgClient.queryTenant('prj_alpha-1', 'SELECT * FROM users'),
-      /isolasi multi-tenant/i
+      () => pgClient.queryTenant('prj_alpha-1', 'SELECT * FROM public.users'),
+      /lintas-skema|isolasi|skema/i
     );
 
     assert.ok(mock.txLogs.includes('BEGIN'));
@@ -526,8 +529,8 @@ describe('PostgreSQL Compatibility Layer & Repositories', () => {
 
     // Multi-stage Dockerfile builds client & runs compiled server as non-root user
     const dockerfile = fs.readFileSync(path.resolve(process.cwd(), 'Dockerfile'), 'utf8');
-    assert.match(dockerfile, /FROM\s+node:22-bookworm-slim\s+AS\s+builder/i);
-    assert.match(dockerfile, /FROM\s+node:22-bookworm-slim\s+AS\s+prod-deps/i);
+    assert.match(dockerfile, /FROM\s+node:26-bookworm-slim\s+AS\s+builder/i);
+    assert.match(dockerfile, /FROM\s+node:26-bookworm-slim\s+AS\s+prod-deps/i);
     assert.match(dockerfile, /npm\s+ci/i);
     assert.doesNotMatch(dockerfile, /bun\.lock/i, 'Dockerfile must use package-lock.json, not bun.lock');
     assert.match(dockerfile, /USER\s+node/);
@@ -715,13 +718,14 @@ describe('PostgreSQL Compatibility Layer & Repositories', () => {
     assert.equal(validateTenantQuerySql("SELECT pg_relation_filepath('todos')", pid).safe, false);
     assert.equal(validateTenantQuerySql('SELECT lo_create(0)', pid).safe, false);
     assert.equal(validateTenantQuerySql('SELECT * FROM LATERAL pg_stat_get_activity(NULL)', pid).safe, false);
-    assert.equal(validateTenantQuerySql('SELECT * FROM todos, LATERAL (SELECT * FROM users) x', pid).safe, false);
-    assert.equal(validateTenantQuerySql('ANALYZE users', pid).safe, false);
-    assert.equal(validateTenantQuerySql('ANALYZE VERBOSE users', pid).safe, false);
-    assert.equal(validateTenantQuerySql('CREATE INDEX idx_u ON users (id)', pid).safe, false);
-    assert.equal(validateTenantQuerySql('CREATE UNIQUE INDEX idx_u2 ON ONLY users (email)', pid).safe, false);
-    // Legitimate tenant index & ANALYZE remain allowed
+    assert.equal(validateTenantQuerySql('SELECT * FROM todos, LATERAL (SELECT * FROM public.users) x', pid).safe, false);
+    assert.equal(validateTenantQuerySql('ANALYZE public.users', pid).safe, false);
+    assert.equal(validateTenantQuerySql('ANALYZE VERBOSE public.users', pid).safe, false);
+    assert.equal(validateTenantQuerySql('CREATE INDEX idx_u ON public.users (id)', pid).safe, false);
+    assert.equal(validateTenantQuerySql('CREATE UNIQUE INDEX idx_u2 ON ONLY public.users (email)', pid).safe, false);
+    // Legitimate tenant index & ANALYZE remain allowed (including generic app table names)
     assert.equal(validateTenantQuerySql('CREATE INDEX idx_todos_title ON todos (title)', pid).safe, true);
+    assert.equal(validateTenantQuerySql('CREATE INDEX idx_users_email ON users (email)', pid).safe, true);
     assert.equal(validateTenantQuerySql('ANALYZE todos', pid).safe, true);
   });
 
@@ -815,11 +819,11 @@ describe('PostgreSQL Compatibility Layer & Repositories', () => {
 
     const pid = 'prj_sec_audit_reg2';
     for (const sql of [
-      'DROP TABLE todos, users',
-      'DROP TABLE IF EXISTS todos, users CASCADE',
-      'TRUNCATE todos, users',
-      'TRUNCATE TABLE todos, users RESTART IDENTITY',
-      'ANALYZE todos, users',
+      'DROP TABLE todos, public.users',
+      'DROP TABLE IF EXISTS todos, public.users CASCADE',
+      'TRUNCATE todos, public.users',
+      'TRUNCATE TABLE todos, public.users RESTART IDENTITY',
+      'ANALYZE todos, public.users',
       'REASSIGN OWNED BY current_user TO postgres',
     ]) {
       assert.equal(validateTenantQuerySql(sql, pid).safe, false, `Expected blocked SQL: ${sql}`);
@@ -1199,5 +1203,33 @@ describe('PostgreSQL Compatibility Layer & Repositories', () => {
       if (prevRole === undefined) delete process.env.CARMEN_PG_TENANT_ROLE;
       else process.env.CARMEN_PG_TENANT_ROLE = prevRole;
     }
+  });
+
+  it('P1-10: allows PGSSLMODE=disable for internal Docker and loopback hosts in production while rejecting external hosts', () => {
+    assert.throws(
+      () =>
+        parsePostgresConfig({
+          NODE_ENV: 'production',
+          DATABASE_URL: 'postgresql://carmen:secret@db.external.example.com:5432/carmen',
+          PGSSLMODE: 'disable',
+        }),
+      /PGSSLMODE="disable".*produksi/i
+    );
+
+    const internalProdCfg = parsePostgresConfig({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://carmen:secret@postgres:5432/carmen',
+      PGSSLMODE: 'disable',
+    });
+    assert.ok(internalProdCfg, 'Internal Docker host postgres must allow PGSSLMODE=disable in production');
+    assert.equal(internalProdCfg.sslMode, 'disable');
+
+    const loopbackProdCfg = parsePostgresConfig({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://carmen:secret@127.0.0.1:5432/carmen',
+      PGSSLMODE: 'disable',
+    });
+    assert.ok(loopbackProdCfg, 'Loopback host 127.0.0.1 must allow PGSSLMODE=disable in production');
+    assert.equal(loopbackProdCfg.sslMode, 'disable');
   });
 });

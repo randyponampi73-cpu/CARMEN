@@ -12,6 +12,8 @@ import {
   type ProviderAdapterConfig,
 } from '../providers';
 import { resolveEffectiveFreeSandboxStatusAsync } from '../runtime/freeContainer';
+import { isDesktopMode } from '../runtime/hostSandbox';
+import { getDesktopCommandPolicyAsync } from '../services/adminService';
 import {
   formatDependenciesMissingError,
   getWorkspacePaths,
@@ -105,13 +107,15 @@ import {
 import {
   compactLoopMessages,
   compactLoopMessagesWithSummaryAsync,
-  estimateMessagesChars,
+  computeProactiveCompactionBudget,
+  estimateMessagesTokens,
   getRecentHistoryForPromptAsync,
   NO_WRITE_RETRY_PROMPT,
   normalizeMessagesForRoute,
   optimizeLoopMessagesForTokens,
   StructuredActionStreamFilter,
 } from './contextCompaction';
+import { buildPartialRecoveryPrompt, scanProjectForIncompleteFiles } from './partialRecovery';
 import { executeTool, findProjectLockedPathAsync, userPromptRequestsFullRewrite } from './toolExecutor';
 import {
   evaluateToolPermissionRequirement,
@@ -155,6 +159,8 @@ export interface RunAgentTurnParams {
   mode: 'build' | 'discuss';
   imageBase64?: string;
   imageMimeType?: string;
+  images?: Array<{ base64: string; mimeType: string; name?: string }>;
+  attachmentsJson?: string | null;
   adapterConfig: ProviderAdapterConfig;
   modelId: string;
   fallbackCandidates?: RouteCandidate[];
@@ -167,6 +173,7 @@ export interface RunAgentTurnParams {
   requestTimeoutMs?: number;
   requirePlanApproval?: boolean;
   resumeCheckpointId?: string;
+  recoveryMode?: boolean;
   interactive?: boolean;
   skillMode?: SkillInvocationMode;
   requestedSkillNames?: string[];
@@ -196,6 +203,8 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     locale = 'id',
     imageBase64,
     imageMimeType,
+    images,
+    attachmentsJson,
     adapterConfig,
     modelId,
     fallbackCandidates = [],
@@ -208,6 +217,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     requestTimeoutMs: explicitRequestTimeoutMs,
     requirePlanApproval = false,
     resumeCheckpointId,
+    recoveryMode = false,
     interactive = false,
     skillMode = 'auto',
     requestedSkillNames,
@@ -284,11 +294,12 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
   // Persist user message immediately
   const userMessageId = `msg_${crypto.randomUUID().slice(0, 10)}`;
   await asyncDb.run(
-    `INSERT INTO messages (id, project_id, role, content, mode) VALUES (?, ?, 'user', ?, ?)`,
+    `INSERT INTO messages (id, project_id, role, content, mode, attachments_json) VALUES (?, ?, 'user', ?, ?, ?)`,
     userMessageId,
     projectId,
     prompt,
-    mode
+    mode,
+    attachmentsJson ?? null
   );
 
   // Refuse direct attempts by non-admins to extract, enumerate, translate, or encode internal platform guidance
@@ -709,6 +720,7 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
     content: prompt,
     imageBase64,
     imageMimeType,
+    ...(images && images.length > 0 ? { images } : {}),
   });
 
   const toolEvents: ToolActionEvent[] = [];
@@ -826,6 +838,22 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       emit('status', {
         warning: `Melanjutkan giliran dari checkpoint ${resumed.id} (langkah ${stepCount}).`,
       });
+      if (recoveryMode || resumed.status === 'failed' || resumed.status === 'interrupted') {
+        const pfRows = await asyncDb
+          .all<{ path: string; content: string }>(
+            'SELECT path, content FROM project_files WHERE project_id = ? ORDER BY path ASC',
+            projectId
+          )
+          .catch(() => []);
+        const scan = scanProjectForIncompleteFiles(pfRows);
+        if (scan.hasIssues) {
+          const recoveryPrompt = buildPartialRecoveryPrompt(scan, String(resumed.prompt || prompt || ''));
+          loopMessages.push({ role: 'user', content: recoveryPrompt });
+          emit('status', {
+            warning: `Pemulihan otomatis mendeteksi ${scan.missingImports.length} impor hilang & ${scan.syntaxErrors.length} error sintaks.`,
+          });
+        }
+      }
     }
   }
 
@@ -1108,11 +1136,13 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
             ? 'container'
             : 'normal';
       const effectivePermMode = resolveEffectivePermissionMode(storedPermMode, activeSandboxMode);
+      const desktopCommandPolicy = isDesktopMode() ? await getDesktopCommandPolicyAsync().catch(() => 'smart' as const) : 'smart';
       const permCheck = evaluateToolPermissionRequirement({
         toolName: tc.name,
         args: tc.arguments,
         effectiveMode: effectivePermMode,
         sandboxMode: activeSandboxMode,
+        desktopCommandPolicy,
       });
       if (permCheck.requiresApproval) {
         if (tc.name === 'delete_file') {
@@ -1875,27 +1905,21 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
       });
     }
 
-    const routeMaxContentChars =
-      typeof maxContext === 'number' && maxContext > 0
-        ? Math.max(16_000, Math.floor(maxContext * 3) - systemPrompt.length)
-        : 120_000;
+    const compactionBudget = computeProactiveCompactionBudget(maxContext);
+    const optimizedLoopMessages = optimizeLoopMessagesForTokens(loopMessages);
+    loopMessages = optimizedLoopMessages;
+    const estTokensBefore = estimateMessagesTokens(systemPrompt, loopMessages);
+    const maxContextNum = typeof maxContext === 'number' && maxContext > 0 ? maxContext : null;
 
-    const optimizedLoopMessages = stepPolicy.preemptiveCompaction
-      ? optimizeLoopMessagesForTokens(loopMessages)
-      : loopMessages;
-    let compactedForBudget = optimizedLoopMessages;
-    if (
-      stepPolicy.preemptiveCompaction &&
-      estimateMessagesChars(systemPrompt, optimizedLoopMessages) > systemPrompt.length + routeMaxContentChars
-    ) {
+    if (estTokensBefore >= compactionBudget.triggerTokens) {
       const checklistSummary = formatChecklistForPrompt(checklistRef.items) || undefined;
       const todoSummary =
         Array.isArray(latestTodos) && latestTodos.length > 0
           ? JSON.stringify(latestTodos).slice(0, 1000)
           : undefined;
       const compactedRes = await compactLoopMessagesWithSummaryAsync({
-        messages: optimizedLoopMessages,
-        maxContentChars: routeMaxContentChars,
+        messages: loopMessages,
+        maxContentChars: compactionBudget.targetContentChars,
         adapter: currentAdapter,
         adapterConfig: activeRoute.adapterConfig,
         modelId: activeRoute.modelId,
@@ -1903,13 +1927,27 @@ export async function runAgentTurn(params: RunAgentTurnParams): Promise<ChatMess
         checklistSummary,
         todoSummary,
       });
-      compactedForBudget = compactedRes.messages;
-      if (compactedForBudget.length < optimizedLoopMessages.length || compactedRes.usedLlmSummary) {
-        readCache.clear();
-      }
+      loopMessages = compactedRes.messages;
+      const estTokensAfter = estimateMessagesTokens(systemPrompt, loopMessages);
+      const savedTokens = Math.max(0, estTokensBefore - estTokensAfter);
+      readCache.clear();
+      emit('context_usage', {
+        estimatedTokens: estTokensAfter,
+        maxContextTokens: maxContextNum,
+        thresholdTokens: compactionBudget.triggerTokens,
+        compacted: true,
+        savedTokens,
+      });
+    } else {
+      emit('context_usage', {
+        estimatedTokens: estTokensBefore,
+        maxContextTokens: maxContextNum,
+        thresholdTokens: compactionBudget.triggerTokens,
+        compacted: false,
+      });
     }
     const preparedMessages = normalizeMessagesForRoute({
-      messages: compactedForBudget,
+      messages: loopMessages,
       targetProvider: activeRoute.adapterConfig.provider,
       targetModel: activeRoute.modelId,
       supportsTools: mode === 'build' && !useStructuredFallback,

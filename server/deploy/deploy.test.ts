@@ -138,7 +138,9 @@ describe('Database Migrations, Postgres Config & Real Deployment Adapters', () =
     assert.equal(/REVOKE\s+ALL\s+ON\s+SCHEMA\s+public/i.test(ddl), false);
 
     assert.equal(validateTenantQuerySql('SELECT * FROM todos ORDER BY id DESC;', 'prj_abc-123').safe, true);
-    assert.equal(validateTenantQuerySql('SELECT * FROM users;', 'prj_abc-123').safe, false);
+    assert.equal(validateTenantQuerySql('SELECT * FROM users;', 'prj_abc-123').safe, true);
+    assert.equal(validateTenantQuerySql('SELECT * FROM sessions;', 'prj_abc-123').safe, true);
+    assert.equal(validateTenantQuerySql('SELECT * FROM public.users;', 'prj_abc-123').safe, false);
     assert.equal(validateTenantQuerySql('SELECT * FROM public.api_keys;', 'prj_abc-123').safe, false);
     assert.equal(validateTenantQuerySql('SELECT * FROM tenant_other.secrets;', 'prj_abc-123').safe, false);
     assert.equal(validateTenantQuerySql("ATTACH DATABASE '/tmp/host.db' AS h;", 'prj_abc-123').safe, false);

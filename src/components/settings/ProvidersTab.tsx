@@ -257,6 +257,16 @@ export function ProvidersTab({
                               ••••{k.keyLast4}
                               {k.baseUrl ? ` · ${k.baseUrl}` : ''}
                             </span>
+                            {typeof k.streamConnectTimeoutMs === 'number' && k.streamConnectTimeoutMs > 0 && (
+                              <Badge tone="neutral" size="xs" className="shrink-0 font-mono">
+                                {Math.round(k.streamConnectTimeoutMs / 1000)}s TTFT
+                              </Badge>
+                            )}
+                            {typeof k.contextWindow === 'number' && k.contextWindow > 0 && (
+                              <Badge tone="neutral" size="xs" className="shrink-0 font-mono">
+                                {Math.round(k.contextWindow / 1000)}k ctx
+                              </Badge>
+                            )}
                           </div>
                         </div>
 

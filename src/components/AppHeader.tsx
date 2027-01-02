@@ -12,6 +12,7 @@ export type MainRoute = 'home' | 'projects' | 'skills' | 'settings' | 'admin';
 interface AppHeaderProps {
   user: UserProfile;
   route: MainRoute;
+  desktopAutoAdmin?: boolean;
   onNavigate: (route: MainRoute) => void;
   onToggleLocale: () => void;
   onLogout: () => void;
@@ -31,6 +32,7 @@ function getInitials(name: string, email: string): string {
 export function AppHeader({
   user,
   route,
+  desktopAutoAdmin = false,
   onNavigate,
   onToggleLocale,
   onLogout,
@@ -123,6 +125,11 @@ export function AppHeader({
 
         {/* Zone 3: Language toggle & circular initials avatar */}
         <div className="flex items-center gap-2 shrink-0">
+          {desktopAutoAdmin && (
+            <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface)] text-[11px] font-medium text-[var(--text-muted)]">
+              {t.desktopModeBadge}
+            </span>
+          )}
           <button
             type="button"
             onClick={onToggleLocale}
@@ -147,15 +154,17 @@ export function AppHeader({
             >
               {initials}
             </button>
-            <button
-              type="button"
-              onClick={onLogout}
-              aria-label={t.logout}
-              title={t.logout}
-              className="h-8 w-8 rounded-[var(--radius-sm)] border border-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" strokeWidth={1.6} />
-            </button>
+            {!desktopAutoAdmin && (
+              <button
+                type="button"
+                onClick={onLogout}
+                aria-label={t.logout}
+                title={t.logout}
+                className="h-8 w-8 rounded-[var(--radius-sm)] border border-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" strokeWidth={1.6} />
+              </button>
+            )}
             {accountMenuOpen && (
               <div
                 role="menu"
@@ -178,18 +187,20 @@ export function AppHeader({
                   <Settings className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.6} />
                   <span>{t.navSettings}</span>
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    onLogout();
-                  }}
-                  className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--error-text)] flex items-center gap-2 text-left cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" strokeWidth={1.6} />
-                  <span>{t.logout}</span>
-                </button>
+                {!desktopAutoAdmin && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onLogout();
+                    }}
+                    className="w-full h-9 px-2.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--error-text)] flex items-center gap-2 text-left cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" strokeWidth={1.6} />
+                    <span>{t.logout}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -228,18 +239,20 @@ export function AppHeader({
                   <Settings className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.6} />
                   <span>{t.navSettings}</span>
                 </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onLogout();
-                  }}
-                  className="w-full h-10 px-2.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--error-text)] flex items-center gap-2 text-left cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" strokeWidth={1.6} />
-                  <span>{t.logout}</span>
-                </button>
+                {!desktopAutoAdmin && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onLogout();
+                    }}
+                    className="w-full h-10 px-2.5 rounded-[var(--radius-sm)] hover:bg-[var(--surface-2)] text-[var(--error-text)] flex items-center gap-2 text-left cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" strokeWidth={1.6} />
+                    <span>{t.logout}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>

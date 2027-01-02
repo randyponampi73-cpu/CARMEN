@@ -162,11 +162,33 @@ export const api = {
       demoEnabled?: boolean;
       emailEnabled?: boolean;
       passwordResetEmailEnabled?: boolean;
+      needsAdminSetup?: boolean;
+      desktopAutoAdmin?: boolean;
     }>('/api/auth/session');
     if (res.sessionToken) setSessionToken(res.sessionToken);
     else if (!res.user) setSessionToken(null);
     return res;
   },
+  setupAdmin: async (body: { email: string; password: string; name: string }) => {
+    const res = await request<{ user: UserProfile; sessionToken?: string }>('/api/auth/setup-admin', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    if (res.sessionToken) setSessionToken(res.sessionToken);
+    return res;
+  },
+  getDesktopSettings: () =>
+    request<{ desktopMode: boolean; commandPolicy: 'smart' | 'ask-all' }>('/api/system/desktop-settings'),
+  updateDesktopSettings: (body: { commandPolicy: 'smart' | 'ask-all' }) =>
+    request<{ desktopMode: boolean; commandPolicy: 'smart' | 'ask-all' }>('/api/system/desktop-settings', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  compactChatContext: (projectId: string) =>
+    request<{ ok: boolean; compacted: boolean; beforeTokens: number; afterTokens: number; removedCount: number }>(
+      `/api/projects/${encodeURIComponent(projectId)}/chat/compact`,
+      { method: 'POST' }
+    ),
   me: () => request<{ user: UserProfile }>('/api/auth/me'),
   login: async (
     email: string,
@@ -307,6 +329,8 @@ export const api = {
     extraHeaders?: Record<string, string>;
     supportsTools?: TriState;
     supportsVision?: TriState;
+    streamConnectTimeoutMs?: number | null;
+    contextWindow?: number | null;
     ollamaOptions?: import('../types').OllamaModelOptions | null;
   }) => request<{ key: ProviderKeyRecord }>('/api/providers/keys', { method: 'POST', body: JSON.stringify(body) }),
   updateKey: (
@@ -322,6 +346,8 @@ export const api = {
       extraHeaders: Record<string, string> | null;
       supportsTools: TriState;
       supportsVision: TriState;
+      streamConnectTimeoutMs: number | null;
+      contextWindow: number | null;
       ollamaOptions: import('../types').OllamaModelOptions | null;
     }>
   ) => request<{ key: ProviderKeyRecord }>(`/api/providers/keys/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
@@ -340,6 +366,8 @@ export const api = {
     chatPath?: string;
     customModels?: string[];
     extraHeaders?: Record<string, string>;
+    streamConnectTimeoutMs?: number | null;
+    contextWindow?: number | null;
   }) =>
     request<{ ok: boolean; message: string; errorCode?: string }>('/api/providers/test-ephemeral', {
       method: 'POST',
@@ -360,6 +388,8 @@ export const api = {
     extraHeaders?: Record<string, string>;
     supportsTools?: TriState;
     supportsVision?: TriState;
+    streamConnectTimeoutMs?: number | null;
+    contextWindow?: number | null;
   }) =>
     request<{ models: ProviderModel[]; warnings: string[] }>('/api/providers/models/ephemeral', {
       method: 'POST',
@@ -845,6 +875,8 @@ export const api = {
   previewPlugin: (body: {
     sourceType: import('../types').PluginSourceType;
     gitUrl?: string;
+    gitSubpath?: string;
+    gitBranch?: string;
     zipBase64?: string;
     folderPath?: string;
     mcpJson?: string;
@@ -856,6 +888,8 @@ export const api = {
   installPlugin: (body: {
     sourceType: import('../types').PluginSourceType;
     gitUrl?: string;
+    gitSubpath?: string;
+    gitBranch?: string;
     zipBase64?: string;
     folderPath?: string;
     mcpJson?: string;
@@ -1169,6 +1203,8 @@ export interface LocalOnlyKey {
   extraHeaders?: Record<string, string>;
   supportsTools?: TriState;
   supportsVision?: TriState;
+  streamConnectTimeoutMs?: number | null;
+  contextWindow?: number | null;
   ollamaOptions?: import('../types').OllamaModelOptions;
   lastTestStatus?: 'ok' | 'error' | null;
   lastTestMessage?: string | null;

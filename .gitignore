@@ -9,6 +9,7 @@ desktop/dist/
 desktop/release/
 desktop/node_modules/
 desktop/bundled-skills/
+desktop/bundled-node/
 desktop/bundled-server/
 !desktop/build/
 

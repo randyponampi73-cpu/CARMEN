@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { asyncDb } from '../db';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { formatBrowserVerificationReportForAgent, verifyProjectInBrowserAsync } from '../runtime/browserVerifier';
@@ -7,16 +8,18 @@ import {
   probeApkBuildCapability,
   probeBinaryToolchain,
 } from '../runtime/projectRuntimeAdapters';
+import { isDesktopNativeHostRunnerEnabled } from '../runtime/isolation';
 import { runtimeManager } from '../runtime/runtimeAdapter';
 import { provisionProjectServicesAsync } from '../runtime/serviceProvisioner';
 import {
   ensureProjectDependenciesInstalled,
   formatDependenciesMissingError,
+  getWorkspacePaths,
   inspectMissingBuildDependencies,
   isMissingDependenciesRuntimeFailure,
   projectRuntime,
 } from '../runtime/sandbox';
-import { normalizeProjectPath, scrubSecrets, sha256, validateSqlSchemaSafe } from '../security';
+import { normalizeProjectPath, scrubSecrets, sha256, validateSqlSchemaSafe, validateTenantWorkspacePath } from '../security';
 import {
   extractSqlTablesFromContent,
   getEngineeringMemoryAsync,
@@ -331,6 +334,19 @@ export async function executeTool(
     if (rawDir && !normDir) {
       return { ok: false, target: rawDir, result: 'Path direktori tidak valid.', mutated: false };
     }
+    if (normDir && (normDir === '.carmen_attachments' || normDir.startsWith('.carmen_attachments/'))) {
+      const { workspaceDir } = getWorkspacePaths(projectId);
+      const check = validateTenantWorkspacePath(workspaceDir, normDir);
+      if (!check.valid || !check.resolvedPath || !fs.existsSync(check.resolvedPath)) {
+        return { ok: true, target: normDir, result: '(kosong)', mutated: false };
+      }
+      try {
+        const entries = fs.readdirSync(check.resolvedPath).sort().slice(0, 100).map((f) => `${normDir}/${f}`);
+        return { ok: true, target: normDir, result: entries.join('\n') || '(kosong)', mutated: false };
+      } catch {
+        return { ok: true, target: normDir, result: '(kosong)', mutated: false };
+      }
+    }
     const rows = await asyncDb.all<{ path: string }>(
       'SELECT path FROM project_files WHERE project_id = ? ORDER BY path',
       projectId
@@ -515,6 +531,32 @@ export async function executeTool(
   if (name === 'read_file') {
     const norm = normalizeProjectPath(String(safeArgs.path || ''));
     if (!norm) return { ok: false, target: String(safeArgs.path || ''), result: 'Path file tidak valid.', mutated: false };
+    if (norm.startsWith('.carmen_attachments/')) {
+      const { workspaceDir } = getWorkspacePaths(projectId);
+      const check = validateTenantWorkspacePath(workspaceDir, norm);
+      if (!check.valid || !check.resolvedPath) {
+        return { ok: false, target: norm, result: check.reason || 'Akses lampiran ditolak.', mutated: false };
+      }
+      const targetFile =
+        norm.toLowerCase().endsWith('.pdf') && fs.existsSync(`${check.resolvedPath}.extracted.txt`)
+          ? `${check.resolvedPath}.extracted.txt`
+          : check.resolvedPath;
+      if (!fs.existsSync(targetFile) || !fs.statSync(targetFile).isFile()) {
+        return { ok: false, target: norm, result: `Lampiran ${norm} tidak ditemukan.`, mutated: false };
+      }
+      const stat = fs.statSync(targetFile);
+      if (stat.size > 5 * 1024 * 1024) {
+        return { ok: false, target: norm, result: `Lampiran ${norm} melebihi batas pembacaan 5 MB.`, mutated: false };
+      }
+      const rawBuf = fs.readFileSync(targetFile);
+      const text = rawBuf.toString('utf8', 0, Math.min(rawBuf.length, 256 * 1024));
+      return {
+        ok: true,
+        target: norm,
+        result: formatFileSlice(text, safeArgs.start_line, safeArgs.end_line),
+        mutated: false,
+      };
+    }
     const row = await asyncDb.get<{ content: string }>(
       'SELECT content FROM project_files WHERE project_id = ? AND path = ?',
       projectId,
@@ -738,6 +780,9 @@ export async function executeTool(
   const formatSandboxIsolationNotice = (cmdLabel: string, rawOutput: string, driver?: string): string => {
     const activeCaps = runtimeManager.getActiveAdapter().getCapabilities();
     const isRemoteAdapter = activeCaps.id === 'remote-runner' && activeCaps.available;
+    if (isDesktopNativeHostRunnerEnabled() && !rawOutput.includes('SANDBOX_ISOLATION_UNAVAILABLE')) {
+      return rawOutput;
+    }
     if (
       driver === 'restricted-host' ||
       rawOutput.includes('SANDBOX_ISOLATION_UNAVAILABLE') ||

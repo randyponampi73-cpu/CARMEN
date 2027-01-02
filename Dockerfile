@@ -1,8 +1,10 @@
 # CARMEN Multi-Stage Production Web Application Image
-# Target: Web Full-Stack AI App Builder (Node.js 22 + PostgreSQL platform DB + Vite SPA bundle)
+# Target: Web Full-Stack AI App Builder (Node.js 26 LTS + PostgreSQL platform DB + Vite SPA bundle)
+
+FROM docker:27-cli AS docker-cli
 
 # ── Stage 1: Build Vite frontend production bundle ────────────────────────────
-FROM node:22-bookworm-slim AS builder
+FROM node:26-bookworm-slim AS builder
 
 WORKDIR /app
 
@@ -18,7 +20,7 @@ RUN npm run build \
     && test -f /app/dist/index.html
 
 # ── Stage 2: Install clean production-only dependencies ───────────────────────
-FROM node:22-bookworm-slim AS prod-deps
+FROM node:26-bookworm-slim AS prod-deps
 
 WORKDIR /app
 
@@ -27,7 +29,7 @@ RUN npm ci --omit=dev --ignore-scripts \
     && npm cache clean --force
 
 # ── Stage 3: Minimal non-root runtime image ───────────────────────────────────
-FROM node:22-bookworm-slim AS runner
+FROM node:26-bookworm-slim AS runner
 
 ENV NODE_ENV=production \
     PORT=8080 \
@@ -45,6 +47,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates util-linux iproute2 git chromium fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public/logos ./public/logos

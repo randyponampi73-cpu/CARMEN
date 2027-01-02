@@ -702,4 +702,32 @@ process.on('SIGTERM', () => server.close(() => process.exit(0)));
       assert.equal(envWithBlank.CHROMIUM_PATH, undefined);
     }
   });
+
+  it('prepends bundled-node directory to PATH when present and emits CARMEN_DESKTOP_AUTH_TOKEN (P0-2, P0-3)', () => {
+    const fakeResources = path.join(tmpRoot, 'res-node');
+    const fakeBundledBin =
+      process.platform === 'win32'
+        ? path.join(fakeResources, 'bundled-node')
+        : path.join(fakeResources, 'bundled-node', 'bin');
+    fs.mkdirSync(fakeBundledBin, { recursive: true });
+    const fakeNodeBin = path.join(fakeBundledBin, process.platform === 'win32' ? 'node.exe' : 'node');
+    fs.writeFileSync(fakeNodeBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const cfg = buildDesktopConfig({
+      userDataDir: path.join(tmpRoot, 'ud-node'),
+      appRootDir: tmpRoot,
+      isPackaged: true,
+      resourcesPath: fakeResources,
+      port: 34571,
+      pgPort: 54571,
+    });
+    const env = buildDesktopBackendEnv(cfg, 'postgresql://u:p@127.0.0.1:5432/carmen', {
+      PATH: '/usr/bin:/bin',
+    });
+    assert.ok(env.CARMEN_DESKTOP_AUTH_TOKEN && env.CARMEN_DESKTOP_AUTH_TOKEN.length >= 24);
+    assert.equal(env.CARMEN_DESKTOP_MODE, '1');
+    const pathSep = process.platform === 'win32' ? ';' : ':';
+    const parts = (env.PATH || '').split(pathSep);
+    assert.equal(parts[0], fakeBundledBin);
+  });
 });

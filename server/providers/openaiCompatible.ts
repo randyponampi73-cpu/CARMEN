@@ -6,13 +6,16 @@ import {
   validateCustomBaseUrl,
 } from '../security';
 import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
-import { findCatalogEntry, isNonChatModel, resolveModelTier } from './catalog';
+import { findCatalogEntry, isNonChatModel, resolveKnownModelMetadata, resolveModelTier } from './catalog';
 import { getFallbackMaxOutputTokens, resolveMaxOutputTokens } from './maxTokens';
 import { createStreamTextDeltaNormalizer } from './streamDelta';
 import {
   getSecretsToScrub,
   normalizeProviderError,
   parseRetryAfterMs,
+  DEFAULT_STREAM_CONNECT_TIMEOUT_MS,
+  DEFAULT_TCP_CONNECT_TIMEOUT_MS,
+  resolveStreamConnectTimeoutMs,
   resolveStreamIdleTimeoutMs,
   type ChatStreamRequest,
   type ModelCapabilities,
@@ -29,7 +32,7 @@ const DEFAULT_BASE_URLS: Partial<Record<ProviderType, string>> = {
 };
 
 const METADATA_TIMEOUT_MS = 20_000;
-const STREAM_CONNECT_TIMEOUT_MS = 30_000;
+const STREAM_CONNECT_TIMEOUT_MS = DEFAULT_STREAM_CONNECT_TIMEOUT_MS;
 const STREAM_IDLE_TIMEOUT_MS = 90_000;
 const METADATA_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -112,10 +115,12 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     url: string,
     init: RequestInit,
     timeoutMs = METADATA_TIMEOUT_MS,
-    streamIdleTimeoutMs?: number
+    streamIdleTimeoutMs?: number,
+    tcpConnectTimeoutMs?: number
   ): Promise<Response> {
     return this.fetchFn(url, init, {
       timeoutMs,
+      ...(tcpConnectTimeoutMs ? { tcpConnectTimeoutMs } : {}),
       ...(streamIdleTimeoutMs ? { streamIdleTimeoutMs } : {}),
       maxRedirects: 3,
       enforceCustomUrlPolicy: provider === 'custom',
@@ -123,32 +128,52 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   }
 
   capabilities(modelId: string, config?: ProviderAdapterConfig): ModelCapabilities {
+    const knownMeta = resolveKnownModelMetadata(this.id, modelId);
     if (this.id === 'custom') {
       return {
         toolCalling: config?.supportsTools ?? 'unknown',
         vision: config?.supportsVision ?? 'unknown',
-        maxContext: 'unknown',
-        maxOutput: 'unknown',
+        maxContext:
+          typeof config?.contextWindow === 'number' && config.contextWindow > 0
+            ? config.contextWindow
+            : knownMeta?.maxContext ?? 'unknown',
+        maxOutput: knownMeta?.maxOutput ?? 'unknown',
       };
     }
     const cached = this.discoveredCapabilities.get(modelId);
     const entry = findCatalogEntry(this.id, modelId);
+    const configuredCtx =
+      typeof config?.contextWindow === 'number' && config.contextWindow > 0
+        ? config.contextWindow
+        : undefined;
     if (cached) {
       return {
         toolCalling: cached.toolCalling,
         vision: cached.vision,
         thinking: cached.thinking,
-        maxContext: cached.maxContext !== 'unknown' ? cached.maxContext : entry?.maxContext ?? 'unknown',
-        maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : entry?.maxOutput ?? 'unknown',
+        maxContext:
+          configuredCtx ??
+          (cached.maxContext !== 'unknown'
+            ? cached.maxContext
+            : entry?.maxContext ?? knownMeta?.maxContext ?? 'unknown'),
+        maxOutput:
+          cached.maxOutput !== 'unknown'
+            ? cached.maxOutput
+            : entry?.maxOutput ?? knownMeta?.maxOutput ?? 'unknown',
       };
     }
     if (!entry) {
-      return { toolCalling: 'unknown', vision: 'unknown', maxContext: 'unknown', maxOutput: 'unknown' };
+      return {
+        toolCalling: 'unknown',
+        vision: 'unknown',
+        maxContext: configuredCtx ?? knownMeta?.maxContext ?? 'unknown',
+        maxOutput: knownMeta?.maxOutput ?? 'unknown',
+      };
     }
     return {
       toolCalling: entry.toolCalling,
       vision: entry.vision,
-      maxContext: entry.maxContext,
+      maxContext: configuredCtx ?? entry.maxContext,
       maxOutput: entry.maxOutput,
     };
   }
@@ -240,11 +265,16 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             ? 'yes'
             : undefined;
 
-        const maxContext = item.context_length ?? entry?.maxContext ?? 'unknown';
+        const knownMeta = resolveKnownModelMetadata(config.provider, item.id);
+        const configuredCtx =
+          typeof config.contextWindow === 'number' && config.contextWindow > 0
+            ? config.contextWindow
+            : undefined;
+        const maxContext = configuredCtx ?? item.context_length ?? entry?.maxContext ?? knownMeta?.maxContext ?? 'unknown';
         const maxOutput =
           typeof item.top_provider?.max_completion_tokens === 'number' && item.top_provider.max_completion_tokens > 0
             ? item.top_provider.max_completion_tokens
-            : entry?.maxOutput ?? 'unknown';
+            : entry?.maxOutput ?? knownMeta?.maxOutput ?? 'unknown';
 
         if (config.provider !== 'custom') {
           if (this.discoveredCapabilities.size >= 2000 && !this.discoveredCapabilities.has(item.id)) {
@@ -318,20 +348,27 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     return (config.customModels || [])
       .map((m) => m.trim())
       .filter(Boolean)
-      .map((modelId) => ({
-        id: modelId,
-        name: modelId,
-        provider: 'custom',
-        providerKeyId: config.providerKeyId,
-        providerLabel: config.label,
-        tier,
-        toolCalling: config.supportsTools ?? 'unknown',
-        vision: config.supportsVision ?? 'unknown',
-        maxContext: 'unknown',
-        maxOutput: 'unknown',
-        source: 'manual',
-        lastVerified: new Date().toISOString().slice(0, 10),
-      }));
+      .map((modelId) => {
+        const knownMeta = resolveKnownModelMetadata('custom', modelId);
+        const maxContext =
+          typeof config.contextWindow === 'number' && config.contextWindow > 0
+            ? config.contextWindow
+            : knownMeta?.maxContext ?? 'unknown';
+        return {
+          id: modelId,
+          name: modelId,
+          provider: 'custom' as const,
+          providerKeyId: config.providerKeyId,
+          providerLabel: config.label,
+          tier,
+          toolCalling: config.supportsTools ?? 'unknown',
+          vision: config.supportsVision ?? 'unknown',
+          maxContext,
+          maxOutput: knownMeta?.maxOutput ?? 'unknown',
+          source: 'manual',
+          lastVerified: new Date().toISOString().slice(0, 10),
+        };
+      });
   }
 
   async testConnection(config: ProviderAdapterConfig): Promise<TestConnectionResult> {
@@ -492,15 +529,22 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             })),
           };
         }
-        if (allowVision && m.imageBase64 && m.imageMimeType) {
+        const msgImages = allowVision
+          ? Array.isArray(m.images) && m.images.length > 0
+            ? m.images
+            : m.imageBase64 && m.imageMimeType
+              ? [{ base64: m.imageBase64, mimeType: m.imageMimeType }]
+              : []
+          : [];
+        if (msgImages.length > 0) {
           return {
             role: m.role,
             content: [
               { type: 'text', text: m.content },
-              {
+              ...msgImages.map((img) => ({
                 type: 'image_url',
-                image_url: { url: `data:${m.imageMimeType};base64,${m.imageBase64}` },
-              },
+                image_url: { url: `data:${img.mimeType};base64,${img.base64}` },
+              })),
             ],
           };
         }
@@ -547,8 +591,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             body: JSON.stringify(payload),
             signal,
           },
-          STREAM_CONNECT_TIMEOUT_MS,
-          resolveStreamIdleTimeoutMs(STREAM_IDLE_TIMEOUT_MS)
+          resolveStreamConnectTimeoutMs(STREAM_CONNECT_TIMEOUT_MS, config.streamConnectTimeoutMs),
+          resolveStreamIdleTimeoutMs(STREAM_IDLE_TIMEOUT_MS),
+          DEFAULT_TCP_CONNECT_TIMEOUT_MS
         );
       } catch (err) {
         if (signal?.aborted) {

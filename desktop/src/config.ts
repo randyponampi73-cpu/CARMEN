@@ -20,6 +20,7 @@ export interface DesktopConfig {
   ollamaBaseUrl: string | null;
   encryptionSecret: string;
   sessionSecret: string;
+  desktopAuthToken: string;
 }
 
 export interface DesktopBuiltinSkillsResolution {
@@ -98,6 +99,23 @@ export async function pickFreeLoopbackPort(host = '127.0.0.1'): Promise<number> 
   });
 }
 
+export function resolveDesktopBundledNodeDir(
+  cfg: Pick<DesktopConfig, 'isPackaged' | 'resourcesPath'>,
+  options?: { platform?: NodeJS.Platform; existsSyncFn?: (candidate: string) => boolean }
+): string | null {
+  if (!cfg.isPackaged || !cfg.resourcesPath) return null;
+  const platform = options?.platform ?? process.platform;
+  const checkExists = options?.existsSyncFn ?? isExistingFile;
+  const baseDir = path.join(cfg.resourcesPath, 'bundled-node');
+  if (platform === 'win32') {
+    const nodeExe = path.win32.join(baseDir, 'node.exe');
+    return checkExists(nodeExe) ? baseDir : null;
+  }
+  const binDir = path.posix.join(baseDir, 'bin');
+  const nodeBin = path.posix.join(binDir, 'node');
+  return checkExists(nodeBin) ? binDir : null;
+}
+
 export function buildDesktopConfig(params: {
   userDataDir: string;
   appRootDir: string;
@@ -107,6 +125,7 @@ export function buildDesktopConfig(params: {
   pgPort: number;
   encryptionSecret?: string;
   sessionSecret?: string;
+  desktopAuthToken?: string;
   env?: NodeJS.ProcessEnv;
 }): DesktopConfig {
   const env = params.env ?? process.env;
@@ -130,6 +149,8 @@ export function buildDesktopConfig(params: {
       params.encryptionSecret || String(env.ENCRYPTION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex'),
     sessionSecret:
       params.sessionSecret || String(env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex'),
+    desktopAuthToken:
+      params.desktopAuthToken || String(env.CARMEN_DESKTOP_AUTH_TOKEN || '').trim() || crypto.randomBytes(32).toString('hex'),
   };
 }
 
@@ -231,7 +252,14 @@ export function buildDesktopBackendEnv(
     DATABASE_URL: databaseUrl,
     ENCRYPTION_SECRET: cfg.encryptionSecret,
     SESSION_SECRET: cfg.sessionSecret,
+    CARMEN_DESKTOP_AUTH_TOKEN: cfg.desktopAuthToken,
   };
+  const bundledNodeDir = resolveDesktopBundledNodeDir(cfg);
+  if (bundledNodeDir) {
+    const pathKey = Object.keys(out).find((k) => k.toLowerCase() === 'path') || 'PATH';
+    const currentPath = String(out[pathKey] || '');
+    out[pathKey] = currentPath ? `${bundledNodeDir}${path.delimiter}${currentPath}` : bundledNodeDir;
+  }
   if (cfg.ollamaBaseUrl) {
     out.OLLAMA_BASE_URL = cfg.ollamaBaseUrl;
   }

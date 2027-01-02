@@ -112,6 +112,8 @@ services:
       CARMEN_RUNTIME_ADAPTER: ${CARMEN_RUNTIME_ADAPTER:-isolated-sandbox}
       CARMEN_DB_DRIVER: postgres
       DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-carmen}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-carmen}}
+      # Internal postgres/pgbouncer services auto-use non-SSL on carmen_internal; external DBs enforce verify-full
+      PGSSLMODE: ${PGSSLMODE:-}
       PG_POOL_MAX: ${PG_POOL_MAX:-20}
       PG_IDLE_TIMEOUT_MS: ${PG_IDLE_TIMEOUT_MS:-30000}
       PGBOUNCER_ENABLED: ${PGBOUNCER_ENABLED:-false}

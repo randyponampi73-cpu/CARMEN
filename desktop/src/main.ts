@@ -79,6 +79,15 @@ async function createDesktopApp(): Promise<void> {
   const iconPath = path.resolve(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
   mainWindow = new BrowserWindow(buildSecureBrowserWindowOptions(preloadPath, iconPath));
 
+  // Inject per-session desktop bootstrap token only on requests targeting our loopback backend
+  mainWindow.webContents.session.webRequest.onBeforeSendHeaders(
+    { urls: [`${appUrl}/*`] },
+    (details, callback) => {
+      const headers = { ...details.requestHeaders, 'X-Carmen-Desktop-Token': cfg.desktopAuthToken };
+      callback({ requestHeaders: headers });
+    }
+  );
+
   // Deny external popups in Electron window and open http/https safely in OS browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url) && !url.startsWith(appUrl)) {
@@ -102,7 +111,7 @@ app.whenReady().then(() => {
     const message = err instanceof Error ? err.message : String(err);
     dialog.showErrorBox('Carmen gagal dimulai', message);
     if (lifecycle) await lifecycle.stop().catch(() => {});
-    app.quit();
+    app.exit(1);
   });
 });
 
@@ -115,10 +124,30 @@ app.on('before-quit', (event: unknown) => {
   }
   if (lifecycle) {
     (event as { preventDefault: () => void }).preventDefault();
-    void lifecycle.stop().finally(() => {
-      app.quit();
+    const activeLifecycle = lifecycle;
+    const watchdog = setTimeout(() => {
+      activeLifecycle.forceCleanupSync();
+      app.exit(0);
+    }, 6_000);
+    void activeLifecycle.stop().finally(() => {
+      clearTimeout(watchdog);
+      activeLifecycle.forceCleanupSync();
+      app.exit(0);
     });
   }
+});
+
+app.on('will-quit', () => {
+  lifecycle?.forceCleanupSync();
+});
+
+process.once('SIGTERM', () => {
+  lifecycle?.forceCleanupSync();
+  app.exit(0);
+});
+process.once('SIGINT', () => {
+  lifecycle?.forceCleanupSync();
+  app.exit(0);
 });
 
 app.on('window-all-closed', () => {

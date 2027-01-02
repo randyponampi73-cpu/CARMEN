@@ -954,6 +954,28 @@ export function terminateProcessTree(
     return;
   }
 
+  if (process.platform === 'win32') {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+          timeout: 5000,
+        });
+      } catch {
+        // Fallback below
+      }
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Process already exited
+        }
+      }
+    }
+    return;
+  }
+
   // Snapshot all descendants via /proc BEFORE signaling so detached grandchildren
   // (setsid / detached: true in a different PGID) are captured before the parent exits.
   const trackedDescendants = new Set<number>();
@@ -1022,6 +1044,183 @@ export function terminateProcessTree(
   killTimer.unref();
 }
 
+const DESKTOP_SECRET_ENV_EXACT = new Set([
+  'ENCRYPTION_SECRET',
+  'ENCRYPTION_SECRET_PREVIOUS',
+  'CARMEN_MASTER_KEY',
+  'SESSION_SECRET',
+  'ADMIN_EMAIL',
+  'ADMIN_PASSWORD',
+  'DIRECT_URL',
+  'PGPASSWORD',
+  'POSTGRES_PASSWORD',
+  'SMTP_PASS',
+  'SMTP_PASSWORD',
+  'REDIS_URL',
+  'REDIS_PASSWORD',
+  'CARMEN_DESKTOP_AUTH_TOKEN',
+  'CARMEN_REMOTE_RUNTIME_TOKEN',
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'GROQ_API_KEY',
+  'OPENROUTER_API_KEY',
+  'COARENA_API_KEY',
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
+  'PREVIEW_SIGNING_SECRET',
+  'PREVIEW_TOKEN_SECRET',
+  'CARMEN_BUILTIN_SKILLS_GIT_TOKEN',
+]);
+
+export function isLoopbackBindHost(host: string | undefined): boolean {
+  const raw = String(host || '').trim().toLowerCase();
+  return raw === '127.0.0.1' || raw === 'localhost' || raw === '::1' || raw === '[::1]';
+}
+
+/**
+ * Returns true when Carmen Desktop's native OS host runner is enabled.
+ * Strictly disabled in multi-tenant Web / Docker mode, on non-loopback bind hosts,
+ * or when driver is explicitly forced to restricted-host.
+ */
+export function isDesktopNativeHostRunnerEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const desktopRaw = String(env.CARMEN_DESKTOP_MODE || '').trim().toLowerCase();
+  if (desktopRaw !== '1' && desktopRaw !== 'true') return false;
+  if (!isLoopbackBindHost(env.HOST)) return false;
+  const driverRaw = String(env.CARMEN_SANDBOX_DRIVER || '').trim().toLowerCase();
+  if (driverRaw === 'restricted-host') return false;
+  if (String(env.CARMEN_SANDBOX_OFFLINE_ONLY || '').trim() === '1') return false;
+  const demoRaw = String(env.CARMEN_ENABLE_DEMO || '').trim().toLowerCase();
+  if (demoRaw === '1' || demoRaw === 'true') return false;
+  const runnerMode = String(env.CARMEN_DESKTOP_RUNNER_MODE || '').trim().toLowerCase();
+  if (runnerMode === 'strict') return false;
+  return true;
+}
+
+/**
+ * Strips CARMEN internal secrets, platform database credentials, and provider API keys
+ * from environment variables before passing them to a Desktop native child process.
+ */
+export function scrubDesktopNativeChildEnv(rawEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  const platformDbUrl = String(process.env.DATABASE_URL || '').trim();
+  const allowWindowsKeys = new Set([
+    'SYSTEMROOT',
+    'WINDIR',
+    'COMSPEC',
+    'PATHEXT',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'USERPROFILE',
+    'PROGRAMDATA',
+    'PROGRAMFILES',
+    'PROGRAMFILES(X86)',
+    'NUMBER_OF_PROCESSORS',
+    'OS',
+    'PROCESSOR_ARCHITECTURE',
+  ]);
+
+  for (const [key, value] of Object.entries(rawEnv || {})) {
+    if (value === undefined) continue;
+    const upper = key.toUpperCase();
+    if (DESKTOP_SECRET_ENV_EXACT.has(upper)) continue;
+    if (upper === 'DATABASE_URL') {
+      const candidate = String(value).trim();
+      const isTenantScoped = candidate.includes('tenant_') || candidate.includes('carmen_t_');
+      if (!candidate || !isTenantScoped || (platformDbUrl && candidate === platformDbUrl)) {
+        continue;
+      }
+      clean[key] = value;
+      continue;
+    }
+    if (upper.startsWith('CARMEN_')) continue;
+    if (upper.startsWith('AWS_')) continue;
+    if (
+      upper.endsWith('_API_KEY') ||
+      upper.endsWith('_SECRET_KEY') ||
+      upper.endsWith('_ACCESS_TOKEN') ||
+      upper.endsWith('_PRIVATE_KEY') ||
+      upper.endsWith('_CLIENT_SECRET') ||
+      upper.endsWith('_PASSWORD') ||
+      upper.endsWith('_SECRET') ||
+      upper.endsWith('_TOKEN')
+    ) {
+      continue;
+    }
+    clean[key] = value;
+  }
+
+  if (process.platform === 'win32') {
+    for (const [key, value] of Object.entries(process.env)) {
+      if (value === undefined) continue;
+      if (allowWindowsKeys.has(key.toUpperCase()) && clean[key] === undefined) {
+        clean[key] = value;
+      }
+    }
+  }
+  return clean;
+}
+
+/**
+ * Runs a command directly as a native child process locked to `workspaceDir`
+ * with scrubbed secrets. Used exclusively by CARMEN Desktop (`CARMEN_DESKTOP_MODE=1`).
+ */
+export function spawnDesktopNativeProcess(opts: IsolatedSpawnOptions): IsolatedSpawnHandle {
+  const resolvedWorkspace = path.resolve(opts.workspaceDir);
+  if (!fs.existsSync(resolvedWorkspace) || !fs.statSync(resolvedWorkspace).isDirectory()) {
+    throw new Error(`Workspace guard: direktori proyek tidak ditemukan (${resolvedWorkspace}).`);
+  }
+
+  const runId = crypto.randomBytes(6).toString('hex');
+  const scrubbedEnv = scrubDesktopNativeChildEnv(opts.env);
+  const child = spawn(opts.bin, opts.args, {
+    cwd: resolvedWorkspace,
+    env: scrubbedEnv,
+    shell: false,
+    windowsHide: true,
+    detached: process.platform !== 'win32',
+    stdio: [opts.stdinPipe ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+  });
+
+  let cleanedUp = false;
+  const cleanup = () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    processRegistry.unregister(opts.projectId, runId);
+  };
+  const terminate = (_reason?: string) => {
+    terminateProcessTree(child, { driver: 'restricted-host', graceMs: 1200 });
+    cleanup();
+  };
+
+  if (child.pid) {
+    processRegistry.register(
+      {
+        runId,
+        projectId: opts.projectId,
+        pid: child.pid,
+        pgid: child.pid,
+        command: opts.label || [opts.bin, ...opts.args].join(' '),
+        driver: 'restricted-host',
+        startedAt: Date.now(),
+        timeoutMs: opts.timeoutMs,
+      },
+      terminate
+    );
+  }
+  child.once('close', cleanup);
+  child.once('error', cleanup);
+
+  return {
+    child,
+    runId,
+    driver: 'restricted-host',
+    cleanup,
+    terminate,
+    getQuotaExceededReason: () => null,
+  };
+}
+
 /**
  * Stops all active sandbox processes and any matching OCI containers for a project
  * (used on idle preview sleep, user stop, or workspace cleanup without removing source files).
@@ -1073,6 +1272,9 @@ export function spawnIsolatedProcess(opts: IsolatedSpawnOptions): IsolatedSpawnH
     !caps.osLevelIsolation ||
     (caps.driver !== 'docker' && caps.driver !== 'podman' && caps.driver !== 'linux-namespace')
   ) {
+    if (isDesktopNativeHostRunnerEnabled(process.env)) {
+      return spawnDesktopNativeProcess(opts);
+    }
     const err = new Error(
       'SANDBOX_ISOLATION_UNAVAILABLE: Isolasi OS sandbox (Docker, Podman, atau Linux namespace) tidak tersedia. Eksekusi perintah ditolak demi keamanan.'
     ) as Error & { code?: string };

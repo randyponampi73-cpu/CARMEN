@@ -683,3 +683,33 @@ test('Fase 0 integration: build_project with missing node_modules respects ask/a
     await harness.stop();
   }
 });
+
+test('P0-1: desktop smart policy auto-approves workspace dev commands and blocks destructive OS commands', async () => {
+  const { isDestructiveOsCommand } = await import('./permissionPolicy');
+
+  for (const destructive of ['rm -rf /', 'del /f /s C:\\Windows', 'format C:', 'reg delete HKLM\\Software', 'shutdown /s /t 0']) {
+    assert.equal(isDestructiveOsCommand(destructive), true, `Expected destructive command flagged: ${destructive}`);
+    const res = evaluateToolPermissionRequirement({
+      toolName: 'run_command',
+      args: { cmd: destructive },
+      effectiveMode: 'auto',
+      sandboxMode: 'host',
+      desktopMode: true,
+      desktopCommandPolicy: 'smart',
+    });
+    assert.equal(res.requiresApproval, true, `Destructive OS command must require approval even in auto mode: ${destructive}`);
+  }
+
+  for (const safeDev of ['npm run build', 'npm test', 'node server/index.js']) {
+    assert.equal(isDestructiveOsCommand(safeDev), false, `Expected safe dev command allowed: ${safeDev}`);
+    const res = evaluateToolPermissionRequirement({
+      toolName: 'run_command',
+      args: { cmd: safeDev },
+      effectiveMode: 'auto',
+      sandboxMode: 'host',
+      desktopMode: true,
+      desktopCommandPolicy: 'smart',
+    });
+    assert.equal(res.requiresApproval, false, `Safe dev command should auto-approve in desktop smart mode: ${safeDev}`);
+  }
+});

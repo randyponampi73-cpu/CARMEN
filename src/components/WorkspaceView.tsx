@@ -147,6 +147,8 @@ export function WorkspaceView({
   const [modal, setModal] = useState<WorkspaceModalKind>('none');
   const [diffVersionId, setDiffVersionId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(1);
+  const [dbReloadKey, setDbReloadKey] = useState(0);
+  const lastDbSyncSignatureRef = useRef('');
 
   const [availableSkills, setAvailableSkills] = useState<SkillMetadataItem[]>([]);
 
@@ -573,6 +575,9 @@ export function WorkspaceView({
     streamingStageTarget,
     lastVerificationGate,
     streamingUsage,
+    contextUsage,
+    compactingContext,
+    handleCompactContext,
     requirePlanApproval,
     setRequirePlanApproval,
     pendingApprovals,
@@ -609,7 +614,31 @@ export function WorkspaceView({
     onConsumedInitialPrompt,
     loadWorkspace,
     handleRefreshPreview,
+    onFatalStreamError: useCallback(() => {
+      setData((prev) => (prev ? { ...prev, agentActive: false } : prev));
+    }, []),
+    onDatabaseSynced: useCallback(() => {
+      setDbReloadKey((k) => k + 1);
+    }, []),
   });
+
+  // Auto-refresh DatabasePane whenever backend/terminal logs report a successful PostgreSQL schema sync
+  useEffect(() => {
+    const logs = data?.logs;
+    if (!logs || logs.length === 0) return;
+    let latestSig = '';
+    for (let i = logs.length - 1; i >= 0; i -= 1) {
+      const entry = logs[i];
+      if (/Skema PostgreSQL.*berhasil disinkronkan/i.test(entry.message)) {
+        latestSig = `${entry.id}|${entry.timestamp}|${entry.message}`;
+        break;
+      }
+    }
+    if (latestSig && latestSig !== lastDbSyncSignatureRef.current) {
+      lastDbSyncSignatureRef.current = latestSig;
+      setDbReloadKey((k) => k + 1);
+    }
+  }, [data?.logs]);
 
   // If an agent turn is still running on the server after reload/reconnect, poll until it completes
   useEffect(() => {
@@ -625,6 +654,7 @@ export function WorkspaceView({
           previewTokenIssuedAtRef.current = Date.now();
           if (!ws.agentActive) {
             setReloadKey((k) => k + 1);
+            setStreamError(null);
             const hSeq = ++healthSeqRef.current;
             api
               .getPreviewHealth(projectId)
@@ -642,7 +672,7 @@ export function WorkspaceView({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [data?.agentActive, streaming, projectId]);
+  }, [data?.agentActive, streaming, projectId, setStreamError]);
 
   const effectiveAttachedImage = activeSelectedModel?.vision === 'no' ? null : attachedImage;
 
@@ -804,17 +834,23 @@ export function WorkspaceView({
       canRetry={Boolean(lastPrompt)}
       onRetry={() =>
         lastPrompt &&
-        void handleSendPrompt(lastPrompt.prompt, {
-          base64: lastPrompt.imageBase64,
-          mimeType: lastPrompt.imageMimeType,
-        })
+        void handleSendPrompt(
+          lastPrompt.prompt,
+          {
+            base64: lastPrompt.imageBase64,
+            mimeType: lastPrompt.imageMimeType,
+          },
+          resumableCheckpointId
+            ? { resumeCheckpointId: resumableCheckpointId, recoveryMode: true }
+            : { recoveryMode: true }
+        )
       }
-      onSend={(p) => {
+      onSend={(p, attOpts) => {
         const imgPayload = effectiveAttachedImage
           ? { base64: effectiveAttachedImage.base64, mimeType: effectiveAttachedImage.mimeType }
           : undefined;
         setAttachedImage(null);
-        void handleSendPrompt(p, imgPayload);
+        void handleSendPrompt(p, imgPayload, attOpts);
       }}
       onContinue={handleContinueFromCheckpoint}
       onStop={handleStopStream}
@@ -836,6 +872,9 @@ export function WorkspaceView({
       lastVerificationGate={lastVerificationGate}
       agentActive={Boolean(data.agentActive)}
       streamingUsage={streamingUsage}
+      contextUsage={contextUsage}
+      compactingContext={compactingContext}
+      onCompactContext={() => void handleCompactContext()}
       pendingApprovals={pendingApprovals}
       resolvingApprovalIds={resolvingApprovalIds}
       onRespondApproval={handleRespondApproval}
@@ -1069,6 +1108,9 @@ export function WorkspaceView({
       onRunCommand={async (cmd) => {
         const res = await api.runTerminalCommand(projectId, cmd);
         setData((prev) => (prev ? { ...prev, logs: res.logs } : prev));
+        if (res.ok && res.exitCode === 0 && /db:sync|schema\.sql/i.test(cmd)) {
+          setDbReloadKey((k) => k + 1);
+        }
         void loadWorkspace();
         void handleRefreshPreview();
         return { ok: res.ok, exitCode: res.exitCode, timedOut: res.timedOut, killed: res.killed };
@@ -1356,7 +1398,12 @@ export function WorkspaceView({
               </div>
               {isDatabaseRendered && (
                 <div className={activeTab === 'database' ? 'h-full' : 'hidden'} aria-hidden={activeTab !== 'database'}>
-                  <DatabasePane projectId={projectId} locale={locale} reloadKey={reloadKey} />
+                  <DatabasePane
+                    projectId={projectId}
+                    locale={locale}
+                    reloadKey={reloadKey + dbReloadKey}
+                    isActive={isDatabaseTabActive}
+                  />
                 </div>
               )}
               <div className={activeTab === 'activity' ? 'h-full' : 'hidden'} aria-hidden={activeTab !== 'activity'}>
@@ -1437,7 +1484,12 @@ export function WorkspaceView({
             </div>
             {isDatabaseRendered && (
               <div className={mobileTab === 'database' ? 'h-full' : 'hidden'} aria-hidden={mobileTab !== 'database'}>
-                <DatabasePane projectId={projectId} locale={locale} reloadKey={reloadKey} />
+                <DatabasePane
+                  projectId={projectId}
+                  locale={locale}
+                  reloadKey={reloadKey + dbReloadKey}
+                  isActive={isDatabaseTabActive}
+                />
               </div>
             )}
             <div className={mobileTab === 'activity' ? 'h-full' : 'hidden'} aria-hidden={mobileTab !== 'activity'}>

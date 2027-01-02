@@ -50,6 +50,14 @@ export function mapProviderKeyRow(row: Record<string, unknown>): ProviderKeyReco
     customModels: safeParseStringArrayJson(row.custom_models_json),
     supportsTools: String(row.supports_tools || 'unknown') as TriState,
     supportsVision: String(row.supports_vision || 'unknown') as TriState,
+    streamConnectTimeoutMs:
+      typeof row.stream_connect_timeout_ms === 'number' && Number.isFinite(row.stream_connect_timeout_ms)
+        ? row.stream_connect_timeout_ms
+        : null,
+    contextWindow:
+      typeof row.context_window === 'number' && Number.isFinite(row.context_window)
+        ? row.context_window
+        : null,
     extraHeaderKeys,
     ...(ollamaOptions ? { ollamaOptions } : {}),
     isServerEnv: toBooleanFlag(row.is_server_env),
@@ -87,6 +95,14 @@ export function resolveAdapterConfigFromRow(row: Record<string, unknown>): Provi
     extraHeaders,
     supportsTools: String(row.supports_tools || 'unknown') as TriState,
     supportsVision: String(row.supports_vision || 'unknown') as TriState,
+    streamConnectTimeoutMs:
+      typeof row.stream_connect_timeout_ms === 'number' && Number.isFinite(row.stream_connect_timeout_ms)
+        ? row.stream_connect_timeout_ms
+        : null,
+    contextWindow:
+      typeof row.context_window === 'number' && Number.isFinite(row.context_window)
+        ? row.context_window
+        : null,
     ...(ollamaOptions ? { ollamaOptions } : {}),
   };
 }

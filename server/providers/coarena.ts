@@ -6,13 +6,16 @@ import {
   validateCustomBaseUrl,
 } from '../security';
 import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
-import { isNonChatModel, resolveModelTier } from './catalog';
+import { isNonChatModel, resolveKnownModelMetadata, resolveModelTier } from './catalog';
 import { getFallbackMaxOutputTokens, resolveMaxOutputTokens } from './maxTokens';
 import { createStreamTextDeltaNormalizer } from './streamDelta';
 import {
   getSecretsToScrub,
   normalizeProviderError,
   parseRetryAfterMs,
+  DEFAULT_STREAM_CONNECT_TIMEOUT_MS,
+  DEFAULT_TCP_CONNECT_TIMEOUT_MS,
+  resolveStreamConnectTimeoutMs,
   resolveStreamIdleTimeoutMs,
   type ChatStreamRequest,
   type ModelCapabilities,
@@ -34,7 +37,7 @@ import {
 export const COARENA_DEFAULT_BASE_URL = 'https://coarena.ai/api/v1';
 
 const METADATA_TIMEOUT_MS = 20_000;
-const STREAM_CONNECT_TIMEOUT_MS = 30_000;
+const STREAM_CONNECT_TIMEOUT_MS = DEFAULT_STREAM_CONNECT_TIMEOUT_MS;
 const STREAM_IDLE_TIMEOUT_MS = 90_000;
 const METADATA_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_TRANSIENT_RETRY_WAIT_MS = 4_000;
@@ -42,7 +45,13 @@ const MAX_TRANSIENT_RETRY_WAIT_MS = 4_000;
 export type CoarenaFetchFn = (
   url: string,
   init: RequestInit,
-  options: { timeoutMs: number; streamIdleTimeoutMs?: number; maxRedirects: number; enforceCustomUrlPolicy: boolean }
+  options: {
+    timeoutMs: number;
+    tcpConnectTimeoutMs?: number;
+    streamIdleTimeoutMs?: number;
+    maxRedirects: number;
+    enforceCustomUrlPolicy: boolean;
+  }
 ) => Promise<Response>;
 
 interface CoarenaModelRecord {
@@ -177,6 +186,11 @@ export class CoarenaAdapter implements ProviderAdapter {
 
   capabilities(modelId: string, config?: ProviderAdapterConfig): ModelCapabilities {
     const cached = this.getScopedCapabilities(modelId, config);
+    const knownMeta = resolveKnownModelMetadata('coarena', modelId);
+    const configuredCtx =
+      typeof config?.contextWindow === 'number' && config.contextWindow > 0
+        ? config.contextWindow
+        : undefined;
     const fallbackTools: TriState = config?.supportsTools && config.supportsTools !== 'unknown' ? config.supportsTools : 'unknown';
     const fallbackVision: TriState =
       config?.supportsVision && config.supportsVision !== 'unknown' ? config.supportsVision : 'unknown';
@@ -185,8 +199,8 @@ export class CoarenaAdapter implements ProviderAdapter {
       return {
         toolCalling: fallbackTools,
         vision: fallbackVision,
-        maxContext: 'unknown',
-        maxOutput: 'unknown',
+        maxContext: configuredCtx ?? knownMeta?.maxContext ?? 'unknown',
+        maxOutput: knownMeta?.maxOutput ?? 'unknown',
       };
     }
 
@@ -203,8 +217,8 @@ export class CoarenaAdapter implements ProviderAdapter {
           : config?.supportsVision && config.supportsVision !== 'unknown'
             ? config.supportsVision
             : cached.vision,
-      maxContext: cached.maxContext,
-      maxOutput: cached.maxOutput,
+      maxContext: configuredCtx ?? (cached.maxContext !== 'unknown' ? cached.maxContext : knownMeta?.maxContext ?? 'unknown'),
+      maxOutput: cached.maxOutput !== 'unknown' ? cached.maxOutput : knownMeta?.maxOutput ?? 'unknown',
     };
   }
 
@@ -271,8 +285,13 @@ export class CoarenaAdapter implements ProviderAdapter {
             : 'no'
           : config.supportsVision ?? 'unknown';
 
-      const maxContext = item.context_length ?? item.max_input_tokens ?? 'unknown';
-      const maxOutput = item.max_completion_tokens ?? item.max_tokens ?? 'unknown';
+      const knownMeta = resolveKnownModelMetadata('coarena', item.id);
+      const configuredCtx =
+        typeof config.contextWindow === 'number' && config.contextWindow > 0
+          ? config.contextWindow
+          : undefined;
+      const maxContext = configuredCtx ?? item.context_length ?? item.max_input_tokens ?? knownMeta?.maxContext ?? 'unknown';
+      const maxOutput = item.max_completion_tokens ?? item.max_tokens ?? knownMeta?.maxOutput ?? 'unknown';
 
       const cacheKey = this.buildCapabilityCacheKey(item.id, baseUrl, config.providerKeyId);
       if (this.discoveredCapabilities.has(cacheKey)) {
@@ -457,15 +476,22 @@ export class CoarenaAdapter implements ProviderAdapter {
             })),
           };
         }
-        if (allowVision && m.imageBase64 && m.imageMimeType) {
+        const msgImages = allowVision
+          ? Array.isArray(m.images) && m.images.length > 0
+            ? m.images
+            : m.imageBase64 && m.imageMimeType
+              ? [{ base64: m.imageBase64, mimeType: m.imageMimeType }]
+              : []
+          : [];
+        if (msgImages.length > 0) {
           return {
             role: m.role,
             content: [
               { type: 'text', text: m.content },
-              {
+              ...msgImages.map((img) => ({
                 type: 'image_url',
-                image_url: { url: `data:${m.imageMimeType};base64,${m.imageBase64}` },
-              },
+                image_url: { url: `data:${img.mimeType};base64,${img.base64}` },
+              })),
             ],
           };
         }
@@ -512,7 +538,8 @@ export class CoarenaAdapter implements ProviderAdapter {
             signal,
           },
           {
-            timeoutMs: STREAM_CONNECT_TIMEOUT_MS,
+            timeoutMs: resolveStreamConnectTimeoutMs(STREAM_CONNECT_TIMEOUT_MS, config.streamConnectTimeoutMs),
+            tcpConnectTimeoutMs: DEFAULT_TCP_CONNECT_TIMEOUT_MS,
             streamIdleTimeoutMs: resolveStreamIdleTimeoutMs(STREAM_IDLE_TIMEOUT_MS),
             maxRedirects: 3,
             enforceCustomUrlPolicy: isCustomOverride,

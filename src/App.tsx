@@ -80,6 +80,8 @@ export default function App() {
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [passwordResetEmailEnabled, setPasswordResetEmailEnabled] = useState(false);
+  const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
+  const [desktopAutoAdmin, setDesktopAutoAdmin] = useState(false);
   const [guestLocale, setGuestLocale] = useState<Locale>(getInitialGuestLocale);
   const [accentColor, setAccentColor] = useState<AccentColorId>(getStoredAccentId);
 
@@ -504,6 +506,8 @@ export default function App() {
         setDemoEnabled(isDemoEnabled);
         setEmailEnabled(res.emailEnabled === true);
         setPasswordResetEmailEnabled(res.passwordResetEmailEnabled === true);
+        setNeedsAdminSetup(res.needsAdminSetup === true);
+        setDesktopAutoAdmin(res.desktopAutoAdmin === true);
         if (res.user) {
           await hydrateAuthed(res.user);
         } else if (params.get('autostart') === '1' && isDemoEnabled) {
@@ -572,10 +576,12 @@ export default function App() {
         demoEnabled={demoEnabled}
         emailEnabled={emailEnabled}
         passwordResetEmailEnabled={passwordResetEmailEnabled}
+        needsAdminSetup={needsAdminSetup}
         initialNotice={authNotice}
         onToggleLocale={() => setGuestLocale((l) => (l === 'id' ? 'en' : 'id'))}
         onAuthenticated={async (u, isNew) => {
           setAuthNotice(null);
+          setNeedsAdminSetup(false);
           await hydrateAuthed(u);
           setShowOnboarding(isNew);
         }}
@@ -656,6 +662,7 @@ export default function App() {
       <AppHeader
         user={user}
         route={route}
+        desktopAutoAdmin={desktopAutoAdmin}
         onNavigate={(next) => setRoute(next)}
         onToggleLocale={() => {
           void handleUpdateProfile({ locale: user.locale === 'id' ? 'en' : 'id' }).catch((err) => {

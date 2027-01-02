@@ -69,6 +69,8 @@ function computeInitialModalState(spec: ProviderModalSpec, isAdmin = false) {
       ) as ModelTier,
       tools: 'unknown' as TriState,
       vision: 'unknown' as TriState,
+      timeoutSec: '',
+      contextWindow: '',
       localOnly: false,
       ollamaOptions: undefined as OllamaModelOptions | undefined,
     };
@@ -86,6 +88,8 @@ function computeInitialModalState(spec: ProviderModalSpec, isAdmin = false) {
       tier: (preset?.tier ?? 'unknown') as ModelTier,
       tools: (preset?.supportsTools ?? 'unknown') as TriState,
       vision: (preset?.supportsVision ?? 'unknown') as TriState,
+      timeoutSec: '',
+      contextWindow: '',
       localOnly: false,
       ollamaOptions: undefined as OllamaModelOptions | undefined,
     };
@@ -102,6 +106,14 @@ function computeInitialModalState(spec: ProviderModalSpec, isAdmin = false) {
     tier: keyRecord.tierDeclared,
     tools: keyRecord.supportsTools,
     vision: keyRecord.supportsVision,
+    timeoutSec:
+      typeof keyRecord.streamConnectTimeoutMs === 'number' && keyRecord.streamConnectTimeoutMs > 0
+        ? String(Math.round(keyRecord.streamConnectTimeoutMs / 1000))
+        : '',
+    contextWindow:
+      typeof keyRecord.contextWindow === 'number' && keyRecord.contextWindow > 0
+        ? String(keyRecord.contextWindow)
+        : '',
     localOnly: Boolean(keyRecord.localOnly),
     ollamaOptions: keyRecord.ollamaOptions,
   };
@@ -149,6 +161,8 @@ function ProviderKeyModalContent({
   const [formTier, setFormTier] = useState<ModelTier>(initial.tier);
   const [formTools, setFormTools] = useState<TriState>(initial.tools);
   const [formVision, setFormVision] = useState<TriState>(initial.vision);
+  const [formTimeoutSec, setFormTimeoutSec] = useState(initial.timeoutSec);
+  const [formContextWindow, setFormContextWindow] = useState(initial.contextWindow);
   const [formExtraHeaderKey, setFormExtraHeaderKey] = useState('');
   const [formExtraHeaderVal, setFormExtraHeaderVal] = useState('');
   const [formLocalOnly, setFormLocalOnly] = useState(initial.localOnly);
@@ -289,10 +303,37 @@ function ProviderKeyModalContent({
     [formProvider, isAdmin]
   );
 
+  const parseTimeoutAndContext = ():
+    | { ok: true; streamConnectTimeoutMs: number | null; contextWindow: number | null }
+    | { ok: false; error: string } => {
+    let streamConnectTimeoutMs: number | null = null;
+    if (formTimeoutSec.trim()) {
+      const sec = Number(formTimeoutSec.trim());
+      if (!Number.isFinite(sec) || !Number.isInteger(sec) || sec < 10 || sec > 600) {
+        return { ok: false, error: t.providerTimeoutHint };
+      }
+      streamConnectTimeoutMs = Math.round(sec * 1000);
+    }
+    let contextWindow: number | null = null;
+    if ((formProvider === 'custom' || isLocalProvider) && formContextWindow.trim()) {
+      const cw = Number(formContextWindow.trim());
+      if (!Number.isFinite(cw) || !Number.isInteger(cw) || cw < 2048 || cw > 2_000_000) {
+        return { ok: false, error: t.providerContextWindowHint };
+      }
+      contextWindow = Math.floor(cw);
+    }
+    return { ok: true, streamConnectTimeoutMs, contextWindow };
+  };
+
   async function handleTestFormKey() {
     if (busyAction) return;
     setFormError(null);
     setFormTestResult(null);
+    const tc = parseTimeoutAndContext();
+    if (!tc.ok) {
+      setFormError(tc.error);
+      return;
+    }
     setBusyAction('form-test');
     try {
       const extraHeaders =
@@ -315,6 +356,8 @@ function ProviderKeyModalContent({
             ? formCustomModels.split(',').map((s) => s.trim()).filter(Boolean)
             : undefined,
         extraHeaders,
+        streamConnectTimeoutMs: tc.streamConnectTimeoutMs,
+        contextWindow: tc.contextWindow,
       });
       if (!res.ok && isLocalProvider) {
         const directUrl = formBaseUrl.trim() || LOCAL_DEFAULT_URL[formProvider as 'ollama' | 'lmstudio'];
@@ -360,6 +403,11 @@ function ProviderKeyModalContent({
     e.preventDefault();
     if (busyAction) return;
     setFormError(null);
+    const tc = parseTimeoutAndContext();
+    if (!tc.ok) {
+      setFormError(tc.error);
+      return;
+    }
     setBusyAction('form-save');
     try {
       const extraHeaders =
@@ -396,6 +444,8 @@ function ProviderKeyModalContent({
             ...(extraHeaders ? { extraHeaders } : {}),
             supportsTools: formTools,
             supportsVision: formVision,
+            streamConnectTimeoutMs: tc.streamConnectTimeoutMs,
+            contextWindow: tc.contextWindow,
             ollamaOptions,
           });
           savedEphemeralOnly = persistRes.ephemeralOnly;
@@ -414,6 +464,8 @@ function ProviderKeyModalContent({
             ...(extraHeaders ? { extraHeaders } : {}),
             supportsTools: formTools,
             supportsVision: formVision,
+            streamConnectTimeoutMs: tc.streamConnectTimeoutMs,
+            contextWindow: tc.contextWindow,
             ...(formProvider === 'ollama' ? { ollamaOptions: ollamaOptions ?? null } : {}),
           });
         }
@@ -437,6 +489,8 @@ function ProviderKeyModalContent({
           ...(extraHeaders ? { extraHeaders } : {}),
           supportsTools: formTools,
           supportsVision: formVision,
+          streamConnectTimeoutMs: tc.streamConnectTimeoutMs,
+          contextWindow: tc.contextWindow,
           ollamaOptions,
           createdAt: new Date().toISOString(),
         });
@@ -457,6 +511,8 @@ function ProviderKeyModalContent({
           extraHeaders,
           supportsTools: formTools,
           supportsVision: formVision,
+          streamConnectTimeoutMs: tc.streamConnectTimeoutMs,
+          contextWindow: tc.contextWindow,
           ...(formProvider === 'ollama' && ollamaOptions ? { ollamaOptions } : {}),
         });
       }
@@ -945,6 +1001,45 @@ function ProviderKeyModalContent({
             </div>
           </div>
         )}
+
+        <div className={`grid grid-cols-1 ${formProvider === 'custom' || isLocalProvider ? 'sm:grid-cols-2' : ''} gap-3`}>
+          <div>
+            <label htmlFor="prov-timeout-sec" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+              {t.providerTimeoutLabel}
+            </label>
+            <input
+              id="prov-timeout-sec"
+              type="number"
+              min={10}
+              max={600}
+              step={1}
+              value={formTimeoutSec}
+              onChange={(e) => setFormTimeoutSec(e.target.value)}
+              placeholder="180"
+              className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+            />
+            <p className="mt-1 text-[11px] text-[var(--text-muted)]">{t.providerTimeoutHint}</p>
+          </div>
+          {(formProvider === 'custom' || isLocalProvider) && (
+            <div>
+              <label htmlFor="prov-ctx-window" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">
+                {t.providerContextWindowLabel}
+              </label>
+              <input
+                id="prov-ctx-window"
+                type="number"
+                min={2048}
+                max={2000000}
+                step={1024}
+                value={formContextWindow}
+                onChange={(e) => setFormContextWindow(e.target.value)}
+                placeholder="131072"
+                className="w-full h-9 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg)] px-2.5 text-[13px] font-mono text-[var(--text)] focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)] focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">{t.providerContextWindowHint}</p>
+            </div>
+          )}
+        </div>
 
         <div>
           <label htmlFor="prov-apikey" className="block text-[12px] font-medium text-[var(--text-muted)] mb-1">

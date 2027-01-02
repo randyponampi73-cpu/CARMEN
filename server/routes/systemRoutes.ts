@@ -10,6 +10,15 @@ import { inspectRuntimeCapacitySnapshot } from '../runtime/resourceBudget';
 import { runtimeAdapterRegistry } from '../runtime/runtimeAdapter';
 import { projectRuntime } from '../runtime/sandbox';
 
+import {
+  isDesktopLoopbackAutoAdminEnabled,
+  isLoopbackRemoteAddress,
+  verifyDesktopBootstrapToken,
+} from '../middleware/auth';
+import { getDesktopCommandPolicyAsync, setDesktopCommandPolicyAsync } from '../services/adminService';
+import { isDesktopNativeHostRunnerEnabled } from '../runtime/isolation';
+import { isDesktopMode } from '../runtime/hostSandbox';
+
 export interface SystemRoutesDeps {
   requireAuth: RequestHandler;
   asyncHandler: (fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) => RequestHandler;
@@ -17,6 +26,7 @@ export interface SystemRoutesDeps {
   getRateLimiterHealthStatus: () => unknown;
   isShuttingDown: () => boolean;
   serverStartedAt: number;
+  onRequestShutdown?: () => void;
 }
 
 /**
@@ -120,4 +130,50 @@ export function registerSystemRoutes(app: Express, deps: SystemRoutesDeps): void
       runtime: runtimeAdapterRegistry.getOverview(),
     });
   }));
+
+  app.get('/api/system/desktop-settings', requireAuth, asyncHandler(async (_req, res) => {
+    if (!isDesktopMode()) {
+      return res.json({ desktopMode: false, nativeHostRunner: false, commandPolicy: 'smart' });
+    }
+    const commandPolicy = await getDesktopCommandPolicyAsync();
+    return res.json({
+      desktopMode: true,
+      nativeHostRunner: isDesktopNativeHostRunnerEnabled(),
+      commandPolicy,
+    });
+  }));
+
+  app.patch('/api/system/desktop-settings', requireAuth, asyncHandler(async (req, res) => {
+    if (!isDesktopMode()) {
+      return res.status(404).json({ error: 'Pengaturan ini hanya tersedia pada mode CARMEN Desktop.' });
+    }
+    const body = (req.body || {}) as { commandPolicy?: unknown };
+    const nextPolicy = body.commandPolicy === 'ask-all' ? 'ask-all' : body.commandPolicy === 'smart' ? 'smart' : null;
+    if (!nextPolicy) {
+      return res.status(400).json({ error: 'commandPolicy harus "smart" atau "ask-all".' });
+    }
+    const actorUserId = String((req as { user?: { id?: string } }).user?.id || 'usr_desktop_admin');
+    const saved = await setDesktopCommandPolicyAsync({ policy: nextPolicy, actorUserId });
+    return res.json({
+      ok: true,
+      desktopMode: true,
+      nativeHostRunner: isDesktopNativeHostRunnerEnabled(),
+      commandPolicy: saved,
+    });
+  }));
+
+  app.post('/api/system/desktop-shutdown', (req, res) => {
+    if (
+      !isDesktopLoopbackAutoAdminEnabled() ||
+      !isLoopbackRemoteAddress(req) ||
+      !verifyDesktopBootstrapToken(req)
+    ) {
+      return res.status(403).json({ error: 'Akses shutdown desktop ditolak.' });
+    }
+    res.json({ ok: true });
+    setTimeout(() => {
+      deps.onRequestShutdown?.();
+    }, 50).unref?.();
+    return undefined;
+  });
 }

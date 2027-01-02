@@ -465,6 +465,20 @@ test('Fase 6: HTTP routes /api/plugins/* and /api/projects/:id/mcp/* + OAuth cal
   }
 });
 
+test('P1-12: normalizes Git monorepo subpath and rejects traversal sequences', async () => {
+  const { normalizeGitSubpath, parseGitMonorepoUrl } = await import('./loaders');
+  assert.equal(normalizeGitSubpath('src/filesystem/'), 'src/filesystem');
+  assert.equal(normalizeGitSubpath('  packages/plugin-a  '), 'packages/plugin-a');
+  assert.equal(normalizeGitSubpath(''), undefined);
+  assert.throws(() => normalizeGitSubpath('./packages/plugin-a'), /tidak valid|traversal/i);
+  assert.throws(() => normalizeGitSubpath('../secret'), /tidak valid|traversal/i);
+
+  const parsed = parseGitMonorepoUrl('https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem');
+  assert.equal(parsed.repoUrl, 'https://github.com/modelcontextprotocol/servers.git');
+  assert.equal(parsed.branch, 'main');
+  assert.equal(parsed.subpath, 'src/filesystem');
+});
+
 test.after(async () => {
   await closeDatabaseAsync();
   await pgEnv.drop();

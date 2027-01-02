@@ -417,34 +417,6 @@
     border-radius: 12px;
     box-shadow: var(--shadow-float);
   }
-
-  .carmen-preview-host:has([data-preview-viewport="desktop"]) [data-preview-state] > div:last-child > div::before {
-    content: '';
-    display: block;
-    height: 32px;
-    flex-shrink: 0;
-    background-color: #13151C;
-    border-bottom: 1px solid var(--border);
-    background-image:
-      radial-gradient(circle at 18px 16px, #FF5F56 5px, transparent 5.5px),
-      radial-gradient(circle at 36px 16px, #FFBD2E 5px, transparent 5.5px),
-      radial-gradient(circle at 54px 16px, #27C93F 5px, transparent 5.5px),
-      linear-gradient(#0A0B0F, #0A0B0F),
-      linear-gradient(#252A36, #252A36);
-    background-repeat: no-repeat;
-    background-size:
-      100% 100%,
-      100% 100%,
-      100% 100%,
-      min(280px, 46%) 18px,
-      calc(min(280px, 46%) + 2px) 20px;
-    background-position:
-      0 0,
-      0 0,
-      0 0,
-      center center,
-      center center;
-  }
 }
 
 /* Tablet (iPadOS) hardware bezel frame */

@@ -3,6 +3,7 @@ import type {
   PermissionRiskCategory,
   StoredPermissionMode,
 } from '../../src/types';
+import { isDesktopMode } from '../runtime/hostSandbox';
 
 export type SandboxModeKind = 'normal' | 'container' | 'host';
 
@@ -40,7 +41,20 @@ const DELETE_CMD_PATTERNS: RegExp[] = [
 const OUTSIDE_PROJECT_PATTERNS: RegExp[] = [
   /(^|[\s"'=/:;])(\.\.\/|\.\.\\|\/\.\.)/,
   /(^|[\s"'=])(\/(?:etc|usr|var|root|home|opt|proc|sys|dev|boot|sbin|bin|tmp)\b|~\/)/i,
-  /\bcd\s+\.\.(?:\/|\s|$)/i,
+  /(^|[\s"'=])[a-z]:\\(?:windows|system32|program files(?:\s*\(x86\))?|users|programdata)\b/i,
+  /\bcd\s+\.\.(?:\/|\\|\s|$)/i,
+];
+
+const DESTRUCTIVE_OS_CMD_PATTERNS: RegExp[] = [
+  /\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(?:\/|~|\$HOME\b|\*)/i,
+  /\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+(?:\/|~|\$HOME\b|\*)/i,
+  /\bdel\b(?=[^\n]*\/[fsq]\b)[^\n]*\/[fsq]\b/i,
+  /\b(?:rd|rmdir)\b[^\n]*\/s\b/i,
+  /\bformat\s+[a-z]:/i,
+  /\breg\s+(?:delete|add|import)\b/i,
+  /\b(?:shutdown|reboot|poweroff|halt|diskpart|bcdedit|mkfs(?:\.\w+)?)\b/i,
+  /\bdd\s+if=/i,
+  /\bRemove-Item\b(?=[^\n]*-(?:Recurse|Force))[^\n]*(?:[a-z]:\\|\/|~)/i,
 ];
 
 const NETWORK_CMD_PATTERNS: RegExp[] = [
@@ -62,9 +76,15 @@ const RISK_LABEL_ID: Record<PermissionRiskCategory, string> = {
   free_sandbox_command: 'perintah mode bebas',
 };
 
+export function isDestructiveOsCommand(cmd: string): boolean {
+  return DESTRUCTIVE_OS_CMD_PATTERNS.some((re) => re.test(cmd));
+}
+
 export function detectRiskCategoriesInCommand(cmd: string): PermissionRiskCategory[] {
   const categories: PermissionRiskCategory[] = [];
-  if (DELETE_CMD_PATTERNS.some((re) => re.test(cmd))) categories.push('delete');
+  if (DELETE_CMD_PATTERNS.some((re) => re.test(cmd)) || isDestructiveOsCommand(cmd)) {
+    categories.push('delete');
+  }
   if (OUTSIDE_PROJECT_PATTERNS.some((re) => re.test(cmd))) categories.push('outside_project');
   if (NETWORK_CMD_PATTERNS.some((re) => re.test(cmd))) categories.push('network');
   if (GIT_PUSH_PATTERN.test(cmd)) categories.push('git_push');
@@ -77,6 +97,8 @@ export interface ToolPermissionEvaluation {
   reason: string;
   command?: string;
 }
+
+export type DesktopCommandPolicy = 'smart' | 'ask-all';
 
 /**
  * Evaluates whether a tool call requires explicit user approval under the active
@@ -92,22 +114,38 @@ export function evaluateToolPermissionRequirement(params: {
   effectiveMode: AgentPermissionMode;
   sandboxMode: SandboxModeKind;
   desktopMode?: boolean;
+  desktopCommandPolicy?: DesktopCommandPolicy;
 }): ToolPermissionEvaluation {
   const { toolName, args, effectiveMode, sandboxMode } = params;
-  const rawDesktop = String(process.env.CARMEN_DESKTOP_MODE || '').trim().toLowerCase();
-  const desktopMode = params.desktopMode ?? (rawDesktop === '1' || rawDesktop === 'true');
+  const desktopMode = params.desktopMode ?? isDesktopMode(process.env);
+  const desktopPolicy: DesktopCommandPolicy = params.desktopCommandPolicy ?? 'smart';
 
   if (desktopMode && sandboxMode === 'host' && toolName === 'run_command') {
     const cmd = String(args.cmd || args.command || '').trim();
     if (cmd) {
-      const detected = detectRiskCategoriesInCommand(cmd);
-      if (detected.includes('delete') && detected.includes('outside_project')) {
+      if (desktopPolicy === 'ask-all') {
+        const detected = detectRiskCategoriesInCommand(cmd);
         return {
           requiresApproval: true,
-          riskCategories: ['delete', 'outside_project'],
+          riskCategories: ['free_sandbox_command', ...detected],
           command: cmd,
-          reason:
-            'Mode desktop mendeteksi perintah destruktif di luar folder proyek. Konfirmasi pengguna wajib sebelum dijalankan.',
+          reason: 'Kebijakan Desktop diatur ke "Tanya setiap perintah". Konfirmasi pengguna diperlukan.',
+        };
+      }
+      const detected = detectRiskCategoriesInCommand(cmd);
+      const isDestructiveOs = isDestructiveOsCommand(cmd);
+      const touchesOutside = detected.includes('outside_project');
+      if (isDestructiveOs || touchesOutside) {
+        const cats: PermissionRiskCategory[] = [];
+        if (isDestructiveOs || detected.includes('delete')) cats.push('delete');
+        if (touchesOutside) cats.push('outside_project');
+        return {
+          requiresApproval: true,
+          riskCategories: cats.length > 0 ? cats : ['delete'],
+          command: cmd,
+          reason: isDestructiveOs
+            ? 'Mode desktop mendeteksi perintah destruktif tingkat OS. Konfirmasi pengguna wajib sebelum dijalankan.'
+            : 'Mode desktop mendeteksi akses path di luar folder proyek. Konfirmasi pengguna wajib sebelum dijalankan.',
         };
       }
     }

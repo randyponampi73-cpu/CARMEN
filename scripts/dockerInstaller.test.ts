@@ -342,3 +342,21 @@ test('Fase 7: scripts/create-admin.ts creates and promotes admin idempotently on
     await pgEnv.drop();
   }
 });
+
+test('P0-8 & P1-13: Dockerfile uses Node 26 + docker CLI, docker-compose.free.yml fixes rootless dind volume UID 1000, and create-admin supports CLI flags', async () => {
+  const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'Dockerfile'), 'utf8');
+  assert.match(dockerfile, /FROM\s+node:26/i, 'Dockerfile must use Node 26 LTS');
+  assert.match(dockerfile, /docker\.io|docker-cli/i, 'Dockerfile must install docker CLI for remote-runner healthchecks');
+
+  const freeCompose = fs.readFileSync(path.join(REPO_ROOT, 'docker-compose.free.yml'), 'utf8');
+  assert.match(freeCompose, /1000:1000/, 'docker-compose.free.yml must initialize rootless dind volumes with UID/GID 1000');
+
+  const { parseCreateAdminArgs } = await import('./create-admin');
+  const parsed = parseCreateAdminArgs(
+    ['--email', 'cli-admin@example.com', '--password', 'StrongPass!1234', '--name', 'CLI Admin'],
+    {}
+  );
+  assert.equal(parsed.email, 'cli-admin@example.com');
+  assert.equal(parsed.password, 'StrongPass!1234');
+  assert.equal(parsed.name, 'CLI Admin');
+});

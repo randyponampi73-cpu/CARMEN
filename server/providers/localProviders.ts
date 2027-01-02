@@ -16,11 +16,14 @@ import {
   type PinnedTransportFn,
 } from '../security';
 import { tryRepairToolArgumentsJson } from '../agent/toolCallRepair';
+import { resolveKnownModelMetadata } from './catalog';
 import { createStreamTextDeltaNormalizer } from './streamDelta';
 import {
   getSecretsToScrub,
   normalizeProviderError,
   parseRetryAfterMs,
+  DEFAULT_STREAM_CONNECT_TIMEOUT_MS,
+  resolveStreamConnectTimeoutMs,
   resolveStreamIdleTimeoutMs,
   sanitizeOllamaModelOptions,
   type ChatStreamRequest,
@@ -38,7 +41,6 @@ export const DEFAULT_LOCAL_PROVIDER_URLS: Record<LocalProviderId, string> = {
 
 const METADATA_TIMEOUT_MS = 15_000;
 const HEALTH_TIMEOUT_MS = 5_000;
-const LMSTUDIO_STREAM_CONNECT_TIMEOUT_MS = 60_000;
 const LMSTUDIO_STREAM_IDLE_TIMEOUT_MS = 300_000;
 const METADATA_MAX_BYTES = 4 * 1024 * 1024;
 const MAX_CACHED_MODEL_METADATA = 128;
@@ -181,11 +183,19 @@ function buildNativeOllamaMessages(req: ChatStreamRequest): Array<Record<string,
     messages.push({ role: 'system', content: req.systemPrompt });
   }
   for (const msg of req.messages) {
-    if (msg.role === 'user' && msg.imageBase64 && req.config.supportsVision !== 'no') {
+    const msgImages =
+      msg.role === 'user' && req.config.supportsVision !== 'no'
+        ? Array.isArray(msg.images) && msg.images.length > 0
+          ? msg.images
+          : msg.imageBase64
+            ? [{ base64: msg.imageBase64, mimeType: msg.imageMimeType || 'image/png' }]
+            : []
+        : [];
+    if (msgImages.length > 0) {
       messages.push({
         role: 'user',
         content: msg.content,
-        images: [msg.imageBase64],
+        images: msgImages.map((img) => img.base64),
       });
     } else if (msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0) {
       messages.push({
@@ -220,13 +230,23 @@ function buildOpenAiCompatMessages(req: ChatStreamRequest): Array<Record<string,
     openAiMessages.push({ role: 'system', content: req.systemPrompt });
   }
   for (const msg of req.messages) {
-    if (msg.role === 'user' && msg.imageBase64 && req.config.supportsVision !== 'no') {
-      const mime = msg.imageMimeType || 'image/png';
+    const msgImages =
+      msg.role === 'user' && req.config.supportsVision !== 'no'
+        ? Array.isArray(msg.images) && msg.images.length > 0
+          ? msg.images
+          : msg.imageBase64
+            ? [{ base64: msg.imageBase64, mimeType: msg.imageMimeType || 'image/png' }]
+            : []
+        : [];
+    if (msgImages.length > 0) {
       openAiMessages.push({
         role: 'user',
         content: [
           { type: 'text', text: msg.content },
-          { type: 'image_url', image_url: { url: `data:${mime};base64,${msg.imageBase64}` } },
+          ...msgImages.map((img) => ({
+            type: 'image_url',
+            image_url: { url: `data:${img.mimeType || 'image/png'};base64,${img.base64}` },
+          })),
         ],
       });
     } else if (msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0) {
@@ -323,19 +343,23 @@ export class LocalProviderAdapter implements ProviderAdapter {
 
   capabilities(modelId: string, config?: ProviderAdapterConfig): ModelCapabilities {
     const cached = this.id === 'ollama' ? this.getCachedMetadata(modelId, config) : null;
-    const configuredCtx = config?.ollamaOptions?.num_ctx;
+    const knownMeta = resolveKnownModelMetadata(this.id, modelId);
+    const configuredCtx =
+      typeof config?.contextWindow === 'number' && config.contextWindow > 0
+        ? config.contextWindow
+        : config?.ollamaOptions?.num_ctx;
     const maxContext: number | 'unknown' =
       typeof configuredCtx === 'number' && configuredCtx > 0
         ? configuredCtx
         : cached?.contextLength && cached.contextLength > 0
           ? cached.contextLength
-          : 'unknown';
+          : knownMeta?.maxContext ?? 'unknown';
     return {
       toolCalling: inferLocalTools(config, cached),
       vision: inferLocalVision(modelId, config, cached),
       thinking: this.id === 'ollama' ? inferLocalThinking(modelId, cached) : 'unknown',
       maxContext,
-      maxOutput: 'unknown',
+      maxOutput: knownMeta?.maxOutput ?? 'unknown',
     };
   }
 
@@ -454,8 +478,13 @@ export class LocalProviderAdapter implements ProviderAdapter {
           thinking: inferLocalThinking(id, meta),
           streaming: true,
           structuredOutput: 'yes',
-          maxContext: meta?.contextLength && meta.contextLength > 0 ? meta.contextLength : 'unknown',
-          maxOutput: 'unknown',
+          maxContext:
+            typeof config.contextWindow === 'number' && config.contextWindow > 0
+              ? config.contextWindow
+              : meta?.contextLength && meta.contextLength > 0
+                ? meta.contextLength
+                : resolveKnownModelMetadata('ollama', id)?.maxContext ?? 'unknown',
+          maxOutput: resolveKnownModelMetadata('ollama', id)?.maxOutput ?? 'unknown',
           source: 'local-ollama',
           lastVerified: today,
           ...(meta ? { ollamaMetadata: meta } : {}),
@@ -482,6 +511,7 @@ export class LocalProviderAdapter implements ProviderAdapter {
     for (const m of items) {
       const id = String(m.id || '').trim();
       if (!id) continue;
+      const knownMeta = resolveKnownModelMetadata('lmstudio', id);
       const model: ProviderModel = {
         id,
         name: id,
@@ -493,8 +523,11 @@ export class LocalProviderAdapter implements ProviderAdapter {
         toolCalling: config.supportsTools ?? 'unknown',
         vision: inferLocalVision(id, config),
         streaming: true,
-        maxContext: 'unknown',
-        maxOutput: 'unknown',
+        maxContext:
+          typeof config.contextWindow === 'number' && config.contextWindow > 0
+            ? config.contextWindow
+            : knownMeta?.maxContext ?? 'unknown',
+        maxOutput: knownMeta?.maxOutput ?? 'unknown',
         source: 'local-lmstudio',
         lastVerified: today,
       };
@@ -694,7 +727,10 @@ export class LocalProviderAdapter implements ProviderAdapter {
     });
 
     // Local Ollama uses unrestricted timeouts (0 = disabled unless user explicitly configures CARMEN_STREAM_IDLE_TIMEOUT_MS)
-    const connectTimeoutMs = this.id === 'ollama' ? 0 : LMSTUDIO_STREAM_CONNECT_TIMEOUT_MS;
+    const connectTimeoutMs =
+      this.id === 'ollama'
+        ? resolveStreamConnectTimeoutMs(0, req.config.streamConnectTimeoutMs, this.env)
+        : resolveStreamConnectTimeoutMs(DEFAULT_STREAM_CONNECT_TIMEOUT_MS, req.config.streamConnectTimeoutMs, this.env);
     const idleTimeoutMs =
       this.id === 'ollama'
         ? resolveStreamIdleTimeoutMs(0, this.env)

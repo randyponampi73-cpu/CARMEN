@@ -3,7 +3,7 @@ import type { AdapterToolDefinition } from '../providers';
 import { resolveMaxProjectFilesLimit } from './codeMemory';
 import { CANONICAL_AGENT_TOOLS } from './toolRegistry';
 
-export const MODEL_REQUEST_TIMEOUT_MS = 120_000;
+export const MODEL_REQUEST_TIMEOUT_MS = 210_000;
 
 export type AgentTaskState =
   | 'idle'

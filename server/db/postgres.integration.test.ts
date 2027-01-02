@@ -129,8 +129,8 @@ describe('Live PostgreSQL Integration Verification (Requires Real PostgreSQL Ser
       assert.equal(queryOut.rows[0].title, 'First PG Item');
 
       await assert.rejects(
-        () => client.queryTenant(projectId, 'SELECT * FROM users'),
-        /isolasi multi-tenant/i
+        () => client.queryTenant(projectId, 'SELECT * FROM public.users'),
+        /lintas-skema|isolasi|skema/i
       );
     } finally {
       await client.run('DELETE FROM users WHERE id = ?', userId).catch(() => {});

@@ -13,7 +13,7 @@ export interface PostgresBinaries {
 export type SpawnSyncFn = (
   cmd: string,
   args: string[],
-  options?: { encoding?: 'utf8'; timeout?: number; stdio?: 'pipe' | 'ignore'; env?: NodeJS.ProcessEnv }
+  options?: { encoding?: 'utf8'; timeout?: number; stdio?: 'pipe' | 'ignore'; env?: NodeJS.ProcessEnv; windowsHide?: boolean }
 ) => Pick<SpawnSyncReturns<string>, 'status' | 'stdout' | 'stderr' | 'error'>;
 
 export interface EmbeddedPostgresOptions {
@@ -290,18 +290,82 @@ export class EmbeddedPostgresManager {
     };
   }
 
+  private killPostmasterPidFile(dataDir: string): void {
+    const pidFile = path.join(dataDir, 'postmaster.pid');
+    try {
+      if (!fs.existsSync(pidFile)) return;
+      const firstLine = fs.readFileSync(pidFile, 'utf8').split(/\r?\n/)[0]?.trim();
+      const pid = Number(firstLine);
+      if (Number.isInteger(pid) && pid > 0) {
+        if (process.platform === 'win32') {
+          this.spawnSyncFn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+            timeout: 5_000,
+          });
+        } else {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // Already gone
+          }
+        }
+      }
+      fs.unlinkSync(pidFile);
+    } catch {
+      // Best effort cleanup
+    }
+  }
+
+  forceStopSync(): void {
+    const dataDir = path.resolve(this.opts.pgDataDir);
+    const bins = this.activeBinaries;
+    if (bins) {
+      try {
+        this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'immediate', 'stop'], {
+          timeout: 5_000,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } catch {
+        // Fallback to pid kill below
+      }
+    }
+    this.killPostmasterPidFile(dataDir);
+    this.running = false;
+    this.activeBinaries = null;
+  }
+
   async stop(): Promise<boolean> {
-    if (!this.running || !this.activeBinaries) {
+    const dataDir = path.resolve(this.opts.pgDataDir);
+    const pidFile = path.join(dataDir, 'postmaster.pid');
+    if ((!this.running || !this.activeBinaries) && !fs.existsSync(pidFile)) {
       return false;
     }
     const bins = this.activeBinaries;
-    const dataDir = path.resolve(this.opts.pgDataDir);
-    const res = this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'fast', 'stop'], {
-      timeout: 15_000,
-      stdio: 'ignore',
-    });
+    let stopped = false;
+    if (bins) {
+      const res = this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'fast', 'stop'], {
+        timeout: 10_000,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      stopped = !res.error && res.status === 0;
+      if (!stopped) {
+        const immRes = this.spawnSyncFn(bins.pgCtl, ['-D', dataDir, '-m', 'immediate', 'stop'], {
+          timeout: 8_000,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        stopped = !immRes.error && immRes.status === 0;
+      }
+    }
+    if (!stopped && fs.existsSync(pidFile)) {
+      this.killPostmasterPidFile(dataDir);
+      stopped = !fs.existsSync(pidFile);
+    }
     this.running = false;
     this.activeBinaries = null;
-    return !res.error && res.status === 0;
+    return stopped;
   }
 }

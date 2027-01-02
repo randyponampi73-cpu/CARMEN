@@ -47,6 +47,8 @@ export function registerPluginRoutes(app: Express, deps: PluginRoutesDeps): void
       const pkg = await parsePluginFromSourceAsync({
         sourceType,
         gitUrl: typeof body.gitUrl === 'string' ? body.gitUrl : undefined,
+        gitSubpath: typeof body.gitSubpath === 'string' ? body.gitSubpath : undefined,
+        gitBranch: typeof body.gitBranch === 'string' ? body.gitBranch : undefined,
         zipBase64: typeof body.zipBase64 === 'string' ? body.zipBase64 : undefined,
         folderPath: typeof body.folderPath === 'string' ? body.folderPath : undefined,
         mcpJson: typeof body.mcpJson === 'string' ? body.mcpJson : undefined,
@@ -94,6 +96,8 @@ export function registerPluginRoutes(app: Express, deps: PluginRoutesDeps): void
       const pkg = await parsePluginFromSourceAsync({
         sourceType,
         gitUrl: typeof body.gitUrl === 'string' ? body.gitUrl : undefined,
+        gitSubpath: typeof body.gitSubpath === 'string' ? body.gitSubpath : undefined,
+        gitBranch: typeof body.gitBranch === 'string' ? body.gitBranch : undefined,
         zipBase64: typeof body.zipBase64 === 'string' ? body.zipBase64 : undefined,
         folderPath: typeof body.folderPath === 'string' ? body.folderPath : undefined,
         mcpJson: typeof body.mcpJson === 'string' ? body.mcpJson : undefined,

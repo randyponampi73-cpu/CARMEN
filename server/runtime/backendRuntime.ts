@@ -15,6 +15,7 @@ import {
   ensureContainerImageReadyAsync,
   getSandboxProcessLimit,
   getSandboxResourceLimits,
+  isDesktopNativeHostRunnerEnabled,
   spawnIsolatedProcess,
   stripContainerPullProgressLines,
   type IsolatedSpawnHandle,
@@ -50,6 +51,18 @@ const BACKEND_ENTRY_CANDIDATES = [
   'src/server.js',
   'api/index.ts',
   'api/index.js',
+  'server/main.ts',
+  'server/main.js',
+  'backend/index.ts',
+  'backend/server.ts',
+  'backend/app.ts',
+  'backend/index.js',
+  'backend/server.js',
+  'backend/app.js',
+  'src/server/index.ts',
+  'src/server/index.js',
+  'server/routes.ts',
+  'server/routes.js',
 ];
 
 const RUNTIME_DIR_NAME = '.carmen-runtime';
@@ -188,21 +201,56 @@ function appendBackendLog(rec: InternalBackendRecord, level: 'info' | 'warn' | '
   }
 }
 
-export function identifyBackendEntryFromFiles(paths: string[], packageJsonContent?: string): string | null {
+const NON_ENTRY_SUBDIR_RE =
+  /^(?:server|api|backend|src)\/(?:lib|utils|util|helpers|helper|routes|route|middleware|middlewares|db|database|models|model|schemas|schema|controllers|controller|services|service|config|types|constants|validators|repositories|migrations|seeds)\//i;
+
+function getFileContentFromMap(
+  fileContents: Map<string, string> | Record<string, string> | undefined,
+  filePath: string
+): string | undefined {
+  if (!fileContents) return undefined;
+  return fileContents instanceof Map ? fileContents.get(filePath) : fileContents[filePath];
+}
+
+export function identifyBackendEntryFromFiles(
+  paths: string[],
+  packageJsonContent?: string,
+  fileContents?: Map<string, string> | Record<string, string>
+): string | null {
   const pathSet = new Set(paths);
+  const isFrontendSrcEntry = (p: string) => /^(src|client)\/(main|App|index)\./i.test(p);
+  const isRunnableIfKnown = (p: string) => {
+    const content = getFileContentFromMap(fileContents, p);
+    return content === undefined ? true : Boolean(content.trim() && isBackendSourceRunnableServer(content));
+  };
 
   if (packageJsonContent) {
     try {
-      const pkg = JSON.parse(packageJsonContent) as { main?: unknown };
+      const pkg = JSON.parse(packageJsonContent) as { main?: unknown; scripts?: Record<string, unknown> };
       if (typeof pkg.main === 'string') {
         const normMain = normalizeProjectPath(pkg.main.trim());
         if (
           normMain &&
           pathSet.has(normMain) &&
           /\.(ts|mts|cts|js|mjs|cjs)$/i.test(normMain) &&
-          !/^(src|client)\/(main|App|index)\./i.test(normMain)
+          !isFrontendSrcEntry(normMain)
         ) {
           return normMain;
+        }
+      }
+      if (pkg.scripts && typeof pkg.scripts === 'object') {
+        for (const scriptKey of ['start', 'server', 'dev:server']) {
+          const scriptVal = pkg.scripts[scriptKey];
+          if (typeof scriptVal !== 'string') continue;
+          const m = /\b(?:node|tsx|ts-node|bun|deno\s+run(?:\s+[^\s]+)*)\s+(?:\.\/)?([^\s;&|'"]+\.(?:ts|mts|cts|js|mjs|cjs))/i.exec(
+            scriptVal
+          );
+          if (m?.[1]) {
+            const normScript = normalizeProjectPath(m[1]);
+            if (normScript && pathSet.has(normScript) && !isFrontendSrcEntry(normScript)) {
+              return normScript;
+            }
+          }
         }
       }
     } catch {
@@ -214,13 +262,21 @@ export function identifyBackendEntryFromFiles(paths: string[], packageJsonConten
     if (pathSet.has(cand)) return cand;
   }
 
-  return (
-    paths.find((p) => /^(?:server|api)\/.+\.(?:ts|js|mjs|cjs|mts)$/i.test(p) && !/\.test\.|\.spec\./i.test(p)) || null
+  const fallbackCandidates = paths.filter(
+    (p) =>
+      /^(?:server|api|backend)\/.+\.(?:ts|js|mjs|cjs|mts)$/i.test(p) &&
+      !NON_ENTRY_SUBDIR_RE.test(p) &&
+      !/\.test\.|\.spec\.|\.d\.ts$/i.test(p)
   );
+  if (fileContents) {
+    const runnable = fallbackCandidates.find((p) => isRunnableIfKnown(p));
+    return runnable ?? null;
+  }
+  return fallbackCandidates[0] ?? null;
 }
 
 export function isBackendSourceRunnableServer(entryContent: string): boolean {
-  return /\b(listen\s*\(|createServer\s*\(|express\s*\(|fastify\s*\(|new\s+Hono\b|@hono\/node-server|Bun\.serve\s*\(|Deno\.serve\s*\(|serve\s*\()/i.test(
+  return /\b(listen\s*\(|createServer\s*\(|express\s*\(|fastify\s*\(|new\s+Hono\b|new\s+Koa\b|NestFactory\.create\b|@hono\/node-server|Bun\.serve\s*\(|Deno\.serve\s*\(|serve\s*\()/i.test(
     entryContent
   );
 }
@@ -510,7 +566,10 @@ const pgSockPath = process.argv[5] || '';
 const pgLocalPort = Number(process.argv[6] || 0);
 const entryAbs = path.resolve(process.cwd(), entryRel);
 
-try { fs.unlinkSync(sockPath); } catch (err) { if (err?.code !== 'ENOENT') console.error('[carmen-launcher] unlink stale socket failed:', err?.message || err); }
+const useTcpOnly = sockPath === '__tcp_only__';
+if (!useTcpOnly) {
+  try { fs.unlinkSync(sockPath); } catch (err) { if (err?.code !== 'ENOENT') console.error('[carmen-launcher] unlink stale socket failed:', err?.message || err); }
+}
 try { fs.mkdirSync(path.resolve(process.cwd(), 'data'), { recursive: true }); } catch (err) { console.error('[carmen-launcher] mkdir data failed:', err?.message || err); }
 
 let pgTcpBridge = null;
@@ -539,42 +598,49 @@ if (pgSockPath && pgLocalPort > 0) {
   });
 }
 
-const bridge = net.createServer((client) => {
-  const connectTcp = (host, canFallback) => {
-    const upstream = net.connect({ port: targetPort, host });
-    let connected = false;
-    upstream.once('connect', () => {
-      connected = true;
-      client.pipe(upstream);
-      upstream.pipe(client);
-    });
-    upstream.on('error', () => {
-      if (!connected && canFallback) {
-        connectTcp('::1', false);
-        return;
-      }
-      client.destroy();
-    });
-    upstream.on('close', () => {
-      if (connected) {
+let bridge = null;
+if (!useTcpOnly) {
+  bridge = net.createServer((client) => {
+    const connectTcp = (host, canFallback) => {
+      const upstream = net.connect({ port: targetPort, host });
+      let connected = false;
+      upstream.once('connect', () => {
+        connected = true;
+        client.pipe(upstream);
+        upstream.pipe(client);
+      });
+      upstream.on('error', () => {
+        if (!connected && canFallback) {
+          connectTcp('::1', false);
+          return;
+        }
         client.destroy();
-      }
-    });
-    client.on('error', () => upstream.destroy());
-    client.on('close', () => upstream.destroy());
-  };
-  connectTcp('127.0.0.1', true);
-});
-bridge.on('error', (err) => {
-  console.error('[carmen-launcher] bridge error:', err?.message || err);
-});
-bridge.unref();
-bridge.listen(sockPath);
+      });
+      upstream.on('close', () => {
+        if (connected) {
+          client.destroy();
+        }
+      });
+      client.on('error', () => upstream.destroy());
+      client.on('close', () => upstream.destroy());
+    };
+    connectTcp('127.0.0.1', true);
+  });
+  bridge.on('error', (err) => {
+    console.error('[carmen-launcher] bridge error:', err?.message || err);
+  });
+  bridge.unref();
+  bridge.listen(sockPath);
+}
 
 const shutdown = () => {
   if (pgTcpBridge) { try { pgTcpBridge.close(); } catch { /* ignore */ } }
-  try { bridge.close(); } catch (err) { console.error('[carmen-launcher] bridge close failed:', err?.message || err); }
-  try { fs.unlinkSync(sockPath); } catch (err) { if (err?.code !== 'ENOENT') console.error('[carmen-launcher] unlink socket failed:', err?.message || err); }
+  if (bridge) {
+    try { bridge.close(); } catch (err) { console.error('[carmen-launcher] bridge close failed:', err?.message || err); }
+  }
+  if (!useTcpOnly) {
+    try { fs.unlinkSync(sockPath); } catch (err) { if (err?.code !== 'ENOENT') console.error('[carmen-launcher] unlink socket failed:', err?.message || err); }
+  }
   process.exit(0);
 };
 process.once('SIGTERM', shutdown);
@@ -620,9 +686,10 @@ if (typeof defaultExport === 'function') {
 }
 
 async function probeUnixHttp(
-  socketPath: string,
+  socketPath: string | null,
   probePath: string,
-  timeoutMs = BACKEND_HEALTH_PROBE_TIMEOUT_MS
+  timeoutMs = BACKEND_HEALTH_PROBE_TIMEOUT_MS,
+  port?: number
 ): Promise<{ reachable: boolean; statusCode?: number; error?: string }> {
   return await new Promise((resolve) => {
     let settled = false;
@@ -632,9 +699,21 @@ async function probeUnixHttp(
       resolve(result);
     };
 
+    const useTcpLoopback =
+      socketPath === null &&
+      process.platform === 'win32' &&
+      isDesktopNativeHostRunnerEnabled() &&
+      typeof port === 'number' &&
+      port > 0;
+
+    if (!socketPath && !useTcpLoopback) {
+      done({ reachable: false, error: 'Backend socket tidak tersedia.' });
+      return;
+    }
+
     const req = http.request(
       {
-        socketPath,
+        ...(useTcpLoopback ? { host: '127.0.0.1', port } : { socketPath: socketPath! }),
         path: probePath,
         method: 'GET',
         timeout: timeoutMs,
@@ -656,11 +735,14 @@ async function probeUnixHttp(
   });
 }
 
-export async function probeBackendHttpHealth(socketPath: string): Promise<{ ok: boolean; statusCode?: number; error?: string }> {
+export async function probeBackendHttpHealth(
+  socketPath: string | null,
+  port?: number
+): Promise<{ ok: boolean; statusCode?: number; error?: string }> {
   let lastError: string | undefined;
   let lastStatusCode: number | undefined;
   for (const candidatePath of ['/health', '/api/health', '/']) {
-    const res = await probeUnixHttp(socketPath, candidatePath);
+    const res = await probeUnixHttp(socketPath, candidatePath, BACKEND_HEALTH_PROBE_TIMEOUT_MS, port);
     if (res.reachable) {
       const code = res.statusCode ?? 500;
       lastStatusCode = code;
@@ -796,8 +878,9 @@ export class BackendRuntimeManager {
       projectId
     );
     const paths = files.map((f) => f.path);
+    const contentMap = new Map(files.map((f) => [f.path, f.content]));
     const pkgRow = files.find((f) => f.path === 'package.json');
-    const entryRel = identifyBackendEntryFromFiles(paths, pkgRow?.content);
+    const entryRel = identifyBackendEntryFromFiles(paths, pkgRow?.content, contentMap);
     if (!entryRel) return false;
     const entryRow = files.find((f) => f.path === entryRel);
     return Boolean(entryRow && entryRow.content.trim() && isBackendSourceRunnableServer(entryRow.content));
@@ -1036,8 +1119,9 @@ export class BackendRuntimeManager {
       projectId
     );
     const paths = files.map((f) => f.path);
+    const contentMap = new Map(files.map((f) => [f.path, f.content]));
     const pkgRow = files.find((f) => f.path === 'package.json');
-    const entryRel = identifyBackendEntryFromFiles(paths, pkgRow?.content);
+    const entryRel = identifyBackendEntryFromFiles(paths, pkgRow?.content, contentMap);
 
     if (!entryRel) {
       const err = 'Entrypoint backend tidak ditemukan pada proyek.';
@@ -1346,9 +1430,11 @@ export class BackendRuntimeManager {
       ...(injectedTenantDbUrl ? { DATABASE_URL: injectedTenantDbUrl } : {}),
     };
 
+    const useWindowsDesktopTcpOnly =
+      process.platform === 'win32' && isDesktopNativeHostRunnerEnabled();
     rec.port = port;
     rec.bridgeDir = bridgeDir;
-    rec.socketPath = hostSockPath;
+    rec.socketPath = useWindowsDesktopTcpOnly ? null : hostSockPath;
 
     if (rec.stopping || activeBackends.get(projectId) !== rec || startRevision !== (backendRevisions.get(projectId) ?? 0)) {
       if (rec.pgBridgeClose) {
@@ -1368,7 +1454,13 @@ export class BackendRuntimeManager {
       handle = spawnIsolatedProcess({
         projectId,
         bin: 'node',
-        args: [launcherRel, String(port), containerSockPath, buildOut.executableRel, ...launcherPgArgs],
+        args: [
+          launcherRel,
+          String(port),
+          useWindowsDesktopTcpOnly ? '__tcp_only__' : containerSockPath,
+          buildOut.executableRel,
+          ...launcherPgArgs,
+        ],
         workspaceDir,
         tmpDir,
         env: childEnv,
@@ -1462,14 +1554,14 @@ export class BackendRuntimeManager {
       }
     });
 
-    // Wait for real HTTP listener readiness over the project-private Unix socket bridge
+    // Wait for real HTTP listener readiness over the project-private Unix socket bridge (or win32 desktop TCP loopback)
     const deadline = Date.now() + BACKEND_STARTUP_TIMEOUT_MS;
     while (Date.now() < deadline) {
       if (exitedEarly !== null || rec.stopping) {
         break;
       }
-      if (fs.existsSync(hostSockPath)) {
-        const health = await probeBackendHttpHealth(hostSockPath);
+      if (useWindowsDesktopTcpOnly || fs.existsSync(hostSockPath)) {
+        const health = await probeBackendHttpHealth(useWindowsDesktopTcpOnly ? null : hostSockPath, port);
         if (exitedEarly !== null || rec.stopping || activeBackends.get(projectId) !== rec) {
           break;
         }
@@ -1603,10 +1695,15 @@ export class BackendRuntimeManager {
     }
 
     const attemptProxyOnce = async (
-      socketPath: string,
+      socketPath: string | null,
       targetPort: number,
       secretValues: string[]
     ): Promise<'ok' | 'retryable_error' | 'handled_error'> => {
+      const useTcpLoopback =
+        socketPath === null &&
+        process.platform === 'win32' &&
+        isDesktopNativeHostRunnerEnabled() &&
+        targetPort > 0;
       const forwardHeaders = this.buildSafeProxyForwardHeaders(
         req,
         targetPort || 3000,
@@ -1632,7 +1729,7 @@ export class BackendRuntimeManager {
 
         const proxyReq = http.request(
           {
-            socketPath,
+            ...(useTcpLoopback ? { host: '127.0.0.1', port: targetPort } : { socketPath: socketPath! }),
             path: targetApiPathWithQuery,
             method: req.method,
             headers: forwardHeaders,
@@ -1735,8 +1832,10 @@ export class BackendRuntimeManager {
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       const state = await this.ensureRunning(projectId, { requireRunnable: true });
       const rec = activeBackends.get(projectId);
+      const canUseTcp =
+        process.platform === 'win32' && isDesktopNativeHostRunnerEnabled() && Boolean(rec?.port);
 
-      if (state.status !== 'running' || !rec?.socketPath) {
+      if (state.status !== 'running' || (!rec?.socketPath && !canUseTcp)) {
         if (attempt < maxAttempts && state.status === 'starting') {
           await new Promise((r) => setTimeout(r, 150));
           continue;
@@ -1751,7 +1850,7 @@ export class BackendRuntimeManager {
         return;
       }
 
-      const outcome = await attemptProxyOnce(rec.socketPath, rec.port || 3000, rec.secretValues);
+      const outcome = await attemptProxyOnce(rec?.socketPath ?? null, rec?.port || 3000, rec?.secretValues || []);
       if (outcome !== 'retryable_error') {
         return;
       }
@@ -1765,7 +1864,7 @@ export class BackendRuntimeManager {
           error: 'Koneksi ke socket backend proyek terputus saat restart otomatis.',
           code: 'BACKEND_UNAVAILABLE',
           backendStatus: this.getStatus(projectId).status,
-          path: scrubSecrets(targetApiPathWithQuery, rec.secretValues).slice(0, 160),
+          path: scrubSecrets(targetApiPathWithQuery, rec?.secretValues).slice(0, 160),
           hint: 'Tunggu beberapa detik hingga backend selesai restart lalu coba ulang permintaan.',
         });
       }

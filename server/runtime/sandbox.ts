@@ -2136,7 +2136,8 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
           ent.name === 'node_modules' ||
           ent.name === '.git' ||
           ent.name === 'dist' ||
-          ent.name === '.carmen-runtime'
+          ent.name === '.carmen-runtime' ||
+          ent.name === '.carmen_attachments'
         ) {
           continue;
         }
@@ -2276,6 +2277,7 @@ class IsolatedSandboxRuntime implements ProjectRuntime {
       'dist',
       'build',
       '.carmen-runtime',
+      '.carmen_attachments',
       '.vite',
       '.next',
       '.turbo',

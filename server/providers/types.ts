@@ -20,6 +20,8 @@ export interface ProviderAdapterConfig {
   extraHeaders?: Record<string, string>;
   supportsTools?: TriState;
   supportsVision?: TriState;
+  streamConnectTimeoutMs?: number | null;
+  contextWindow?: number | null;
   ollamaOptions?: OllamaModelOptions;
 }
 
@@ -38,6 +40,7 @@ export interface AdapterMessage {
   content: string;
   imageBase64?: string;
   imageMimeType?: string;
+  images?: Array<{ base64: string; mimeType: string; name?: string }>;
   toolCallId?: string;
   toolName?: string;
   toolProvider?: ProviderType;
@@ -214,6 +217,33 @@ export function sanitizeOllamaModelOptions(raw: unknown): OllamaModelOptions | u
  * For unrestricted local Ollama streams where defaultMs is 0, returning 0 disables artificial idle timeouts
  * unless CARMEN_STREAM_IDLE_TIMEOUT_MS is explicitly set.
  */
+export const DEFAULT_TCP_CONNECT_TIMEOUT_MS = 15_000;
+export const DEFAULT_STREAM_CONNECT_TIMEOUT_MS = 180_000;
+
+/**
+ * Resolves initial response-header / first-token (TTFT) timeout in ms.
+ * Priority: per-key configOverrideMs > CARMEN_STREAM_CONNECT_TIMEOUT_MS > defaultMs (180,000 ms).
+ */
+export function resolveStreamConnectTimeoutMs(
+  defaultMs = DEFAULT_STREAM_CONNECT_TIMEOUT_MS,
+  configOverrideMs?: number | null,
+  env: NodeJS.ProcessEnv = process.env
+): number {
+  if (
+    typeof configOverrideMs === 'number' &&
+    Number.isFinite(configOverrideMs) &&
+    configOverrideMs >= 5_000 &&
+    configOverrideMs <= 600_000
+  ) {
+    return Math.floor(configOverrideMs);
+  }
+  const raw = env.CARMEN_STREAM_CONNECT_TIMEOUT_MS;
+  if (raw === undefined || raw.trim() === '') return defaultMs;
+  const parsed = Number(raw);
+  if (parsed === 0 && defaultMs === 0) return 0;
+  return Number.isFinite(parsed) && parsed >= 5_000 && parsed <= 600_000 ? Math.floor(parsed) : defaultMs;
+}
+
 export function resolveStreamIdleTimeoutMs(
   defaultMs = 90_000,
   env: NodeJS.ProcessEnv = process.env

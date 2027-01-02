@@ -32,6 +32,7 @@ import {
   PROVIDER_ADMIN_ONLY_CODE,
   PROVIDER_ADMIN_ONLY_ERROR,
   registerLocalProviderRoutes,
+  resolveKnownModelMetadata,
   resolveModelIdentity,
   resolveModelTier,
   setCachedModels,
@@ -57,6 +58,30 @@ import {
   mapProviderKeyRow,
   resolveAdapterConfigFromRow,
 } from '../services/providerKeyService';
+
+function parseOptionalStreamConnectTimeoutMs(
+  raw: unknown
+): { ok: true; value: number | null | undefined } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (raw === null || raw === '') return { ok: true, value: null };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 5_000 || n > 600_000) {
+    return { ok: false, error: 'streamConnectTimeoutMs harus berupa bilangan bulat 5000–600000 ms (5–600 detik).' };
+  }
+  return { ok: true, value: n };
+}
+
+function parseOptionalContextWindow(
+  raw: unknown
+): { ok: true; value: number | null | undefined } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (raw === null || raw === '') return { ok: true, value: null };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < 2_048 || n > 2_000_000) {
+    return { ok: false, error: 'contextWindow harus berupa bilangan bulat 2048–2000000 token.' };
+  }
+  return { ok: true, value: n };
+}
 
 export interface ProviderRoutesDeps {
   auth: AuthMiddleware;
@@ -133,6 +158,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       extraHeaders,
       supportsTools = 'unknown',
       supportsVision = 'unknown',
+      streamConnectTimeoutMs,
+      contextWindow,
       ollamaOptions,
     } = req.body as {
       provider?: ProviderType;
@@ -146,6 +173,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       extraHeaders?: Record<string, string>;
       supportsTools?: TriState;
       supportsVision?: TriState;
+      streamConnectTimeoutMs?: number | null;
+      contextWindow?: number | null;
       ollamaOptions?: unknown;
     };
 
@@ -185,6 +214,14 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
     }
     if (!['yes', 'no', 'unknown'].includes(supportsVision)) {
       return res.status(400).json({ error: 'Nilai supportsVision tidak valid (harus yes, no, atau unknown).' });
+    }
+    const timeoutCheck = parseOptionalStreamConnectTimeoutMs(streamConnectTimeoutMs);
+    if (!timeoutCheck.ok) {
+      return res.status(400).json({ error: timeoutCheck.error });
+    }
+    const ctxCheck = parseOptionalContextWindow(contextWindow);
+    if (!ctxCheck.ok) {
+      return res.status(400).json({ error: ctxCheck.error });
     }
 
     let normalizedBaseUrl: string | null = null;
@@ -263,8 +300,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       `INSERT INTO provider_keys (
         id, user_id, provider, label, encrypted_key, key_last4, tier_declared,
         base_url, auth_header, chat_path, custom_models_json, extra_headers_enc,
-        ollama_options_json, supports_tools, supports_vision
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ollama_options_json, supports_tools, supports_vision, stream_connect_timeout_ms, context_window
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       keyId,
       req.user!.id,
       provider,
@@ -279,7 +316,9 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       extraHeadersEnc,
       ollamaOptionsJson,
       supportsTools,
-      supportsVision
+      supportsVision,
+      timeoutCheck.value ?? null,
+      ctxCheck.value ?? null
     );
 
     const createdRow = await asyncDb.get<Record<string, unknown>>('SELECT * FROM provider_keys WHERE id = ?', keyId);
@@ -306,6 +345,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       extraHeaders,
       supportsTools,
       supportsVision,
+      streamConnectTimeoutMs,
+      contextWindow,
       ollamaOptions,
     } = req.body as {
       label?: string;
@@ -318,6 +359,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       extraHeaders?: Record<string, string> | null;
       supportsTools?: TriState;
       supportsVision?: TriState;
+      streamConnectTimeoutMs?: number | null;
+      contextWindow?: number | null;
       ollamaOptions?: unknown;
     };
 
@@ -339,6 +382,14 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
     }
     if (supportsVision !== undefined && !['yes', 'no', 'unknown'].includes(supportsVision)) {
       return res.status(400).json({ error: 'Nilai supportsVision tidak valid (harus yes, no, atau unknown).' });
+    }
+    const timeoutCheck = parseOptionalStreamConnectTimeoutMs(streamConnectTimeoutMs);
+    if (!timeoutCheck.ok) {
+      return res.status(400).json({ error: timeoutCheck.error });
+    }
+    const ctxCheck = parseOptionalContextWindow(contextWindow);
+    if (!ctxCheck.ok) {
+      return res.status(400).json({ error: ctxCheck.error });
     }
 
     let nextBaseUrl = row.base_url as string | null;
@@ -428,12 +479,21 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
 
     const nextEncKey = trimmedApiKey.length >= 4 ? encryptSecret(trimmedApiKey) : String(row.encrypted_key);
     const nextLast4 = trimmedApiKey.length >= 4 ? maskSecretLast4(trimmedApiKey) : String(row.key_last4);
+    const nextStreamConnectTimeoutMs =
+      timeoutCheck.value !== undefined
+        ? timeoutCheck.value
+        : ((row.stream_connect_timeout_ms as number | null) ?? null);
+    const nextContextWindow =
+      ctxCheck.value !== undefined
+        ? ctxCheck.value
+        : ((row.context_window as number | null) ?? null);
 
     await asyncDb.run(
       `UPDATE provider_keys SET
         label = ?, encrypted_key = ?, key_last4 = ?, tier_declared = ?,
         base_url = ?, auth_header = ?, chat_path = ?, custom_models_json = ?,
-        extra_headers_enc = ?, ollama_options_json = ?, supports_tools = ?, supports_vision = ?
+        extra_headers_enc = ?, ollama_options_json = ?, supports_tools = ?, supports_vision = ?,
+        stream_connect_timeout_ms = ?, context_window = ?
        WHERE id = ? AND user_id = ?`,
       (typeof label === 'string' ? label.trim().slice(0, 80) : '') || String(row.label),
       nextEncKey,
@@ -449,6 +509,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       nextOllamaOptionsJson,
       supportsTools || String(row.supports_tools),
       supportsVision || String(row.supports_vision),
+      nextStreamConnectTimeoutMs,
+      nextContextWindow,
       req.params.id,
       req.user!.id
     );
@@ -552,6 +614,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       tierDeclared = 'unknown',
       supportsTools = 'unknown',
       supportsVision = 'unknown',
+      streamConnectTimeoutMs,
+      contextWindow,
     } = req.body as {
       provider?: ProviderType;
       label?: string;
@@ -564,6 +628,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       tierDeclared?: ModelTier;
       supportsTools?: TriState;
       supportsVision?: TriState;
+      streamConnectTimeoutMs?: number | null;
+      contextWindow?: number | null;
     };
     if (
       !provider ||
@@ -583,6 +649,10 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
     if (!['yes', 'no', 'unknown'].includes(supportsVision)) {
       return res.status(400).json({ ok: false, message: 'Nilai supportsVision tidak valid (harus yes, no, atau unknown).' });
     }
+    const timeoutCheck = parseOptionalStreamConnectTimeoutMs(streamConnectTimeoutMs);
+    if (!timeoutCheck.ok) return res.status(400).json({ ok: false, message: timeoutCheck.error });
+    const ctxCheck = parseOptionalContextWindow(contextWindow);
+    if (!ctxCheck.ok) return res.status(400).json({ ok: false, message: ctxCheck.error });
     const effectiveTestApiKey =
       isLocalProviderId(provider) && (typeof apiKey !== 'string' || !apiKey.trim())
         ? `${provider}-local`
@@ -630,6 +700,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       chatPath: chatPathCheck.normalized,
       customModels: safeCustomModels,
       extraHeaders: extraHeadersCheck.normalized,
+      ...(typeof timeoutCheck.value === 'number' ? { streamConnectTimeoutMs: timeoutCheck.value } : {}),
+      ...(typeof ctxCheck.value === 'number' ? { contextWindow: ctxCheck.value } : {}),
     };
     const adapter = getProviderAdapter(provider);
     const result = await adapter.testConnection(ephemeralConfig);
@@ -661,6 +733,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       tierDeclared = 'unknown',
       supportsTools = 'unknown',
       supportsVision = 'unknown',
+      streamConnectTimeoutMs,
+      contextWindow,
     } = req.body as {
       keyId?: string;
       provider?: ProviderType;
@@ -674,6 +748,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       tierDeclared?: ModelTier;
       supportsTools?: TriState;
       supportsVision?: TriState;
+      streamConnectTimeoutMs?: number | null;
+      contextWindow?: number | null;
     };
     if (
       !provider ||
@@ -693,6 +769,10 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
     if (!['yes', 'no', 'unknown'].includes(supportsVision)) {
       return res.status(400).json({ error: 'Nilai supportsVision tidak valid (harus yes, no, atau unknown).' });
     }
+    const timeoutCheck = parseOptionalStreamConnectTimeoutMs(streamConnectTimeoutMs);
+    if (!timeoutCheck.ok) return res.status(400).json({ error: timeoutCheck.error });
+    const ctxCheck = parseOptionalContextWindow(contextWindow);
+    if (!ctxCheck.ok) return res.status(400).json({ error: ctxCheck.error });
     const effectiveEphApiKey =
       isLocalProviderId(provider) && (typeof apiKey !== 'string' || !apiKey.trim())
         ? `${provider}-local`
@@ -743,6 +823,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       extraHeaders: extraHeadersCheck.normalized,
       supportsTools,
       supportsVision,
+      ...(typeof timeoutCheck.value === 'number' ? { streamConnectTimeoutMs: timeoutCheck.value } : {}),
+      ...(typeof ctxCheck.value === 'number' ? { contextWindow: ctxCheck.value } : {}),
     };
     const adapter = getProviderAdapter(provider);
     try {
@@ -754,6 +836,7 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
       if (provider === 'custom' && safeCustomModels?.length) {
         const { tier } = resolveModelTier({ provider: 'custom', tierDeclared });
         for (const mid of safeCustomModels) {
+          const knownMeta = resolveKnownModelMetadata('custom', mid);
           fallbackModels.push({
             id: mid,
             name: mid,
@@ -763,8 +846,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
             tier,
             toolCalling: supportsTools,
             vision: supportsVision,
-            maxContext: 'unknown',
-            maxOutput: 'unknown',
+            maxContext: config.contextWindow ?? knownMeta?.maxContext ?? 'unknown',
+            maxOutput: knownMeta?.maxOutput ?? 'unknown',
             source: 'manual',
             lastVerified: new Date().toISOString().slice(0, 10),
           });
@@ -863,6 +946,7 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
           if (config.provider === 'custom' && config.customModels?.length) {
             const { tier } = resolveModelTier({ provider: 'custom', tierDeclared: config.tierDeclared });
             for (const mid of config.customModels) {
+              const knownMeta = resolveKnownModelMetadata('custom', mid);
               rowModels.push({
                 id: mid,
                 name: mid,
@@ -872,8 +956,8 @@ export function registerProviderRoutes(app: Express, deps: ProviderRoutesDeps): 
                 tier,
                 toolCalling: config.supportsTools ?? 'unknown',
                 vision: config.supportsVision ?? 'unknown',
-                maxContext: 'unknown',
-                maxOutput: 'unknown',
+                maxContext: config.contextWindow ?? knownMeta?.maxContext ?? 'unknown',
+                maxOutput: knownMeta?.maxOutput ?? 'unknown',
                 source: 'manual',
                 lastVerified: new Date().toISOString().slice(0, 10),
               });

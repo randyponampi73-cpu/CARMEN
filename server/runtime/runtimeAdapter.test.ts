@@ -103,4 +103,27 @@ describe('Pluggable RuntimeAdapter & RuntimeAdapterRegistry', () => {
     assert.equal(overview.webContainerFeasibility.evaluatedPackage, '@webcontainer/api');
     assert.ok(overview.webContainerFeasibility.reasons.length >= 2);
   });
+
+  it('excludes helper subdirectories (lib/utils/routes/middleware/db/models) when detecting backend entry point (P1-11)', async () => {
+    const { identifyBackendEntryFromFiles } = await import('./backendRuntime');
+    const entryWithHelperOnly = identifyBackendEntryFromFiles(
+      ['server/lib/auth.js', 'server/routes/users.js'],
+      undefined,
+      {
+        'server/lib/auth.js': 'export function verifyToken(t) { return Boolean(t); }\n',
+        'server/routes/users.js': 'export const users = [];\n',
+      }
+    );
+    assert.equal(entryWithHelperOnly, null);
+
+    const entryWithServer = identifyBackendEntryFromFiles(
+      ['server/lib/auth.js', 'server/index.js'],
+      undefined,
+      {
+        'server/lib/auth.js': 'export function verifyToken(t) { return Boolean(t); }\n',
+        'server/index.js': `import express from 'express';\nconst app = express();\napp.listen(3000);\n`,
+      }
+    );
+    assert.equal(entryWithServer, 'server/index.js');
+  });
 });

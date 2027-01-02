@@ -110,6 +110,8 @@ export interface ProviderKeyRecord {
   customModels?: string[];
   supportsTools: TriState;
   supportsVision: TriState;
+  streamConnectTimeoutMs?: number | null;
+  contextWindow?: number | null;
   extraHeaderKeys?: string[];
   ollamaOptions?: OllamaModelOptions;
   isServerEnv?: boolean;
@@ -407,6 +409,21 @@ export interface FallbackEvent {
   reason: string;
 }
 
+export interface ChatAttachmentSummary {
+  kind: 'image' | 'file';
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewUrl?: string;
+  workspacePath?: string;
+}
+
+export interface ChatAttachmentPayload {
+  name: string;
+  mimeType: string;
+  base64: string;
+}
+
 export interface ChatMessage {
   id: string;
   projectId: string;
@@ -415,6 +432,7 @@ export interface ChatMessage {
   mode?: 'build' | 'discuss';
   plan?: string | null;
   toolEvents: ToolActionEvent[];
+  attachments?: ChatAttachmentSummary[];
   provider?: string | null;
   model?: string | null;
   tokensIn?: number | null;

@@ -54,6 +54,7 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
 
   const [sourceType, setSourceType] = useState<PluginSourceType>('git');
   const [gitUrl, setGitUrl] = useState('');
+  const [gitSubpath, setGitSubpath] = useState('');
   const [folderPath, setFolderPath] = useState('');
   const [mcpJson, setMcpJson] = useState('');
   const [zipBase64, setZipBase64] = useState('');
@@ -102,7 +103,13 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
   }, []);
 
   const buildSourcePayload = () => {
-    if (sourceType === 'git') return { sourceType, gitUrl: gitUrl.trim() };
+    if (sourceType === 'git') {
+      return {
+        sourceType,
+        gitUrl: gitUrl.trim(),
+        ...(gitSubpath.trim() ? { gitSubpath: gitSubpath.trim() } : {}),
+      };
+    }
     if (sourceType === 'folder') return { sourceType, folderPath: folderPath.trim() };
     if (sourceType === 'zip') return { sourceType, zipBase64 };
     return { sourceType, mcpJson: mcpJson.trim() };
@@ -258,25 +265,43 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
         </div>
 
         {sourceType === 'git' && (
-          <div className="space-y-1.5">
-            <label
-              htmlFor={sourceInputId}
-              className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]"
-            >
-              {isId ? 'URL Repositori / Sumber Plugin' : 'Repository URL / Plugin Source'}
-            </label>
-            <div className="relative">
-              <Link2
-                className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                strokeWidth={1.6}
-              />
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <label
+                htmlFor={sourceInputId}
+                className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]"
+              >
+                {isId ? 'URL Repositori / Sumber Plugin' : 'Repository URL / Plugin Source'}
+              </label>
+              <div className="relative">
+                <Link2
+                  className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.6}
+                />
+                <input
+                  id={sourceInputId}
+                  type="url"
+                  value={gitUrl}
+                  onChange={(e) => setGitUrl(e.target.value)}
+                  placeholder={t.pluginGitPlaceholder}
+                  className="w-full h-10 pl-9 pr-3 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] font-mono placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <label
+                htmlFor={`${sourceInputId}-subpath`}
+                className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]"
+              >
+                {t.pluginGitSubpathLabel}
+              </label>
               <input
-                id={sourceInputId}
-                type="url"
-                value={gitUrl}
-                onChange={(e) => setGitUrl(e.target.value)}
-                placeholder={t.pluginGitPlaceholder}
-                className="w-full h-10 pl-9 pr-3 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] text-[13px] text-[var(--text)] font-mono placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
+                id={`${sourceInputId}-subpath`}
+                type="text"
+                value={gitSubpath}
+                onChange={(e) => setGitSubpath(e.target.value)}
+                placeholder={t.pluginGitSubpathPlaceholder}
+                className="w-full h-9 px-3 rounded-[8px] border border-[var(--border-strong)] bg-[var(--bg)] text-[12.5px] text-[var(--text)] font-mono placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)] focus:outline-none"
               />
             </div>
           </div>
@@ -510,18 +535,16 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openApprove(plg)}
-                      className={`min-h-[32px] px-3 rounded-[6px] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
-                        isActive
-                          ? 'border border-[var(--border-strong)] bg-[var(--surface-2)] hover:bg-[var(--surface-hover)] text-[var(--text)]'
-                          : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white'
-                      }`}
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.6} />
-                      <span>{t.pluginApproveAction}</span>
-                    </button>
+                    {!isActive && (
+                      <button
+                        type="button"
+                        onClick={() => openApprove(plg)}
+                        className="min-h-[32px] px-3 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        <span>{t.pluginApproveAction}</span>
+                      </button>
+                    )}
                     {plg.approved && (
                       <button
                         type="button"
@@ -649,7 +672,7 @@ export function PluginsTabPanel({ locale }: PluginsTabPanelProps) {
                 onClick={() => void handleConfirmApprove()}
                 className="h-9 px-4 rounded-[6px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
               >
-                {t.pluginApproveAction}
+                {approveTarget.approved && approveTarget.enabled ? t.pluginUpdatePermissionsAction : t.pluginApproveAction}
               </button>
             </div>
           </>

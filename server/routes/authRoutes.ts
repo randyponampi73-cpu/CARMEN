@@ -11,11 +11,15 @@ import { isUniqueConstraintError } from '../db/dialect';
 import {
   canonicalEmailKey,
   cleanupProjectArtifactsBestEffort,
+  DESKTOP_TOKEN_COOKIE,
   findUserByAuthEmail,
   isDemoLoginEnabled,
+  isDesktopLoopbackAutoAdminEnabled,
+  isLoopbackRemoteAddress,
   mapUserRow,
   normalizeAuthEmail,
   SESSION_COOKIE,
+  verifyDesktopBootstrapToken,
   type AuthMiddleware,
   type AuthedRequest,
 } from '../middleware/auth';
@@ -40,7 +44,11 @@ import {
   PROVIDER_ADMIN_ONLY_CODE,
   PROVIDER_ADMIN_ONLY_ERROR,
 } from '../providers';
-import { isPublicRegistrationEnabledAsync } from '../services/adminService';
+import {
+  ensureDesktopLocalAdminAsync,
+  isPublicRegistrationEnabledAsync,
+  recordAdminAuditLogAsync,
+} from '../services/adminService';
 import { isSmtpConfigured, sendPasswordResetEmail } from '../services/emailService';
 import { backendRuntimeManager } from '../runtime/backendRuntime';
 import { previewLifecycleManager } from '../runtime/preview';
@@ -538,40 +546,157 @@ export function registerAuthRoutes(app: Express, deps: AuthRoutesDeps): void {
     return res.json({ ok: true });
   }));
 
+  const getAdminCountAsync = async (): Promise<number> => {
+    const row = await asyncDb.get<{ cnt: number | string }>(
+      "SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'"
+    );
+    return Number(row?.cnt ?? 0);
+  };
+
+  app.post('/api/auth/setup-admin', authRateLimiter, asyncHandler(async (req, res) => {
+    if (isDesktopLoopbackAutoAdminEnabled()) {
+      return res.status(403).json({ error: 'Setup admin manual dinonaktifkan pada mode Desktop.' });
+    }
+    const { email, password, name } = (req.body || {}) as {
+      email?: string;
+      password?: string;
+      name?: string;
+    };
+    const cleanEmail = normalizeAuthEmail(email);
+    const cleanName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : 'Admin';
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Email admin tidak valid.' });
+    }
+    const pwCheck = validateNewPassword(password, { email: cleanEmail, name: cleanName });
+    if (!pwCheck.valid) {
+      return res.status(400).json({ error: pwCheck.error || 'Kata sandi tidak memenuhi syarat keamanan.' });
+    }
+    const pwHash = await hashPasswordAsync(String(password));
+    const canonical = canonicalEmailKey(cleanEmail);
+    const nowIso = new Date().toISOString();
+    const userId = `usr_${crypto.randomBytes(10).toString('hex')}`;
+
+    let result: { conflict: true } | { conflict: false; userRow: Record<string, unknown> | undefined };
+    try {
+      result = await asyncDb.transaction(async (tx) => {
+        await tx.exec('SELECT pg_advisory_xact_lock(72839104)');
+        const countRow = await tx.get<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'"
+        );
+        if (Number(countRow?.cnt ?? 0) > 0) {
+          return { conflict: true as const };
+        }
+        await tx.run(
+          `INSERT INTO users (id, email, email_canonical, password_hash, name, role, is_active, locale, theme, created_at)
+           VALUES (?, ?, ?, ?, ?, 'admin', TRUE, 'id', 'dark', ?)`,
+          userId,
+          cleanEmail,
+          canonical,
+          pwHash,
+          cleanName,
+          nowIso
+        );
+        const created = await tx.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', userId);
+        return { conflict: false as const, userRow: created };
+      });
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        return res.status(409).json({ error: 'Email ini sudah terdaftar sebagai akun lain.' });
+      }
+      throw err;
+    }
+
+    if (result.conflict) {
+      return res.status(409).json({ error: 'Akun admin sudah ada. Silakan masuk menggunakan halaman login.' });
+    }
+    await recordAdminAuditLogAsync({
+      actorUserId: userId,
+      actorEmail: cleanEmail,
+      action: 'admin.first_run_setup',
+      targetType: 'user',
+      targetId: userId,
+      details: { source: 'web_first_run' },
+    }).catch(() => {});
+
+    const sessionToken = await createSession(userId, req, res);
+    const embedded = isServerVerifiedEmbeddedMode(req);
+    const payload: Record<string, unknown> = {
+      user: mapUserRow(result.userRow!),
+      needsAdminSetup: false,
+      desktopAutoAdmin: false,
+    };
+    if (embedded) payload.sessionToken = sessionToken;
+    return res.status(201).json(payload);
+  }));
+
   app.get('/api/auth/session', asyncHandler(async (req, res) => {
     const demoEnabled = isDemoLoginEnabled();
     const emailEnabled = false;
     const passwordResetEmailEnabled = isSmtpConfigured();
     const embedded = isServerVerifiedEmbeddedMode(req);
+    const desktopAutoAdminEligible =
+      isDesktopLoopbackAutoAdminEnabled() &&
+      isLoopbackRemoteAddress(req) &&
+      verifyDesktopBootstrapToken(req);
+
+    const buildUnauthedPayload = async () => {
+      const adminCount = await getAdminCountAsync();
+      const needsAdminSetup = !isDesktopLoopbackAutoAdminEnabled() && adminCount === 0;
+      return embedded
+        ? { user: null, sessionToken: null, demoEnabled, emailEnabled, passwordResetEmailEnabled, needsAdminSetup, desktopAutoAdmin: false }
+        : { user: null, demoEnabled, emailEnabled, passwordResetEmailEnabled, needsAdminSetup, desktopAutoAdmin: false };
+    };
+
+    const tryAutoAdminBootstrap = async () => {
+      if (!desktopAutoAdminEligible) return null;
+      const admin = await ensureDesktopLocalAdminAsync();
+      await createSession(admin.id, req, res);
+      const desktopTok = String(process.env.CARMEN_DESKTOP_AUTH_TOKEN || '').trim();
+      if (desktopTok) {
+        res.cookie(DESKTOP_TOKEN_COOKIE, desktopTok, {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: false,
+          path: '/',
+        });
+      }
+      const row = await asyncDb.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', admin.id);
+      return {
+        user: row ? mapUserRow(row) : { ...admin, isActive: true, defaultProviderKeyId: null, defaultModelId: null, fallbackProviderKeyId: null, fallbackModelId: null, createdAt: new Date().toISOString() },
+        demoEnabled: false,
+        emailEnabled,
+        passwordResetEmailEnabled,
+        needsAdminSetup: false,
+        desktopAutoAdmin: true,
+      };
+    };
+
     const token = extractSessionToken(req);
     if (!token) {
-      return res.json(
-        embedded
-          ? { user: null, sessionToken: null, demoEnabled, emailEnabled, passwordResetEmailEnabled }
-          : { user: null, demoEnabled, emailEnabled, passwordResetEmailEnabled }
-      );
+      const auto = await tryAutoAdminBootstrap();
+      if (auto) return res.json(auto);
+      return res.json(await buildUnauthedPayload());
     }
     const session = await findSessionByRawToken(token);
     if (!session || isSessionExpired(session.expires_at)) {
-      return res.json(
-        embedded
-          ? { user: null, sessionToken: null, demoEnabled, emailEnabled, passwordResetEmailEnabled }
-          : { user: null, demoEnabled, emailEnabled, passwordResetEmailEnabled }
-      );
+      const auto = await tryAutoAdminBootstrap();
+      if (auto) return res.json(auto);
+      return res.json(await buildUnauthedPayload());
     }
     const userRow = await asyncDb.get<Record<string, unknown>>('SELECT * FROM users WHERE id = ?', session.user_id);
     if (!userRow || userRow.is_active === false || userRow.is_active === 0) {
-      return res.json(
-        embedded
-          ? { user: null, sessionToken: null, demoEnabled, emailEnabled, passwordResetEmailEnabled }
-          : { user: null, demoEnabled, emailEnabled, passwordResetEmailEnabled }
-      );
+      const auto = await tryAutoAdminBootstrap();
+      if (auto) return res.json(auto);
+      return res.json(await buildUnauthedPayload());
     }
+    const adminCount = await getAdminCountAsync();
     const payload: Record<string, unknown> = {
       user: mapUserRow(userRow),
       demoEnabled,
       emailEnabled,
       passwordResetEmailEnabled,
+      needsAdminSetup: !isDesktopLoopbackAutoAdminEnabled() && adminCount === 0,
+      desktopAutoAdmin: desktopAutoAdminEligible,
     };
     if (embedded) payload.sessionToken = token;
     return res.json(payload);

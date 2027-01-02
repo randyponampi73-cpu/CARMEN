@@ -3094,4 +3094,38 @@ test('Fase 0: classifyAgentToolError, sanitizeChildPath, and DEPENDENCIES_MISSIN
   }
 });
 
+test('P0-7 & P1-14: proactive compaction triggers at 60K-72K / 60% ctx and partialRecovery detects missing local imports', async () => {
+  const { computeProactiveCompactionBudget, optimizeLoopMessagesForTokens } = await import('./contextCompaction');
+  const { scanProjectForIncompleteFiles, buildPartialRecoveryPrompt } = await import('./partialRecovery');
+
+  const budget128k = computeProactiveCompactionBudget(128_000);
+  assert.ok(budget128k.triggerTokens >= 55_000 && budget128k.triggerTokens <= 78_000, `Unexpected 128k trigger: ${budget128k.triggerTokens}`);
+
+  const budgetLarge = computeProactiveCompactionBudget(1_000_000);
+  assert.ok(budgetLarge.triggerTokens <= 80_000, `Large context window must still proactively compact around 60K-80K: ${budgetLarge.triggerTokens}`);
+
+  const longToolBody = 'x'.repeat(2_000);
+  const optimized = optimizeLoopMessagesForTokens([
+    { role: 'user', content: 'start' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 't1', name: 'read_file', arguments: { path: 'src/app.ts' } }] },
+    { role: 'tool', toolCallId: 't1', toolName: 'read_file', content: longToolBody },
+    { role: 'assistant', content: '', toolCalls: [{ id: 't2', name: 'write_file', arguments: { path: 'src/app.ts', content: 'ok' } }] },
+    { role: 'tool', toolCallId: 't2', toolName: 'write_file', content: 'saved' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 't3', name: 'read_file', arguments: { path: 'src/other.ts' } }] },
+    { role: 'tool', toolCallId: 't3', toolName: 'read_file', content: 'recent-1' },
+    { role: 'assistant', content: '', toolCalls: [{ id: 't4', name: 'read_file', arguments: { path: 'src/last.ts' } }] },
+    { role: 'tool', toolCallId: 't4', toolName: 'read_file', content: 'recent-2' },
+  ]);
+  const oldTool = optimized.find((m) => m.toolCallId === 't1');
+  assert.ok(oldTool && oldTool.content.length < longToolBody.length, 'Older large tool output must be folded');
+
+  const scan = scanProjectForIncompleteFiles([
+    { path: 'server/index.js', content: `import { authRouter } from './routes/auth.js';\nconsole.log(authRouter);\n` },
+  ]);
+  assert.equal(scan.hasIssues, true);
+  assert.ok(scan.missingImports.some((m) => m.specifier === './routes/auth.js'));
+  const recoveryPrompt = buildPartialRecoveryPrompt(scan, 'Buat aplikasi kasir');
+  assert.match(recoveryPrompt, /\.\/routes\/auth\.js/);
+});
+
 

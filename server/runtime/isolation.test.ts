@@ -1708,5 +1708,64 @@ test('Stage 3: custom CA cert forwarding stays read-only with strict TLS and sur
   }
 });
 
+test('P0-1: desktop native host runner activates only with CARMEN_DESKTOP_MODE=1 on loopback HOST and scrubs internal secrets', async () => {
+  const { isDesktopNativeHostRunnerEnabled, scrubDesktopNativeChildEnv } = await import('./isolation');
+  assert.equal(isDesktopNativeHostRunnerEnabled({ CARMEN_DESKTOP_MODE: '1', HOST: '127.0.0.1' }), true);
+  assert.equal(isDesktopNativeHostRunnerEnabled({ CARMEN_DESKTOP_MODE: '1', HOST: 'localhost' }), true);
+  assert.equal(isDesktopNativeHostRunnerEnabled({ CARMEN_DESKTOP_MODE: '1', HOST: '::1' }), true);
+  assert.equal(isDesktopNativeHostRunnerEnabled({ CARMEN_DESKTOP_MODE: '1' }), false);
+  assert.equal(isDesktopNativeHostRunnerEnabled({ CARMEN_DESKTOP_MODE: '1', HOST: '0.0.0.0' }), false);
+  assert.equal(isDesktopNativeHostRunnerEnabled({ CARMEN_DESKTOP_MODE: '0', HOST: '127.0.0.1' }), false);
+  assert.equal(isDesktopNativeHostRunnerEnabled({ HOST: '127.0.0.1' }), false);
+
+  const prevPlatformDb = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = 'postgresql://platform_user:secret@127.0.0.1:5432/carmen_platform';
+  try {
+    const scrubbed = scrubDesktopNativeChildEnv({
+      PATH: '/usr/bin:/bin',
+      NODE_ENV: 'development',
+      ENCRYPTION_SECRET: 'must-be-removed-1234567890123456',
+      SESSION_SECRET: 'must-be-removed-session-secret',
+      CARMEN_MASTER_KEY: 'must-be-removed-master-key',
+      OPENAI_API_KEY: 'sk-must-not-leak',
+      ANTHROPIC_API_KEY: 'sk-ant-must-not-leak',
+      GEMINI_API_KEY: 'AIza-must-not-leak',
+      CARMEN_DESKTOP_AUTH_TOKEN: 'boot-tok-must-not-leak',
+      DATABASE_URL: 'postgresql://platform_user:secret@127.0.0.1:5432/carmen_platform',
+      PGPASSWORD: 'pg-secret-password',
+      PREVIEW_TOKEN_SECRET: 'preview-secret-token',
+      SMTP_PASS: 'smtp-secret-pass',
+      REDIS_URL: 'redis://:secret@127.0.0.1:6379',
+      CUSTOM_PASSWORD: 'custom-password',
+      CUSTOM_TOKEN: 'custom-token',
+    });
+    assert.equal(scrubbed.PATH, '/usr/bin:/bin');
+    assert.equal(scrubbed.ENCRYPTION_SECRET, undefined);
+    assert.equal(scrubbed.SESSION_SECRET, undefined);
+    assert.equal(scrubbed.CARMEN_MASTER_KEY, undefined);
+    assert.equal(scrubbed.OPENAI_API_KEY, undefined);
+    assert.equal(scrubbed.ANTHROPIC_API_KEY, undefined);
+    assert.equal(scrubbed.GEMINI_API_KEY, undefined);
+    assert.equal(scrubbed.CARMEN_DESKTOP_AUTH_TOKEN, undefined);
+    assert.equal(scrubbed.DATABASE_URL, undefined);
+    assert.equal(scrubbed.PGPASSWORD, undefined);
+    assert.equal(scrubbed.PREVIEW_TOKEN_SECRET, undefined);
+    assert.equal(scrubbed.SMTP_PASS, undefined);
+    assert.equal(scrubbed.REDIS_URL, undefined);
+    assert.equal(scrubbed.CUSTOM_PASSWORD, undefined);
+    assert.equal(scrubbed.CUSTOM_TOKEN, undefined);
+
+    const tenantUrl = 'postgresql://carmen_t_proj123:pw@127.0.0.1:5432/postgres?options=-csearch_path%3Dtenant_proj123';
+    const withTenantDb = scrubDesktopNativeChildEnv({
+      PATH: '/usr/bin:/bin',
+      DATABASE_URL: tenantUrl,
+    });
+    assert.equal(withTenantDb.DATABASE_URL, tenantUrl);
+  } finally {
+    if (prevPlatformDb === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevPlatformDb;
+  }
+});
+
 
 

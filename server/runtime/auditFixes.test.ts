@@ -734,20 +734,26 @@ describe('Audit Fixes Verification (Dynamic NODE_OPTIONS, Tenant DATABASE_URL, S
   });
 
   it('Fix 7: desktop mode auto-enables single-user host mode, guards destructive outside-project commands, and gates POST /api/projects/open-local-folder', async () => {
-    assert.equal(isDesktopMode({ CARMEN_DESKTOP_MODE: '1' }), true);
+    assert.equal(isDesktopMode({ CARMEN_DESKTOP_MODE: '1', HOST: '127.0.0.1' }), true);
+    assert.equal(isDesktopMode({ CARMEN_DESKTOP_MODE: '1' }), false);
+    assert.equal(isDesktopMode({ CARMEN_DESKTOP_MODE: '1', HOST: '0.0.0.0' }), false);
     assert.equal(isDesktopMode({}), false);
 
-    const staticDesktop = evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1' }, true);
+    const staticDesktop = evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1', HOST: '127.0.0.1' }, true);
     assert.equal(staticDesktop.requested, true);
     assert.equal(staticDesktop.eligible, true);
 
+    // Non-loopback or missing HOST never auto-enables desktop host mode
+    assert.equal(evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1', HOST: '0.0.0.0' }, true).requested, false);
+    assert.equal(evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1' }, true).requested, false);
+
     // Offline / demo still block even in desktop mode
     assert.equal(
-      evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1', CARMEN_SANDBOX_OFFLINE_ONLY: '1' }, true).eligible,
+      evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1', HOST: '127.0.0.1', CARMEN_SANDBOX_OFFLINE_ONLY: '1' }, true).eligible,
       false
     );
     assert.equal(
-      evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1', CARMEN_ENABLE_DEMO: '1' }, true).eligible,
+      evaluateHostSandboxStaticConfig({ CARMEN_DESKTOP_MODE: '1', HOST: '127.0.0.1', CARMEN_ENABLE_DEMO: '1' }, true).eligible,
       false
     );
 
@@ -795,6 +801,7 @@ describe('Audit Fixes Verification (Dynamic NODE_OPTIONS, Tenant DATABASE_URL, S
     const port = typeof addr === 'object' && addr ? addr.port : 0;
     const baseUrl = `http://127.0.0.1:${port}`;
     const prevDesktop = process.env.CARMEN_DESKTOP_MODE;
+    const prevHost = process.env.HOST;
     const localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'carmen-local-open-'));
     let createdProjectId: string | null = null;
 
@@ -812,8 +819,9 @@ describe('Audit Fixes Verification (Dynamic NODE_OPTIONS, Tenant DATABASE_URL, S
       });
       assert.equal(offRes.status, 403);
 
-      // Enabled in desktop mode: blocks root & /etc, accepts safe folder and skips .env
+      // Enabled in desktop mode on loopback: blocks root & /etc, accepts safe folder and skips .env
       process.env.CARMEN_DESKTOP_MODE = '1';
+      process.env.HOST = '127.0.0.1';
       const rootRes = await fetch(`${baseUrl}/api/projects/open-local-folder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -857,6 +865,8 @@ describe('Audit Fixes Verification (Dynamic NODE_OPTIONS, Tenant DATABASE_URL, S
     } finally {
       if (prevDesktop === undefined) delete process.env.CARMEN_DESKTOP_MODE;
       else process.env.CARMEN_DESKTOP_MODE = prevDesktop;
+      if (prevHost === undefined) delete process.env.HOST;
+      else process.env.HOST = prevHost;
       server.close();
       fs.rmSync(localDir, { recursive: true, force: true });
       if (createdProjectId) {

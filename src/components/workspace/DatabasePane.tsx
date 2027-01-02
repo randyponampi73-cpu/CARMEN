@@ -8,6 +8,7 @@ interface DatabasePaneProps {
   projectId: string;
   locale: Locale;
   reloadKey: number;
+  isActive?: boolean;
 }
 
 interface QueryResult {
@@ -345,7 +346,7 @@ function evaluateReadOnlySql(sql: string, tables: DatabaseTableInfo[], isId: boo
   };
 }
 
-export function DatabasePane({ projectId, locale, reloadKey }: DatabasePaneProps) {
+export function DatabasePane({ projectId, locale, reloadKey, isActive }: DatabasePaneProps) {
   const t = COPY[locale];
   const isId = locale === 'id';
   const [tables, setTables] = useState<DatabaseTableInfo[]>([]);
@@ -358,6 +359,7 @@ export function DatabasePane({ projectId, locale, reloadKey }: DatabasePaneProps
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  const prevActiveRef = useRef<boolean | undefined>(isActive);
 
   const loadTables = useCallback(async () => {
     const seq = ++requestSeqRef.current;
@@ -400,6 +402,17 @@ export function DatabasePane({ projectId, locale, reloadKey }: DatabasePaneProps
       requestSeqRef.current += 1;
     };
   }, [loadTables, reloadKey]);
+
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = isActive;
+    if (!wasActive && isActive && (error !== null || tables.length === 0)) {
+      Promise.resolve().then(() => {
+        setError(null);
+        void loadTables();
+      });
+    }
+  }, [isActive, error, tables.length, loadTables]);
 
   const active = tables.find((tbl) => tbl.name === selectedTable) ?? tables[0] ?? null;
   const filteredTables = useMemo(() => {

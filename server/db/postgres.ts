@@ -78,7 +78,20 @@ export const CORE_PLATFORM_TABLES = [
   'schema_migrations',
 ] as const;
 
-const CORE_PLATFORM_TABLE_SET = new Set<string>(CORE_PLATFORM_TABLES);
+const INTERNAL_POSTGRES_HOSTS = new Set([
+  'postgres',
+  'pgbouncer',
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  '[::1]',
+  'host.docker.internal',
+]);
+
+export function isInternalPostgresHost(hostname: string | null | undefined): boolean {
+  if (!hostname) return false;
+  return INTERNAL_POSTGRES_HOSTS.has(hostname.trim().toLowerCase());
+}
 
 /**
  * Computes a deterministic, SQL-safe PostgreSQL schema identifier for a tenant project
@@ -701,11 +714,11 @@ function validateRegclassLiteral(
       }
       return null;
     }
-    if (CORE_PLATFORM_TABLE_SET.has(obj) || obj.startsWith('pg_') || isDisallowedSchemaName(obj, tenantSchema)) {
+    if (obj.startsWith('pg_') || isDisallowedSchemaName(obj, tenantSchema)) {
       return {
         safe: false,
         tenantSchema,
-        reason: `Akses objek inti/katalog "${obj}" melalui ${contextLabel} ditolak demi isolasi multi-tenant.`,
+        reason: `Akses objek katalog/lintas skema "${obj}" melalui ${contextLabel} ditolak demi isolasi multi-tenant.`,
       };
     }
     return null;
@@ -719,11 +732,11 @@ function validateRegclassLiteral(
       reason: `Akses sequence/relasi lintas skema "${schema}" pada ${contextLabel} ditolak; proyek dibatasi pada skema "${tenantSchema}".`,
     };
   }
-  if (CORE_PLATFORM_TABLE_SET.has(obj) || obj.startsWith('pg_')) {
+  if (obj.startsWith('pg_')) {
     return {
       safe: false,
       tenantSchema,
-      reason: `Akses objek inti/katalog "${obj}" melalui ${contextLabel} ditolak demi isolasi multi-tenant.`,
+      reason: `Akses objek katalog "${obj}" melalui ${contextLabel} ditolak demi isolasi multi-tenant.`,
     };
   }
   return null;
@@ -911,20 +924,20 @@ export function validateTenantQuerySql(
         };
       }
       const tableTok = tokens[pos + 2];
-      if (isIdentToken(tableTok) && (CORE_PLATFORM_TABLE_SET.has(tableTok.lower) || tableTok.lower.startsWith('pg_'))) {
+      if (isIdentToken(tableTok) && tableTok.lower.startsWith('pg_')) {
         return {
           safe: false,
           tenantSchema,
-          reason: `Akses ke tabel inti/katalog "${tableTok.lower}" ditolak demi isolasi multi-tenant.`,
+          reason: `Akses ke katalog sistem "${tableTok.lower}" ditolak demi isolasi multi-tenant.`,
         };
       }
       return null;
     }
-    if (CORE_PLATFORM_TABLE_SET.has(first.lower) || first.lower.startsWith('pg_')) {
+    if (first.lower.startsWith('pg_')) {
       return {
         safe: false,
         tenantSchema,
-        reason: `Akses ke tabel inti/katalog "${first.lower}" ditolak demi isolasi multi-tenant.`,
+        reason: `Akses ke katalog sistem "${first.lower}" ditolak demi isolasi multi-tenant.`,
       };
     }
     return null;
@@ -1524,14 +1537,18 @@ export function parsePostgresConfig(env: NodeJS.ProcessEnv = process.env): Postg
     }
   })();
 
+  const parsedHost = (parsedUrl?.hostname || '').trim().toLowerCase();
+  const isInternalHost = isInternalPostgresHost(parsedHost);
+  const isDockerInternalService = parsedHost === 'postgres' || parsedHost === 'pgbouncer';
   const isProd = (env.NODE_ENV || '').trim().toLowerCase() === 'production';
   const allowInsecureInProd = (env.PGSSL_ALLOW_INSECURE_IN_PROD || '').trim() === '1';
   const sslRaw = (env.PGSSLMODE || parsedUrl?.searchParams.get('sslmode') || '').trim().toLowerCase();
 
   let sslMode: PostgresPoolConfig['sslMode'];
   if (!sslRaw) {
-    // Secure-by-default: require full TLS certificate verification unless explicitly configured otherwise.
-    sslMode = 'verify-full';
+    // Internal Docker Compose postgres/pgbouncer services run on carmen_internal without TLS.
+    // All other hosts default to verify-full for strict TLS certificate verification.
+    sslMode = isDockerInternalService ? 'disable' : 'verify-full';
   } else if (sslRaw === 'disable' || sslRaw === 'require' || sslRaw === 'verify-ca' || sslRaw === 'verify-full') {
     sslMode = sslRaw;
   } else {
@@ -1542,7 +1559,12 @@ export function parsePostgresConfig(env: NodeJS.ProcessEnv = process.env): Postg
 
   const sslRootCertPem = loadCustomPostgresRootCert(env);
 
-  if (isProd && !allowInsecureInProd && (sslMode === 'disable' || (sslMode === 'require' && !sslRootCertPem))) {
+  if (
+    isProd &&
+    !allowInsecureInProd &&
+    !isInternalHost &&
+    (sslMode === 'disable' || (sslMode === 'require' && !sslRootCertPem))
+  ) {
     throw new Error(
       `PGSSLMODE="${sslMode}" tanpa verifikasi sertifikat ditolak di produksi (NODE_ENV=production). ` +
         'Gunakan PGSSLMODE=verify-full (atau verify-ca dengan PGSSLROOTCERT/PGSSLROOTCERT_PEM), ' +

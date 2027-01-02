@@ -12,7 +12,7 @@ import {
   closeDatabaseAsync,
   initDatabaseAsync,
 } from './server/db';
-import { createAuthMiddleware } from './server/middleware/auth';
+import { createAuthMiddleware, desktopLoopbackGuard } from './server/middleware/auth';
 import {
   asyncHandler,
   createProxyHelpers,
@@ -150,6 +150,7 @@ app.use('/api', (req, res, next) => {
   }
   return next();
 });
+app.use('/api', desktopLoopbackGuard);
 app.use('/api', apiGlobalRateLimiter);
 app.use('/api', (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -171,6 +172,7 @@ app.use(
 
 const SERVER_STARTED_AT = Date.now();
 let isServerShuttingDown = false;
+let desktopShutdownTrigger: (() => void) | null = null;
 
 // Shared synchronous admission lock across chat, workspace version restore, and workflow execution/rollback
 const chatAdmittingProjects = new Set<string>();
@@ -187,6 +189,9 @@ registerSystemRoutes(app, {
   getRateLimiterHealthStatus,
   isShuttingDown: () => isServerShuttingDown,
   serverStartedAt: SERVER_STARTED_AT,
+  onRequestShutdown: () => {
+    desktopShutdownTrigger?.();
+  },
 });
 registerProviderRoutes(app, { auth });
 registerProjectRoutes(app, { auth });
@@ -420,6 +425,7 @@ export function removeStyle(id) {
       closeBackendsAndExit();
     });
   };
+  desktopShutdownTrigger = shutdown;
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
 }

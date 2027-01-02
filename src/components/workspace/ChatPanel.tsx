@@ -14,6 +14,8 @@ import {
   HelpCircle,
   History,
   ListChecks,
+  Minimize2,
+  Paperclip,
   Pencil,
   RefreshCw,
   ShieldAlert,
@@ -27,16 +29,25 @@ import {
 } from 'lucide-react';
 import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { COPY, formatActionVerb } from '../../i18n';
+import type { ContextUsageState } from '../../hooks/useWorkspaceChat';
 import {
   getAgentToolCategory,
   parseRunCommandPresentation,
   summarizeAgentSteps,
 } from '../../lib/agentStepsFormat';
 import { extractPlanSection, parseMarkdownSegments } from '../../lib/chatMarkdown';
+import { getChatPanelBannerState } from '../../lib/chatUiState';
 import { computeVirtualWindow } from '../../lib/virtualList';
+import {
+  formatAttachmentSize,
+  MAX_CHAT_ATTACHMENTS_PER_MESSAGE,
+  validateChatAttachmentMeta,
+} from '../../../shared/chatAttachments';
 import type {
   AgentPlanSummary,
   AgentTaskState,
+  ChatAttachmentPayload,
+  ChatAttachmentSummary,
   ChatMessage,
   ChecklistComplianceReport,
   CheckpointExtensionRequestEvent,
@@ -88,7 +99,13 @@ interface ChatPanelProps {
   onClearAttachedImage?: () => void;
   canRetry?: boolean;
   onRetry?: () => void;
-  onSend: (prompt: string) => void;
+  onSend: (
+    prompt: string,
+    opts?: {
+      attachments?: ChatAttachmentPayload[];
+      attachmentSummaries?: ChatAttachmentSummary[];
+    }
+  ) => void;
   onContinue?: () => void;
   onStop: () => void;
   onRestoreVersion: (versionId: string) => void;
@@ -106,6 +123,9 @@ interface ChatPanelProps {
   lastVerificationGate?: VerificationGateSummary | null;
   agentActive?: boolean;
   streamingUsage?: { tokensIn: number; tokensOut: number; estimatedCostUsd?: number } | null;
+  contextUsage?: ContextUsageState | null;
+  compactingContext?: boolean;
+  onCompactContext?: () => void;
   pendingApprovals?: PermissionRequestEvent[];
   resolvingApprovalIds?: Record<string, boolean>;
   onRespondApproval?: (approvalId: string, decision: 'allow' | 'deny') => void;
@@ -653,8 +673,46 @@ const ChatMessageRow = memo(function ChatMessageRow({
       )}
 
       {msg.role === 'user' ? (
-        <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words rounded-[14px] border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2.5 text-[var(--text)]">
-          {msg.content}
+        <div className="space-y-2">
+          {msg.attachments && msg.attachments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {msg.attachments.map((att, idx) =>
+                att.kind === 'image' && att.previewUrl ? (
+                  <div
+                    key={`${att.name}-${idx}`}
+                    className="flex items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] p-1 pr-2"
+                  >
+                    <img
+                      src={att.previewUrl}
+                      alt={att.name}
+                      className="w-10 h-10 rounded-[5px] object-cover border border-[var(--border)] bg-[var(--bg)] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[11px] text-[var(--text)] truncate max-w-[140px]">{att.name}</div>
+                      <div className="text-[10px] text-[var(--text-muted)] font-mono">
+                        {formatAttachmentSize(att.sizeBytes)}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    key={`${att.name}-${idx}`}
+                    className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1.5 text-[11px] text-[var(--text)] max-w-full"
+                    title={att.workspacePath || att.name}
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.6} />
+                    <span className="truncate max-w-[180px]">{att.name}</span>
+                    <span className="text-[10px] text-[var(--text-muted)] font-mono shrink-0">
+                      {formatAttachmentSize(att.sizeBytes)}
+                    </span>
+                  </div>
+                )
+              )}
+            </div>
+          )}
+          <div className="text-[13px] leading-relaxed whitespace-pre-wrap break-words rounded-[14px] border border-[var(--border)] bg-[var(--surface-2)] px-3.5 py-2.5 text-[var(--text)]">
+            {msg.content}
+          </div>
         </div>
       ) : (
         extracted.answerMarkdown && (
@@ -745,6 +803,9 @@ export function ChatPanel({
   lastVerificationGate = null,
   agentActive = false,
   streamingUsage = null,
+  contextUsage = null,
+  compactingContext = false,
+  onCompactContext,
   pendingApprovals = [],
   resolvingApprovalIds = {},
   onRespondApproval,
@@ -766,6 +827,7 @@ export function ChatPanel({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const wasStreamingRef = useRef(streaming);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [scrollMetrics, setScrollMetrics] = useState<{
@@ -782,10 +844,91 @@ export function ChatPanel({
   const [planStepEditsById, setPlanStepEditsById] = useState<Record<string, EditablePlanStep[]>>({});
   const [questionDraftById, setQuestionDraftById] = useState<Record<string, string>>({});
   const [extraStepsById, setExtraStepsById] = useState<Record<string, number>>({});
+  const [queuedAttachments, setQueuedAttachments] = useState<
+    Array<{
+      id: string;
+      kind: 'image' | 'file';
+      name: string;
+      mimeType: string;
+      sizeBytes: number;
+      base64: string;
+      previewUrl?: string;
+    }>
+  >([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
 
   const activeModel = models.find((m) => `${m.providerKeyId}::${m.id}` === selectedModelKey) ?? models[0] ?? null;
   const fallbackProvider: ProviderType = activeModel?.provider || 'custom';
   const useVirtualMessages = messages.length > 40;
+  const bannerState = getChatPanelBannerState({
+    streaming,
+    agentActive: Boolean(agentActive),
+    streamError,
+  });
+
+  const addFiles = useCallback(
+    (fileList: FileList | File[]) => {
+      const files = Array.from(fileList || []);
+      if (files.length === 0) return;
+      setAttachmentError(null);
+
+      const remaining = MAX_CHAT_ATTACHMENTS_PER_MESSAGE - queuedAttachments.length;
+      if (remaining <= 0) {
+        setAttachmentError(t.attachLimitError);
+        return;
+      }
+
+      const toProcess = files.slice(0, remaining);
+      if (files.length > remaining) {
+        setAttachmentError(t.attachLimitError);
+      }
+
+      for (const file of toProcess) {
+        const mime = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+        const check = validateChatAttachmentMeta(file.name, mime, file.size);
+        if (!check.ok || !check.kind) {
+          setAttachmentError(check.error || t.attachLimitError);
+          continue;
+        }
+        const kind = check.kind;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          const commaIdx = dataUrl.indexOf(',');
+          const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+          if (!base64) {
+            setAttachmentError(t.attachLimitError);
+            return;
+          }
+          setQueuedAttachments((prev) => {
+            if (prev.length >= MAX_CHAT_ATTACHMENTS_PER_MESSAGE) return prev;
+            return [
+              ...prev,
+              {
+                id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                kind,
+                name: file.name || (kind === 'image' ? 'image.png' : 'file'),
+                mimeType: mime,
+                sizeBytes: file.size,
+                base64,
+                ...(kind === 'image' ? { previewUrl: dataUrl } : {}),
+              },
+            ];
+          });
+        };
+        reader.onerror = () => {
+          setAttachmentError(
+            locale === 'id'
+              ? `Gagal membaca file "${file.name}".`
+              : `Failed to read file "${file.name}".`
+          );
+        };
+        reader.readAsDataURL(file);
+      }
+    },
+    [queuedAttachments.length, t.attachLimitError, locale]
+  );
 
   const isMac = useMemo(
     () => typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent),
@@ -891,11 +1034,33 @@ export function ChatPanel({
         STEP_LIMIT_NOTICE_PATTERN.test(lastMessage.content)));
 
   function submit() {
-    if (!inputValue.trim() || streaming || agentActive) return;
     const text = inputValue.trim();
+    if ((!text && queuedAttachments.length === 0) || bannerState.isComposerReadOnly) return;
+    const outgoing = queuedAttachments;
     onInputChange('');
+    setQueuedAttachments([]);
+    setAttachmentError(null);
     setSlashDismissed(false);
     setIsNearBottom(true);
+    if (outgoing.length > 0) {
+      const attachments: ChatAttachmentPayload[] = outgoing.map((item) => ({
+        name: item.name,
+        mimeType: item.mimeType,
+        base64: item.base64,
+      }));
+      const attachmentSummaries: ChatAttachmentSummary[] = outgoing.map((item) => ({
+        kind: item.kind,
+        name: item.name,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        ...(item.previewUrl ? { previewUrl: item.previewUrl } : {}),
+      }));
+      onSend(
+        text || (locale === 'id' ? 'Tolong analisis lampiran ini.' : 'Please analyze these attachments.'),
+        { attachments, attachmentSummaries }
+      );
+      return;
+    }
     onSend(text);
   }
 
@@ -1044,14 +1209,48 @@ export function ChatPanel({
             </select>
           )}
         </div>
-        {sessionTokens > 0 && (
-          <span
-            title={t.estimateNote}
-            className="text-[11.5px] font-mono text-[var(--text-muted)] tabular-nums truncate"
-          >
-            ~{sessionTokens.toLocaleString(locale === 'id' ? 'id-ID' : 'en-US')} tok
-          </span>
-        )}
+        <div className="flex items-center gap-1.5 flex-wrap justify-end min-w-0">
+          {contextUsage && (
+            <span
+              data-testid="context-usage-pill"
+              title={t.contextUsageTooltip}
+              className={`px-1.5 py-0.5 rounded-[5px] border text-[11px] font-mono tabular-nums whitespace-nowrap ${
+                (contextUsage.percent ?? 0) >= 80
+                  ? 'border-[var(--error)] text-[var(--error-text)] bg-[var(--error-soft)]'
+                  : (contextUsage.percent ?? 0) >= 60
+                    ? 'border-[var(--warning)] text-[var(--warning-text)] bg-[var(--warning-soft)]'
+                    : 'border-[var(--border)] text-[var(--text-muted)] bg-[var(--surface-2)]'
+              }`}
+            >
+              ~{(contextUsage.estimatedTokens / 1000).toFixed(1)}k
+              {contextUsage.maxContext
+                ? ` / ${Math.round(contextUsage.maxContext / 1000)}k (${contextUsage.percent ?? 0}%)`
+                : ' tok'}
+            </span>
+          )}
+          {!contextUsage && sessionTokens > 0 && (
+            <span
+              title={t.estimateNote}
+              className="text-[11.5px] font-mono text-[var(--text-muted)] tabular-nums truncate"
+            >
+              ~{sessionTokens.toLocaleString(locale === 'id' ? 'id-ID' : 'en-US')} tok
+            </span>
+          )}
+          {onCompactContext && messages.length > 0 && (
+            <button
+              type="button"
+              onClick={onCompactContext}
+              disabled={streaming || compactingContext || bannerState.isComposerReadOnly}
+              title={t.compactContextAction}
+              className="h-7 px-2 rounded-[6px] border border-[var(--border-strong)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-45 disabled:cursor-not-allowed flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Minimize2 className="w-3 h-3 shrink-0" strokeWidth={1.6} />
+              <span className="hidden sm:inline">
+                {compactingContext ? t.compactContextRunning : t.compactContextAction}
+              </span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Message history */}
@@ -1170,7 +1369,7 @@ export function ChatPanel({
         )}
 
         {/* Background active agent state after reconnect/reload */}
-        {!streaming && agentActive && (
+        {bannerState.showBackgroundRunningBanner && (
           <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 flex items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
             <div className="flex items-center gap-2 min-w-0">
               <CarmenArcLoader label={t.statusRunningAria} />
@@ -1917,7 +2116,129 @@ export function ChatPanel({
             )}
           </div>
         )}
-        <div className="rounded-[var(--radius-lg)] border border-[var(--border-strong)] bg-[var(--bg)] focus-within:ring-2 focus-within:ring-[var(--accent)]/40 focus-within:border-[var(--accent)] px-1 pt-0.5 transition-colors">
+        {attachmentError && (
+          <div
+            role="alert"
+            className="rounded-[6px] border border-[var(--error)] bg-[var(--error-soft)] px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11.5px] text-[var(--error-text)]"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+              <span className="truncate">{attachmentError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAttachmentError(null)}
+              aria-label={t.close}
+              className="h-6 w-6 rounded flex items-center justify-center hover:bg-[var(--surface)] cursor-pointer shrink-0"
+            >
+              <X className="w-3 h-3" strokeWidth={1.6} />
+            </button>
+          </div>
+        )}
+        {queuedAttachments.length > 0 && (
+          <div className="rounded-[6px] border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5 space-y-1.5">
+            <div className="flex flex-wrap gap-1.5">
+              {queuedAttachments.map((att) =>
+                att.kind === 'image' && att.previewUrl ? (
+                  <div
+                    key={att.id}
+                    className="flex items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg)] p-1 pr-1.5"
+                  >
+                    <img
+                      src={att.previewUrl}
+                      alt={att.name}
+                      className="w-10 h-10 rounded-[4px] object-cover border border-[var(--border)] shrink-0"
+                    />
+                    <div className="min-w-0 max-w-[120px]">
+                      <div className="text-[11px] text-[var(--text)] truncate">{att.name}</div>
+                      <div className="text-[10px] text-[var(--text-muted)] font-mono">
+                        {formatAttachmentSize(att.sizeBytes)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setQueuedAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                      aria-label={t.removeAttachedImage}
+                      className="h-6 w-6 rounded text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" strokeWidth={1.6} />
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    key={att.id}
+                    className="inline-flex items-center gap-1.5 rounded-[5px] border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text)]"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" strokeWidth={1.6} />
+                    <span className="truncate max-w-[150px]">{att.name}</span>
+                    <span className="text-[10px] text-[var(--text-muted)] font-mono shrink-0">
+                      {formatAttachmentSize(att.sizeBytes)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQueuedAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                      aria-label={t.removeAttachedImage}
+                      className="h-5 w-5 rounded text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-2)] flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <X className="w-3 h-3" strokeWidth={1.6} />
+                    </button>
+                  </div>
+                )
+              )}
+            </div>
+            {queuedAttachments.some((a) => a.kind === 'image') && activeModel?.vision === 'no' && (
+              <div
+                role="status"
+                className="flex items-center gap-1.5 text-[11px] text-[var(--warning-text)]"
+              >
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+                <span>{t.attachVisionUnsupportedWarn}</span>
+              </div>
+            )}
+          </div>
+        )}
+        <div
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes('Files')) {
+              e.preventDefault();
+              setIsDraggingFiles(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDraggingFiles(false);
+            }
+          }}
+          onDrop={(e) => {
+            if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+              e.preventDefault();
+              setIsDraggingFiles(false);
+              addFiles(e.dataTransfer.files);
+            } else {
+              setIsDraggingFiles(false);
+            }
+          }}
+          className={`rounded-[var(--radius-lg)] border bg-[var(--bg)] focus-within:ring-2 focus-within:ring-[var(--accent)]/40 focus-within:border-[var(--accent)] px-1 pt-0.5 transition-colors ${
+            isDraggingFiles ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border-strong)]'
+          }`}
+        >
+          {isDraggingFiles && (
+            <div className="px-2.5 pt-1.5 text-[11px] font-medium text-[var(--accent-text)]">
+              {t.attachDropHint}
+            </div>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                addFiles(e.target.files);
+              }
+              e.target.value = '';
+            }}
+          />
           <label htmlFor="workspace-chat-input" className="sr-only">
             {t.promptForAiAria}
           </label>
@@ -1925,11 +2246,32 @@ export function ChatPanel({
             ref={textareaRef}
             id="workspace-chat-input"
             rows={2}
-            readOnly={streaming || agentActive}
+            readOnly={bannerState.isComposerReadOnly}
             value={inputValue}
             onChange={(e) => onInputChange(e.target.value)}
+            onPaste={(e) => {
+              const dtFiles = e.clipboardData?.files;
+              if (dtFiles && dtFiles.length > 0) {
+                addFiles(dtFiles);
+                return;
+              }
+              const items = e.clipboardData?.items;
+              if (items) {
+                const pasted: File[] = [];
+                for (let i = 0; i < items.length; i += 1) {
+                  const item = items[i];
+                  if (item.kind === 'file') {
+                    const f = item.getAsFile();
+                    if (f) pasted.push(f);
+                  }
+                }
+                if (pasted.length > 0) {
+                  addFiles(pasted);
+                }
+              }
+            }}
             onKeyDown={(e) => {
-              if (slashSuggestions.length > 0 && !streaming && !agentActive) {
+              if (slashSuggestions.length > 0 && !bannerState.isComposerReadOnly) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
                   setActiveSlashIdx((prev) => (prev + 1) % slashSuggestions.length);
@@ -1964,7 +2306,17 @@ export function ChatPanel({
             className="w-full resize-none bg-transparent px-2.5 pt-2 pb-1 text-[16px] sm:text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none read-only:opacity-65"
           />
           <div className="flex items-center justify-between gap-2 px-2 pb-1.5">
-            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={bannerState.isComposerReadOnly || queuedAttachments.length >= MAX_CHAT_ATTACHMENTS_PER_MESSAGE}
+                aria-label={t.attachFileAria}
+                title={t.attachFileTitle}
+                className="h-8 w-8 rounded-[6px] border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[var(--text-muted)] hover:text-[var(--text)] flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed shrink-0 cursor-pointer"
+              >
+                <Paperclip className="w-3.5 h-3.5" strokeWidth={1.6} />
+              </button>
               {activeModel?.toolCalling === 'yes' ? (
                 <span title={t.capToolsYes} aria-label={t.capToolsYes} className="inline-flex shrink-0">
                   <Wrench className="w-3.5 h-3.5 text-[var(--success-text)]" strokeWidth={1.6} />
@@ -1995,10 +2347,30 @@ export function ChatPanel({
                   popoverClassName="w-[min(340px,calc(100vw-24px))]"
                 />
               </div>
-              {activeModel && <TierBadge tier={activeModel.tier} locale={locale} note={activeModel.tierNote} />}
+              {activeModel &&
+                typeof activeModel.maxContext === 'number' &&
+                activeModel.maxContext > 0 && (
+                  <span
+                    data-testid="active-model-context-badge"
+                    className="px-1.5 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface-2)] text-[10px] font-mono text-[var(--text-muted)] shrink-0 tabular-nums"
+                  >
+                    {Math.round(activeModel.maxContext / 1000)}k ctx
+                  </span>
+                )}
+              {activeModel &&
+                (activeModel.tier === 'unknown' &&
+                (activeModel.provider === 'custom' ||
+                  activeModel.provider === 'ollama' ||
+                  activeModel.provider === 'lmstudio') ? (
+                  <span className="px-1.5 py-0.5 rounded-[5px] border border-[var(--border)] bg-[var(--surface-2)] text-[10px] font-medium text-[var(--text-muted)] shrink-0">
+                    {activeModel.provider === 'custom' ? t.tierCustom : t.localFolderBadge}
+                  </span>
+                ) : (
+                  <TierBadge tier={activeModel.tier} locale={locale} note={activeModel.tierNote} />
+                ))}
             </div>
 
-            {streaming || agentActive ? (
+            {streaming || (agentActive && !streamError) ? (
               <button
                 type="button"
                 onClick={onStop}
@@ -2010,7 +2382,7 @@ export function ChatPanel({
             ) : (
               <button
                 type="button"
-                disabled={!inputValue.trim() || models.length === 0}
+                disabled={(!inputValue.trim() && queuedAttachments.length === 0) || models.length === 0}
                 onClick={submit}
                 aria-label={t.send}
                 title={isMac ? 'Cmd+Enter' : 'Ctrl+Enter'}

@@ -130,8 +130,97 @@ export function findCatalogEntry(provider: ProviderType, modelId: string): Catal
   return undefined;
 }
 
+export interface KnownModelMetadata {
+  tier?: ModelTier;
+  maxContext?: number;
+  maxOutput?: number;
+  promptPricePerMillion?: number;
+  completionPricePerMillion?: number;
+}
+
+const KNOWN_MODEL_FAMILY_METADATA: Array<{ pattern: RegExp; meta: KnownModelMetadata }> = [
+  {
+    pattern: /(?:^|[/:])deepseek-(?:v[34]|chat|coder|reasoner|r1)/i,
+    meta: { tier: 'paid', maxContext: 128_000, maxOutput: 16_384, promptPricePerMillion: 0.27, completionPricePerMillion: 1.1 },
+  },
+  {
+    pattern: /(?:^|[/:])(?:qwen(?:4|3|2\.5)|qwq)/i,
+    meta: { maxContext: 131_072, maxOutput: 16_384, promptPricePerMillion: 0.35, completionPricePerMillion: 1.2 },
+  },
+  {
+    pattern: /(?:^|[/:])claude-(?:opus|sonnet|haiku|3|4|5)/i,
+    meta: { tier: 'paid', maxContext: 200_000, maxOutput: 64_000, promptPricePerMillion: 3, completionPricePerMillion: 15 },
+  },
+  {
+    pattern: /(?:^|[/:])gpt-4\.1/i,
+    meta: { tier: 'paid', maxContext: 1_047_576, maxOutput: 32_768, promptPricePerMillion: 2, completionPricePerMillion: 8 },
+  },
+  {
+    pattern: /(?:^|[/:])(?:o1\b|o3\b|o4\b)/i,
+    meta: { tier: 'paid', maxContext: 200_000, maxOutput: 100_000, promptPricePerMillion: 2, completionPricePerMillion: 8 },
+  },
+  {
+    pattern: /(?:^|[/:])(?:gpt-4o|gpt-5)/i,
+    meta: { tier: 'paid', maxContext: 128_000, maxOutput: 16_384, promptPricePerMillion: 2.5, completionPricePerMillion: 10 },
+  },
+  {
+    pattern: /(?:^|[/:])gemini-(?:2|3)/i,
+    meta: { maxContext: 1_048_576, maxOutput: 65_536, promptPricePerMillion: 0.35, completionPricePerMillion: 1.05 },
+  },
+  {
+    pattern: /(?:^|[/:])llama-(?:3|4)/i,
+    meta: { maxContext: 128_000, maxOutput: 16_384, promptPricePerMillion: 0.4, completionPricePerMillion: 0.6 },
+  },
+  {
+    pattern: /(?:^|[/:])(?:mistral|codestral|devstral|pixtral)/i,
+    meta: { maxContext: 128_000, maxOutput: 16_384, promptPricePerMillion: 0.5, completionPricePerMillion: 1.5 },
+  },
+  {
+    pattern: /(?:^|[/:])grok-/i,
+    meta: { tier: 'paid', maxContext: 131_072, maxOutput: 16_384, promptPricePerMillion: 2, completionPricePerMillion: 10 },
+  },
+];
+
 /**
- * Estimates USD cost for a completion from catalog pricing (or conservative fallback rates).
+ * Single source of truth for known model context window, tier hint, and pricing metadata.
+ * Shared by both cost estimation (`estimateModelCostUsd`) and provider model discovery/badges.
+ * Deliberately returns `null` for unrecognized IDs (e.g. arbitrary mock/private model IDs).
+ */
+export function resolveKnownModelMetadata(
+  provider: ProviderType,
+  modelId: string
+): KnownModelMetadata | null {
+  const catalogEntry = findCatalogEntry(provider, modelId);
+  if (catalogEntry) {
+    return {
+      tier: catalogEntry.tier,
+      maxContext: typeof catalogEntry.maxContext === 'number' ? catalogEntry.maxContext : undefined,
+      maxOutput: typeof catalogEntry.maxOutput === 'number' ? catalogEntry.maxOutput : undefined,
+      promptPricePerMillion:
+        typeof catalogEntry.promptPricePerMillion === 'number' ? catalogEntry.promptPricePerMillion : undefined,
+      completionPricePerMillion:
+        typeof catalogEntry.completionPricePerMillion === 'number' ? catalogEntry.completionPricePerMillion : undefined,
+    };
+  }
+  const cleanId = String(modelId || '').trim();
+  if (!cleanId) return null;
+  const isFreeSuffix = cleanId.toLowerCase().endsWith(':free');
+  for (const row of KNOWN_MODEL_FAMILY_METADATA) {
+    if (row.pattern.test(cleanId)) {
+      if (isFreeSuffix) {
+        return { ...row.meta, tier: 'free', promptPricePerMillion: 0, completionPricePerMillion: 0 };
+      }
+      if (provider === 'ollama' || provider === 'lmstudio') {
+        return { ...row.meta, tier: 'free', promptPricePerMillion: 0, completionPricePerMillion: 0 };
+      }
+      return { ...row.meta };
+    }
+  }
+  return null;
+}
+
+/**
+ * Estimates USD cost for a completion from catalog/family pricing (or conservative fallback rates).
  * Computed strictly server-side from provider usage telemetry.
  */
 export function estimateModelCostUsd(
@@ -144,7 +233,6 @@ export function estimateModelCostUsd(
   const safeOut = Math.max(0, Number.isFinite(tokensOut) ? tokensOut : 0);
   if (safeIn === 0 && safeOut === 0) return 0;
 
-  const entry = findCatalogEntry(provider, modelId);
   if (provider === 'ollama' || provider === 'lmstudio') {
     return 0;
   }
@@ -152,8 +240,9 @@ export function estimateModelCostUsd(
     return 0;
   }
 
-  let promptPerMillion = entry?.promptPricePerMillion ?? null;
-  let completionPerMillion = entry?.completionPricePerMillion ?? null;
+  const known = resolveKnownModelMetadata(provider, modelId);
+  let promptPerMillion = known?.promptPricePerMillion ?? null;
+  let completionPerMillion = known?.completionPricePerMillion ?? null;
 
   if (promptPerMillion === null || completionPerMillion === null) {
     if (provider === 'anthropic') {

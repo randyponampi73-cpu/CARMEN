@@ -688,7 +688,7 @@ test('Audit: CoarenaAdapter separates unindexed tool_calls and validates all pen
   assert.equal(badEvents.find((e) => e.type === 'error')?.code, 'TOOL_ARGS_TRUNCATED');
 });
 
-test('validateTenantQuerySql blocks DO $$, CREATE FUNCTION, RESET/DISCARD/SET ROLE, catalog fns, and newly protected platform tables', async () => {
+test('validateTenantQuerySql blocks DO $$, CREATE FUNCTION, RESET/DISCARD/SET ROLE, catalog fns, and cross-schema platform tables', async () => {
   const { validateTenantQuerySql } = await import('./db/postgres');
 
   const attacks = [
@@ -699,16 +699,18 @@ test('validateTenantQuerySql blocks DO $$, CREATE FUNCTION, RESET/DISCARD/SET RO
     `SET ROLE postgres;`,
     `SELECT pg_read_file('/etc/passwd');`,
     `SELECT lo_import('/etc/passwd');`,
-    `SELECT * FROM ONLY users;`,
-    `SELECT * FROM project_version_blobs;`,
-    `SELECT * FROM skill_versions;`,
-    `SELECT * FROM builds;`,
+    `SELECT * FROM ONLY public.users;`,
+    `SELECT * FROM public.project_version_blobs;`,
+    `SELECT * FROM public.skill_versions;`,
+    `SELECT * FROM tenant_other.builds;`,
   ];
   for (const sql of attacks) {
     const res = validateTenantQuerySql(sql, 'prj_demo_1');
     assert.equal(res.safe, false, `Attack SQL MUST be blocked: ${sql}`);
   }
 
+  assert.equal(validateTenantQuerySql(`SELECT id, email FROM users LIMIT 10;`, 'prj_demo_1').safe, true);
+  assert.equal(validateTenantQuerySql(`SELECT id FROM sessions LIMIT 10;`, 'prj_demo_1').safe, true);
   const safe = validateTenantQuerySql(`SELECT id, title FROM tasks WHERE status = 'open' ORDER BY id DESC LIMIT 20;`, 'prj_demo_1');
   assert.equal(safe.safe, true, 'Normal tenant SELECT query must remain allowed');
 });
@@ -1067,7 +1069,7 @@ test('SQL lexical validator blocks comment-in-string, nested-comment, dollar-quo
     "SELECT $a$--$a$ FROM public.provider_keys;",
     "SELECT '--' AS a; RESET search_path; SELECT * FROM public.users;",
     'SELECT "a--b" FROM public.sessions;',
-    'SELECT * FROM items, users;',
+    'SELECT * FROM items, public.users;',
     "SELECT U&'test' FROM items;",
     'SELECT /* nested /* comment */ still comment */ * FROM public.users;',
     "SELECT E'\\'--' FROM public.users;",
@@ -1342,10 +1344,10 @@ test('M-003: SQL lexer and tenant validator block SQLite bracket identifiers, su
 
   // PostgreSQL tenant query guard bypass vectors
   const forbiddenQueries = [
-    `SELECT * FROM (SELECT 1) a, users;`,
-    `DELETE FROM items USING users WHERE items.id = users.id;`,
-    `CREATE TABLE shadow_copy (LIKE users);`,
-    `CREATE TABLE shadow_child () INHERITS (users);`,
+    `SELECT * FROM (SELECT 1) a, public.users;`,
+    `DELETE FROM items USING public.users WHERE items.id = public.users.id;`,
+    `CREATE TABLE shadow_copy (LIKE public.users);`,
+    `CREATE TABLE shadow_child () INHERITS (public.users);`,
     `SELECT table_to_xml_and_xmlschema('public.users', true, false, '');`,
     `SELECT query_to_xmlschema('SELECT 1', true, false, '');`,
     `SELECT * FROM pg_shadow;`,

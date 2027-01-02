@@ -193,11 +193,14 @@ export function normalizeMessagesForRoute(params: {
 
     // User message
     activeToolIdMap.clear();
-    if ((m.content && m.content.trim()) || (m.imageBase64 && m.imageMimeType)) {
+    const hasImages =
+      (m.imageBase64 && m.imageMimeType) || (Array.isArray(m.images) && m.images.length > 0);
+    if ((m.content && m.content.trim()) || hasImages) {
       intermediate.push({
         role: 'user',
         content: m.content || '',
         ...(m.imageBase64 && m.imageMimeType ? { imageBase64: m.imageBase64, imageMimeType: m.imageMimeType } : {}),
+        ...(Array.isArray(m.images) && m.images.length > 0 ? { images: m.images } : {}),
       });
     }
   }
@@ -249,6 +252,9 @@ export function normalizeMessagesForRoute(params: {
         prev.imageBase64 = m.imageBase64;
         prev.imageMimeType = m.imageMimeType;
       }
+      if (Array.isArray(m.images) && m.images.length > 0) {
+        prev.images = [...(prev.images || []), ...m.images];
+      }
       continue;
     }
     if (
@@ -278,6 +284,106 @@ export function estimateMessagesChars(systemPrompt: string, messages: AdapterMes
     }
   }
   return total;
+}
+
+export function estimateMessagesTokens(systemPrompt: string, messages: AdapterMessage[]): number {
+  return Math.ceil(estimateMessagesChars(systemPrompt, messages) / 4);
+}
+
+/**
+ * Proactive compaction budget (P0-7):
+ * Triggers automatically at 60% of the model context window (clamped 12K..72K tokens),
+ * or 65K tokens when context window is unknown, preventing multi-hundred-K context bloat and TTFT timeouts.
+ */
+export function computeProactiveCompactionBudget(
+  maxContextTokens?: number | 'unknown'
+): { triggerTokens: number; targetContentChars: number } {
+  const triggerTokens =
+    typeof maxContextTokens === 'number' && Number.isFinite(maxContextTokens) && maxContextTokens > 0
+      ? Math.min(72_000, Math.max(12_000, Math.floor(maxContextTokens * 0.6)))
+      : 65_000;
+  const targetContentChars = Math.max(16_000, Math.floor(triggerTokens * 0.65 * 4));
+  return { triggerTokens, targetContentChars };
+}
+
+/**
+ * Compacts persisted chat history rows for a project (keeping the latest 4 messages intact
+ * and summarizing older turns into a single compact summary message inside a DB transaction).
+ */
+export async function compactProjectMessagesHistoryAsync(projectId: string): Promise<{
+  compacted: boolean;
+  beforeTokens: number;
+  afterTokens: number;
+  removedCount: number;
+}> {
+  const rows = await asyncDb.all<{
+    id: string;
+    role: string;
+    content: string;
+    mode: string;
+    tokens_in: number | null;
+    tokens_out: number | null;
+    created_at: string;
+  }>(
+    'SELECT id, role, content, mode, tokens_in, tokens_out, created_at FROM messages WHERE project_id = ? ORDER BY created_at ASC, rowid ASC',
+    projectId
+  ).catch(async () =>
+    asyncDb.all<{
+      id: string;
+      role: string;
+      content: string;
+      mode: string;
+      tokens_in: number | null;
+      tokens_out: number | null;
+      created_at: string;
+    }>(
+      'SELECT id, role, content, mode, tokens_in, tokens_out, created_at FROM messages WHERE project_id = ? ORDER BY created_at ASC, id ASC',
+      projectId
+    )
+  );
+
+  const beforeChars = rows.reduce((sum, r) => sum + String(r.content || '').length, 0);
+  const beforeTokens = Math.ceil(beforeChars / 4);
+  if (rows.length <= 6) {
+    return { compacted: false, beforeTokens, afterTokens: beforeTokens, removedCount: 0 };
+  }
+
+  const keepTailCount = 4;
+  const older = rows.slice(0, rows.length - keepTailCount);
+  const kept = rows.slice(rows.length - keepTailCount);
+  const snippetLines: string[] = ['[Ringkasan Konteks Terpadatkan]'];
+  for (const r of older.slice(-24)) {
+    const clean = String(r.content || '').replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    const roleLabel = r.role === 'user' ? 'Pengguna' : 'Asisten';
+    snippetLines.push(`- ${roleLabel}: ${clean.slice(0, 220)}${clean.length > 220 ? '…' : ''}`);
+  }
+  const summaryText = snippetLines.join('\n').slice(0, 4500);
+  const summaryId = `msg_compact_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const summaryCreatedAt = older[0]?.created_at || new Date().toISOString();
+
+  await asyncDb.transaction(async (tx) => {
+    for (const r of older) {
+      await tx.run('DELETE FROM messages WHERE id = ? AND project_id = ?', r.id, projectId);
+    }
+    await tx.run(
+      `INSERT INTO messages (id, project_id, role, content, mode, tool_events_json, created_at)
+       VALUES (?, ?, 'assistant', ?, 'build', '[]', ?)`,
+      summaryId,
+      projectId,
+      summaryText,
+      summaryCreatedAt
+    );
+  });
+
+  const afterChars = summaryText.length + kept.reduce((sum, r) => sum + String(r.content || '').length, 0);
+  const afterTokens = Math.ceil(afterChars / 4);
+  return {
+    compacted: true,
+    beforeTokens,
+    afterTokens,
+    removedCount: older.length,
+  };
 }
 
 /**
@@ -363,6 +469,20 @@ export function optimizeLoopMessagesForTokens(messages: AdapterMessage[]): Adapt
             content: `[Log ${m.toolName} sebelumnya (${m.content.length} chars) sudah teratasi oleh verifikasi terbaru yang lulus.]`,
           };
         }
+      }
+      if (
+        recentAssistantCutoffIdx > 0 &&
+        idx < recentAssistantCutoffIdx &&
+        (m.content || '').length > 600 &&
+        (m.toolName === 'read_file' ||
+          m.toolName === 'search_files' ||
+          m.toolName === 'list_files' ||
+          m.toolName === 'run_command')
+      ) {
+        return {
+          ...m,
+          content: `[Ringkasan ${m.toolName} lama (${m.content.length} chars): ${m.content.slice(0, 260).replace(/\s+/g, ' ').trim()}...]`,
+        };
       }
     }
 

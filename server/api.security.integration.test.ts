@@ -1820,4 +1820,137 @@ test('Fase 0: direct access ignores spoofed X-Forwarded-For at attempt 11 while 
   }
 });
 
+test('P1-9: chat attachment validator enforces 5 MB limit and safe allowlist, and PDF extractor reads plain text streams', async () => {
+  const { MAX_CHAT_ATTACHMENT_BYTES, validateChatAttachmentMeta, sanitizeAttachmentFilename } = await import(
+    '../shared/chatAttachments'
+  );
+  const { extractPdfText } = await import('./agent/pdfTextExtract');
 
+  assert.equal(MAX_CHAT_ATTACHMENT_BYTES, 5 * 1024 * 1024);
+  assert.equal(validateChatAttachmentMeta('screenshot.png', 'image/png', 1024).kind, 'image');
+  assert.equal(validateChatAttachmentMeta('spec.pdf', 'application/pdf', 2048).kind, 'file');
+  assert.equal(validateChatAttachmentMeta('app.ts', 'text/plain', 512).kind, 'file');
+  assert.equal(validateChatAttachmentMeta('huge.png', 'image/png', MAX_CHAT_ATTACHMENT_BYTES + 1).ok, false);
+  assert.equal(validateChatAttachmentMeta('malware.exe', 'application/x-msdownload', 128).ok, false);
+  assert.equal(validateChatAttachmentMeta('evil.exe', 'text/plain', 128).ok, false);
+  assert.equal(validateChatAttachmentMeta('evil.bat', 'image/png', 128).ok, false);
+  assert.equal(validateChatAttachmentMeta('script.sh', 'text/plain', 128).ok, false);
+  assert.equal(validateChatAttachmentMeta('script.ps1', 'text/plain', 128).ok, false);
+  assert.equal(validateChatAttachmentMeta('Makefile', 'text/plain', 128).ok, true);
+  assert.equal(validateChatAttachmentMeta('fake.txt', 'image/png', 128).ok, false);
+  assert.equal(validateChatAttachmentMeta('fake.jpg', 'application/pdf', 128).ok, false);
+  assert.equal(validateChatAttachmentMeta('unknown.xyz', 'text/plain', 128).ok, false);
+  assert.equal(sanitizeAttachmentFilename('../../etc/passwd'), 'etc_passwd');
+
+  const fakePdf = Buffer.from(
+    '%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nstream\nBT (Halo Carmen PDF Specification Document) Tj ET\nendstream\nendobj\n%%EOF\n',
+    'latin1'
+  );
+  const extracted = extractPdfText(fakePdf);
+  assert.equal(extracted.isLikelyScanned, false);
+  assert.match(extracted.text, /Halo Carmen PDF Specification Document/);
+});
+
+test('Audit P0-2: desktopLoopbackGuard fails closed when token is missing or invalid in desktop loopback mode', async () => {
+  const { desktopLoopbackGuard, DESKTOP_TOKEN_HEADER } = await import('./middleware/auth');
+  const prevDesktop = process.env.CARMEN_DESKTOP_MODE;
+  const prevHost = process.env.HOST;
+  const prevToken = process.env.CARMEN_DESKTOP_AUTH_TOKEN;
+
+  const invokeGuard = (opts: { path: string; remoteAddress?: string; token?: string }) => {
+    let calledNext = false;
+    let statusCode: number | null = null;
+    let body: Record<string, unknown> | null = null;
+    const req = {
+      path: opts.path,
+      ip: opts.remoteAddress ?? '127.0.0.1',
+      socket: { remoteAddress: opts.remoteAddress ?? '127.0.0.1' },
+      headers: opts.token ? { [DESKTOP_TOKEN_HEADER]: opts.token } : {},
+      cookies: {},
+    } as unknown as Parameters<typeof desktopLoopbackGuard>[0];
+    const res = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(payload: Record<string, unknown>) {
+        body = payload;
+        return this;
+      },
+    } as unknown as Parameters<typeof desktopLoopbackGuard>[1];
+    desktopLoopbackGuard(req, res, () => {
+      calledNext = true;
+    });
+    return { calledNext, statusCode, body };
+  };
+
+  try {
+    process.env.CARMEN_DESKTOP_MODE = '1';
+    process.env.HOST = '127.0.0.1';
+    delete process.env.CARMEN_DESKTOP_AUTH_TOKEN;
+
+    // Missing configured token must FAIL CLOSED on protected routes, while /health stays open
+    const missingConfigured = invokeGuard({ path: '/api/auth/session' });
+    assert.equal(missingConfigured.calledNext, false);
+    assert.equal(missingConfigured.statusCode, 403);
+    assert.equal((missingConfigured.body as { code?: string } | null)?.code, 'DESKTOP_TOKEN_REQUIRED');
+    assert.equal(invokeGuard({ path: '/health' }).calledNext, true);
+
+    // Wrong token & non-loopback remoteAddress must FAIL CLOSED
+    process.env.CARMEN_DESKTOP_AUTH_TOKEN = 'valid-desktop-token-12345';
+    assert.equal(invokeGuard({ path: '/api/auth/session', token: 'wrong-token' }).statusCode, 403);
+    assert.equal(
+      invokeGuard({ path: '/api/auth/session', remoteAddress: '10.0.0.5', token: 'valid-desktop-token-12345' })
+        .statusCode,
+      403
+    );
+
+    // Valid token on loopback passes
+    assert.equal(
+      invokeGuard({ path: '/api/auth/session', token: 'valid-desktop-token-12345' }).calledNext,
+      true
+    );
+
+    // Non-loopback HOST disables desktop loopback guard (Web/Docker mode)
+    process.env.HOST = '0.0.0.0';
+    assert.equal(invokeGuard({ path: '/api/auth/session' }).calledNext, true);
+  } finally {
+    if (prevDesktop === undefined) delete process.env.CARMEN_DESKTOP_MODE;
+    else process.env.CARMEN_DESKTOP_MODE = prevDesktop;
+    if (prevHost === undefined) delete process.env.HOST;
+    else process.env.HOST = prevHost;
+    if (prevToken === undefined) delete process.env.CARMEN_DESKTOP_AUTH_TOKEN;
+    else process.env.CARMEN_DESKTOP_AUTH_TOKEN = prevToken;
+  }
+});
+
+test('Audit P1-13: setup-admin INSERT uses PostgreSQL BOOLEAN TRUE (not integer 1)', async () => {
+  const { asyncDb } = await import('./db');
+  const testId = `usr_setup_chk_${Date.now()}`;
+  const testEmail = `${testId}@example.com`;
+  let rolledBack = false;
+  try {
+    await asyncDb.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO users (id, email, email_canonical, password_hash, name, role, is_active, locale, theme, created_at)
+         VALUES (?, ?, ?, ?, ?, 'admin', TRUE, 'id', 'dark', ?)`,
+        testId,
+        testEmail,
+        testEmail,
+        'hash-placeholder',
+        'Audit Admin',
+        new Date().toISOString()
+      );
+      const row = await tx.get<{ is_active: boolean }>('SELECT is_active FROM users WHERE id = ?', testId);
+      assert.equal(row?.is_active, true);
+      throw new Error('__ROLLBACK_AUDIT_CHECK__');
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === '__ROLLBACK_AUDIT_CHECK__') {
+      rolledBack = true;
+    } else {
+      throw err;
+    }
+  }
+  assert.equal(rolledBack, true);
+});
